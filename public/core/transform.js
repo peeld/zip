@@ -1,5 +1,5 @@
 // Shared UI for ops that turn one file into one file (gzip, gunzip, base64, …):
-// a file arrives (dropped, or [use] in the list on the left) -> what it is ->
+// a file arrives (dropped, or its name clicked in the list on the left) -> what it is ->
 // output name -> [ Verb ] -> the result is listed under "made" (core/products.js)
 // (its name is the download link) and [view] [x].
 //
@@ -63,7 +63,7 @@ export function transformOp({ verb, transform, outName, inspect, save = {}, choi
       row(...(pick ? [el('label', {}, `${choice.label} `, pick)] : []), el('label', {}, 'Name ', nameInput), go, optionsBtn),
       made.el,
     );
-    t.status('no file yet: drop one, or [use] a file on the list');
+    t.status('no file yet: drop one, or click a file on the list');
 
     const ready = (ok) => { go.disabled = !ok || busy; if (pick) pick.disabled = busy; };
 

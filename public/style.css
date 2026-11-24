@@ -1,4 +1,9 @@
-/* Terminal look: one monospace font, phosphor green on black, everything top-left. */
+/* Terminal look: one monospace font, phosphor green on black, everything top-left.
+   Laid out like a technical drawing: solid --line rules divide sections and
+   sub-sections and run edge to edge, meeting in T-junctions. Each block's
+   spacing is padding inside its cell, never a margin outside it, so the rules
+   touch. A rule across a padded cell pulls back by --pad with negative side
+   margins. Lines inside content (table heads, inputs) stay 1px dashed. */
 :root {
   color-scheme: dark;
   --bg: #0b0e0b;
@@ -6,6 +11,9 @@
   --hi: #e4ffe7;
   --dim: #5c8a64;
   --err: #ff7b72;
+  --rule: #34503a;
+  --line: 2px solid var(--rule);
+  --pad: 1rem; /* a cell's side padding; full-width rules pull back by this */
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
 }
 * { box-sizing: border-box; }
@@ -15,12 +23,13 @@ body {
   color: var(--fg);
   background: var(--bg);
   margin: 0;
-  padding: 1rem;
-  max-width: 100ch;
+  min-height: 100vh;
+  display: flex; flex-direction: column;
   scrollbar-color: var(--dim) var(--bg);
 }
 ::selection { background: var(--fg); color: var(--bg); }
 b, strong, h2 { color: var(--hi); }
+.head { padding: var(--pad); border-bottom: var(--line); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Art and byline share one font size so the byline lines up with the art's
@@ -34,10 +43,11 @@ b, strong, h2 { color: var(--hi); }
 .banner { margin: 0; font-size: inherit; color: var(--hi); }
 /* Beside the art: lift one line so it sits on the baseline row, not the "|_|" tail. */
 .byline { margin: 0; padding-bottom: 1.2em; color: var(--hi); white-space: nowrap; }
-.motd { margin: .75rem 0 1rem; color: var(--dim); }
+.motd { margin: .75rem 0 0; color: var(--dim); }
 .motd b { color: var(--fg); }
 
-/* Prompt */
+/* Prompt: its own cell, closed by a rule under it. */
+.console { padding: .75rem var(--pad) .25rem; border-bottom: var(--line); }
 .ps1 { color: var(--hi); white-space: nowrap; }
 #prompt { display: flex; gap: 1ch; align-items: baseline; margin: 0; }
 #cmd {
@@ -48,7 +58,7 @@ b, strong, h2 { color: var(--hi); }
 #hint { min-height: 1.45em; white-space: pre-wrap; }
 
 /* Options popup under the prompt (app.js, core/options.js): name, field, help in three columns. */
-.popup { border: 1px solid var(--dim); padding: .5rem 1ch; margin: .5rem 0 0; background: var(--bg); }
+.popup { border: var(--line); border-width: 2px 0; padding: .5rem var(--pad); margin: .5rem calc(-1 * var(--pad)) 0; background: var(--bg); }
 .popup[hidden] { display: none; }
 .popup-head { display: flex; gap: 1ch; align-items: baseline; margin-bottom: .5rem; color: var(--dim); }
 .opts { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: .35rem 2ch; align-items: baseline; margin-bottom: .5rem; }
@@ -69,14 +79,15 @@ b, strong, h2 { color: var(--hi); }
 .help { margin: 0 0 .75rem; white-space: pre; }
 
 /* Output of a command */
-#out { margin-top: .25rem; }
+#out { padding: var(--pad); }
 #out section { margin: .5rem 0 1rem; }
-.desc { margin: 0 0 .75rem; color: var(--dim); }
+/* An op's description closes its title strip (the echoed command and this). */
+.desc { margin: 0 calc(-1 * var(--pad)) .75rem; padding: 0 var(--pad) .5rem; border-bottom: var(--line); color: var(--dim); }
 .desc::before { content: "# "; }
 section[hidden], table[hidden], .viewer[hidden], .viewer pre[hidden], .viewer img[hidden] { display: none; }
 
-.drop { border: 1px dashed var(--dim); padding: 1rem; margin: 0 0 1rem; color: var(--dim); line-height: 1.9; }
-.drop.over { border-color: var(--hi); color: var(--hi); background: #a6e3ad14; }
+.drop { padding: var(--pad); border-bottom: var(--line); color: var(--dim); line-height: 1.9; }
+.drop.over { color: var(--hi); background: #a6e3ad14; outline: 1px dashed var(--hi); outline-offset: -6px; }
 
 /* Files dropped or chosen this visit, listed inside the drop zone. */
 .files { margin-top: .75rem; line-height: 1.45; max-height: 14rem; overflow: auto; color: var(--fg); }
@@ -87,7 +98,17 @@ section[hidden], table[hidden], .viewer[hidden], .viewer pre[hidden], .viewer im
 .file .dir { color: var(--dim); min-width: 2ch; }
 .file .base { flex-shrink: 0; max-width: 100%; }
 .file.muted { border-bottom: 1px dashed var(--dim); margin-bottom: .25rem; }
-#file-view .viewer { margin: 0 0 1rem; }
+/* On the left the name is the button: it views the file and hands it to the running command. */
+.file button.name { color: var(--fg); text-align: left; }
+.file button.name::before, .file button.name::after { content: none; }
+.file button.name .base { color: var(--hi); text-decoration: underline dotted; text-underline-offset: 3px; }
+.file button.name:hover .dir, .file button.name:focus-visible .dir,
+.file button.name:hover .base, .file button.name:focus-visible .base { color: var(--bg); }
+.file.picked button.name:not(:hover):not(:focus-visible) { background: var(--rule); }
+/* The made list on the right is a sub-section: a rule across the column above it. */
+.products { margin: 1rem calc(-1 * var(--pad)) 0; padding: .5rem var(--pad) 0; border-top: var(--line); }
+/* The left viewer is a cell between the drop zone and the prompt. */
+#file-view .viewer { margin: 0; padding: 0 var(--pad) .5rem; border: 0; border-bottom: var(--line); }
 .products a.base { color: var(--hi); text-decoration: underline dotted; text-underline-offset: 3px; }
 .products a.base:hover, .products a.base:focus-visible { background: var(--fg); color: var(--bg); outline: 0; }
 .help a { color: var(--hi); text-decoration: underline dotted; text-underline-offset: 3px; }
@@ -95,14 +116,16 @@ section[hidden], table[hidden], .viewer[hidden], .viewer pre[hidden], .viewer im
 #file-view .viewer pre, #file-view .viewer img { max-height: 16rem; }
 
 /* Wide screens: drop zone, files and prompt on the left; command output on the right.
-   Narrow screens stack them in the same order. */
+   Narrow screens stack them in the same order. The layout fills the rest of the
+   page, and #out stretches to its foot, so the divider runs from the header rule
+   to the bottom; the left column's rules butt into it. */
+.layout { flex: 1; }
 @media (min-width: 1100px) {
-  body { max-width: none; }
-  .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 3ch; align-items: start; }
-  .side { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto; }
-  #out { margin-top: 0; padding-left: 3ch; border-left: 1px dashed var(--dim); min-height: 10rem; }
-  #out section:first-child, #out > :first-child { margin-top: 0; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .side { align-self: start; position: sticky; top: 0; max-height: 100vh; overflow: auto; }
+  #out { border-left: var(--line); }
 }
+#out section:first-child, #out > :first-child { margin-top: 0; }
 .row { display: flex; flex-wrap: wrap; gap: .5rem 1.5ch; align-items: center; margin: .75rem 0; }
 
 /* Buttons look like [ label ]; hover/focus is reverse video. */
@@ -147,7 +170,7 @@ td:first-child { word-break: break-all; width: 100%; }
 .actions { white-space: nowrap; display: inline-flex; gap: 1ch; }
 .spacer { flex: 1; }
 
-.viewer { margin-top: 1rem; border-top: 1px dashed var(--dim); }
+.viewer { margin: 1rem calc(-1 * var(--pad)) 0; padding: 0 var(--pad); border-top: var(--line); }
 .viewer .row { margin: .5rem 0; }
 .viewer strong { word-break: break-all; }
 .viewer pre { margin: 0; max-height: 24rem; overflow: auto; font: inherit; line-height: 1.35; white-space: pre; }

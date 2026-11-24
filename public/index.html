@@ -58,6 +58,7 @@
 </head>
 <body>
 <h1 class="sr-only">ZipMedia</h1>
+<header class="head">
 <div class="masthead">
 <pre class="banner" aria-hidden="true">
       _                                  _  _
@@ -69,6 +70,7 @@
 <p class="byline"><span aria-hidden="true">~~~ </span><a href="https://peeldev.com">by Peel Software Development</a></p>
 </div>
 <p class="motd">File processing done by your browser with javascript. files are not uploaded.<br>type <button type="button" class="cmd" id="motd-help">help</button> for a list of commands.</p>
+</header>
 <div class="layout">
 <div class="side">
 <div id="drop" class="drop">drop files anywhere on this page, or
@@ -78,11 +80,13 @@
 </div>
 <div id="file-view"></div>
 
+<div class="console">
 <form id="prompt" autocomplete="off">
   <label for="cmd" class="ps1">&gt;</label>
   <input id="cmd" name="cmd" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="Command" autofocus>
 </form>
 <div id="hint" class="muted" aria-live="polite"></div>
+</div>
 </div>
 
 <main id="out" aria-live="polite"><noscript>

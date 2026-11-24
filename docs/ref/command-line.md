@@ -12,15 +12,26 @@ At 1100px and wider the page has two equal columns: the drop zone, the uploaded
 files, the file viewer and the prompt on the left (sticky), and the output
 area on the right. On narrower screens they stack in that order.
 
+The page is drawn like a technical diagram: 2px solid rules (`--line`, in
+`--rule`) divide sections (header, left column, output) and sub-sections (drop
+zone, file viewer, prompt; an op's title strip, its "made" list and viewer).
+They run edge to edge and meet in T-junctions: the column divider is
+`#out`'s left border, and `#out` stretches to the foot of the page. Spacing is
+padding inside each cell, never a margin between cells, so rules touch; a
+full-width rule inside a padded cell pulls back by `--pad`. Lines inside
+content (table heads, input underlines, the file-list head) stay 1px dashed.
+
 ## Uploaded files
 Source files on the left, results on the right. Every file that is dropped
 or chosen is listed inside the drop zone for the rest of the visit, even
 after other commands run (`uploaded` in `app.js`; a file dropped twice is
 listed once). Each row has:
-- `[view]`: the first 64 KB in the text/hex viewer (`core/viewer.js`, loaded on
-  first use) under the drop zone; an image opens as the image (Image mode).
-- `[use]`: hand the file to the running op (same routing as a drop). This is
-  how a one-file op (gzip, base64, …) picks its input.
+- the name, a button: one click shows the first 64 KB in the text/hex viewer
+  (`core/viewer.js`, loaded on first use) under the drop zone (an image opens
+  as the image, Image mode) and hands the file to the running op (same
+  routing as a drop). This is how a one-file op (gzip, base64, …) picks its
+  input. The row stays marked (`.picked`, `aria-current`) until another is
+  clicked.
 - `[x]`: remove it from the list. `[clear]` removes them all.
 
 Ops that take many files (zip, tar, ar, hash) always work on the whole list: their

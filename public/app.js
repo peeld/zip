@@ -9,8 +9,9 @@
 // Source files on the left, results on the right: every file that arrives is
 // listed under the drop zone for the rest of the visit. Ops that take many
 // files (zip, tar, hash: `setFiles` in their API) always work on the whole
-// list; ops that take one file get the one dropped, or the one whose [use] is
-// clicked. [view] opens a file in the text/hex viewer, [x] forgets it. What an
+// list; ops that take one file get the one dropped, or the one whose name is
+// clicked. Clicking a name also opens it in the text/hex viewer (and marks the
+// row as picked); [x] forgets it. What an
 // op makes is listed in its own panel on the right (core/products.js).
 // Option settings and the command history are kept for the next visit, in
 // this browser only (core/store.js); `reset` forgets them.
@@ -313,8 +314,9 @@ async function sniff(files) {
 // ---------------------------------------------------------------- uploaded files
 
 const VIEW_BYTES = 64 * 1024; // how much of a file the viewer reads
-let view = null; // core/viewer.js panel, loaded on first [ view ]
+let view = null; // core/viewer.js panel, loaded the first time a name is clicked
 let viewing = null; // the entry on show in it
+let picked = null; // the entry whose name was clicked last (marked in the list)
 
 const small = (text, onclick, label) => {
   const b = el('button', { type: 'button', className: 'link', textContent: text, onclick });
@@ -338,30 +340,47 @@ function forget(f) {
   const i = uploaded.indexOf(f);
   if (i >= 0) uploaded.splice(i, 1);
   if (viewing === f) closeView();
+  if (picked === f) picked = null;
   renderFiles();
 }
 
-/** A path that keeps the file name visible: the folders part is what gets cut off. */
-function fileName(path) {
+/** A file's path as a button that keeps the file name visible: the folders part is what gets cut off. */
+function fileName(path, onclick) {
   const cut = path.lastIndexOf('/') + 1;
-  return el('span', { className: 'name', title: path },
+  const b = el('button', { type: 'button', className: 'name', title: path, onclick },
     ...(cut ? [el('span', { className: 'dir', textContent: path.slice(0, cut) })] : []),
     el('span', { className: 'base', textContent: path.slice(cut) }));
+  b.setAttribute('aria-label', `${path}: view it and open it with the running command`);
+  return b;
+}
+
+/** A name in the list was clicked: show it in the viewer and hand it to the running op. */
+function pick(f) {
+  picked = f;
+  // Mark the row in place: re-rendering would take keyboard focus off the name.
+  fileList.querySelectorAll('.file').forEach((row) => {
+    const on = row.file === f;
+    row.classList.toggle('picked', on);
+    if (on) row.setAttribute('aria-current', 'true'); else row.removeAttribute('aria-current');
+  });
+  viewFile(f);
+  return route([f]);
 }
 
 function renderFiles() {
   syncSources();
   fileList.hidden = !uploaded.length;
-  const rows = uploaded.map((f) => el('div', { className: 'file' },
-    fileName(f.path),
-    el('span', { className: 'num muted', textContent: fmtBytes(f.file.size) }),
-    el('span', { className: 'actions' },
-      small('view', () => viewFile(f), `view ${f.path}`),
-      small('use', () => route([f]), `open ${f.path} with ${current || 'the right command'}`),
-      small('x', () => forget(f), `remove ${f.path} from the list`))));
+  const rows = uploaded.map((f) => {
+    const row = el('div', { className: f === picked ? 'file picked' : 'file', file: f },
+      fileName(f.path, () => pick(f)),
+      el('span', { className: 'num muted', textContent: fmtBytes(f.file.size) }),
+      el('span', { className: 'actions' }, small('x', () => forget(f), `remove ${f.path} from the list`)));
+    if (f === picked) row.setAttribute('aria-current', 'true');
+    return row;
+  });
   const head = el('div', { className: 'file muted' },
     el('span', { className: 'name', textContent: `${uploaded.length} file${uploaded.length === 1 ? '' : 's'}` }),
-    el('span', { className: 'actions' }, small('clear', () => { uploaded.length = 0; closeView(); renderFiles(); }, 'clear the file list')));
+    el('span', { className: 'actions' }, small('clear', () => { uploaded.length = 0; picked = null; closeView(); renderFiles(); }, 'clear the file list')));
   fileList.replaceChildren(head, ...rows);
 }
 
