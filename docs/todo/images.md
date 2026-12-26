@@ -115,7 +115,9 @@ only takes images while it's running. The original plan:
 4. ~~**GIF writing**~~: done, one frame, exact up to 256 colours, else median
    cut + Floyd-Steinberg
    ([../done/2026-11-24-gif-writing.md](../done/2026-11-24-gif-writing.md)).
-   Left: options for the number of colours and no dithering; animated GIF out
+   Options: `-c <2-256>` colours and `--no-dither`
+   ([../done/2026-12-26-gif-options.md](../done/2026-12-26-gif-options.md)).
+   Left: animated GIF out
    (all frames: the browser's decoder gives only the first, so it needs our
    own GIF reader, or `ImageDecoder` where there is one); interlaced output.
    **TIFF reading** (medium; baseline + LZW / Deflate first).

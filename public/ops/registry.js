@@ -129,6 +129,8 @@ export const OPS = [
       { name: 'width', short: 'w', type: 'size', remember: false, help: 'resize: pixels or %' },
       { name: 'height', short: 'h', type: 'size', remember: false, help: 'resize: pixels or % (with width: fit inside both)' },
       { name: 'background', short: 'b', type: 'colour', placeholder: 'white', help: 'fill transparency with this colour (JPEG / BMP / PPM: white if not set)' },
+      { name: 'colours', short: 'c', type: 'int', min: 2, max: 256, default: 256, help: 'GIF: the most colours in the palette' },
+      { name: 'dither', type: 'bool', default: true, help: 'GIF: dither when colours are reduced (--no-dither: nearest colour)' },
     ],
     aliases: { topng: 'png', tojpg: 'jpeg', towebp: 'webp', togif: 'gif', toico: 'ico' } },
   // Takes any files while running. A checksum list dropped with them

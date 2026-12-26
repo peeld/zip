@@ -17,7 +17,7 @@
 - [ ] Optional: `<link rel="modulepreload">` an op's files when Tab completion settles on its command.
 
 ## New ops
-- [ ] Image follow-ups: TIFF reading, crop, GIF options (colours, no dithering) and animation. `convert` (the browser's codecs, our own GIF / ICO / TGA / QOI / PNM, SVG in, resize, quality, a background colour) is done. See [images.md](images.md).
+- [ ] Image follow-ups: TIFF reading, crop, GIF animation. `convert` (the browser's codecs, our own GIF (with `-c` colours and `--no-dither`) / ICO / TGA / QOI / PNM, SVG in, resize, quality, a background colour) is done. See [images.md](images.md).
 - [ ] More archive / compression / encoding commands (Tier 2 left: lz4, zip encryption, … up to rar), in tiers by difficulty, plus follow-ups on gzip/brotli/xz/zstd/bzip2/7z/iso/base64/tar/ar/cpio/uu/hex/hash/encode. See [new-ops.md](new-ops.md).
 
 ## Later

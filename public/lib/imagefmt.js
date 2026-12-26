@@ -320,14 +320,17 @@ function lzwWriter(minSize) {
 }
 
 /**
- * A GIF89a: one frame, a global palette of up to 256 colours. An image with
- * at most 256 colours (counting "transparent" as one) keeps them exactly;
- * one with more gets a median-cut palette and Floyd-Steinberg dithering.
- * Transparency is on or off: a pixel under half alpha is clear, any other is
- * opaque in its own colour. Reads rows() twice: colours, then pixels.
+ * A GIF89a: one frame, a global palette of up to `colours` (2-256, default
+ * 256). An image with at most that many colours (counting "transparent" as
+ * one) keeps them exactly; one with more gets a median-cut palette and,
+ * unless `dither` is false, Floyd-Steinberg dithering (otherwise each pixel
+ * takes the nearest colour). Transparency is on or off: a pixel under half
+ * alpha is clear, any other is opaque in its own colour. Reads rows() twice:
+ * colours, then pixels.
  */
-function gif(rows, width, height) {
+function gif(rows, width, height, bg, { colours: most = 256, dither = true } = {}) {
   if (width > 65535 || height > 65535) throw new Error('too big for a GIF (at most 65535 pixels a side)');
+  most = Math.min(256, Math.max(2, Math.round(most) || 256));
   const HB = HIST_BITS, HS = 8 - HB;
   const count = new Float64Array(1 << (3 * HB)), sum = new Float64Array(3 << (3 * HB));
   let exact = new Map(), clear = false, last = -1;
@@ -349,8 +352,8 @@ function gif(rows, width, height) {
       }
     }
   });
-  if (exact && exact.size + clear > 256) exact = null;
-  const palette = exact ? [...exact.keys()].map((c) => [c >> 16, (c >> 8) & 255, c & 255]) : medianCut(count, sum, clear ? 255 : 256);
+  if (exact && exact.size + clear > most) exact = null;
+  const palette = exact ? [...exact.keys()].map((c) => [c >> 16, (c >> 8) & 255, c & 255]) : medianCut(count, sum, most - clear);
   const clearIndex = clear ? palette.length : -1;
   const colours = palette.length + clear;
   let bits = 1;
@@ -396,6 +399,10 @@ function gif(rows, width, height) {
         for (let x = 0, i = base; x < width; x++, i += 4) {
           line[x] = px[i + 3] < 128 ? clearIndex : exact.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]);
         }
+      } else if (!dither) {
+        for (let x = 0, i = base; x < width; x++, i += 4) {
+          line[x] = px[i + 3] < 128 ? clearIndex : nearest(px[i], px[i + 1], px[i + 2]);
+        }
       } else {
         // Serpentine: left to right on even rows, right to left on odd ones.
         const rtl = y & 1, step = rtl ? -1 : 1;
@@ -426,7 +433,7 @@ function gif(rows, width, height) {
   return new Blob(parts, { type: 'image/gif' });
 }
 
-/** writer(rows, width, height, bg [r, g, b]) -> Blob, for the formats written here. */
+/** writer(rows, width, height, bg [r, g, b], options) -> Blob, for the formats written here (options: GIF's { colours, dither }). */
 export const WRITERS = { bmp, ppm, tga, qoi, gif };
 
 // ------------------------------------------------------------------ readers

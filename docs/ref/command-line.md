@@ -78,7 +78,7 @@ loading the op. The ops with options:
 
 | op | options |
 |---|---|
-| `convert` | `[to]`, `-q <1-100>`, `-w` / `-h <px\|%>`, `-b <colour>` |
+| `convert` | `[to]`, `-q <1-100>`, `-w` / `-h <px\|%>`, `-b <colour>`, `-c <2-256>`, `--no-dither` |
 | `encode` / `decode` | `[format]` |
 | `zip` | `[name]`, `--compress` / `-0` (store) |
 | `tar` | `[name]`, `-z` / `--no-gzip`, `-H` / `--format pax\|ustar\|gnu` |

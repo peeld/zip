@@ -1503,6 +1503,27 @@ def verify_images(work: Path, results: list):
         got, exp = list(im.convert("RGB").getdata()), list(want.getdata())
         err = sum(abs(a - b) for p, q in zip(got, exp) for a, b in zip(p, q)) / len(exp) / 3
         check(err < 8 and len(set(got)) <= 256, f"convert: PNG of {len(set(exp))} colours -> GIF: {len(set(got))}, off by {err:.2f} a channel")
+    # -c and --no-dither.
+    if im := gif("opaque-c16.gif", (64, 48)):
+        got, exp = list(im.convert("RGB").getdata()), list(want.getdata())
+        err = sum(abs(a - b) for p, q in zip(got, exp) for a, b in zip(p, q)) / len(exp) / 3
+        check(len(set(got)) <= 16 and err < 24, f"convert -c 16: PNG -> GIF of {len(set(got))} colours, off by {err:.2f} a channel")
+    if im := gif("opaque-c16-plain.gif", (64, 48)):
+        # Without dithering, each source colour always becomes the same palette colour.
+        got, exp = list(im.convert("RGB").getdata()), list(want.getdata())
+        to = {}
+        mixed = sum(to.setdefault(q, p) != p for p, q in zip(got, exp))
+        check(len(set(got)) <= 16 and not mixed, f"convert -c 16 --no-dither: {len(set(got))} colours, {mixed} pixels mapped unlike others of their colour")
+    if im := gif("palette-c16.gif", (64, 48)):
+        ref = Image.open(src / "palette.tga")
+        check(list(im.convert("RGB").getdata()) == list(ref.convert("RGB").getdata()), "convert -c 16: 16 colours stay exact")
+    if im := gif("palette-c8.gif", (64, 48)):
+        got = list(im.convert("RGB").getdata())
+        check(len(set(got)) <= 8 and len(im.getpalette()) <= 8 * 3, f"convert -c 8: 16 colours -> {len(set(got))}, an {len(im.getpalette()) // 3}-entry palette")
+    if im := gif("alpha-c2.gif", (64, 48)):
+        px = im.convert("RGBA")
+        check(px.getpixel((8, 20))[3] == 0 and len(im.getcolors()) <= 2 and len(im.getpalette()) <= 2 * 3,
+              f"convert -c 2: transparent and one colour ({im.getcolors()})")
     if im := gif("alpha-qoi.gif", (40, 24)):
         got, exp = list(im.convert("RGBA").getdata()), ap
         bad = [i for i, (p, q) in enumerate(zip(got, exp)) if (p[3] == 255) != (q[3] >= 128) or p[3] not in (0, 255)]

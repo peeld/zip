@@ -601,13 +601,15 @@ doesn't check the CRC.
   transparent pixels' colours included) or turns them into an ImageBitmap
   for the browser's encoders. A cut-off file decodes as far as it goes.
 - **GIF is ours** (GIF89a, one frame, a global palette): `rows` is read
-  twice. First pass: the exact colours (up to 256, transparent counted as
-  one) and a 5-bit-a-channel histogram. 256 or fewer: that palette, every
-  pixel exact. More: `medianCut` on the histogram (split the most crowded
-  box along its longest side at the median; after half the colours, the
-  most crowded × largest box; each colour the mean of its pixels), then
-  serpentine Floyd-Steinberg dithering, with the nearest colour (weighted
-  2:4:3 for R:G:B) cached by 6 bits a channel. Alpha under 128 is the
+  twice. First pass: the exact colours (up to `colours`, 256 unless `-c`
+  says fewer; transparent counted as one) and a 5-bit-a-channel histogram.
+  That many or fewer: that palette, every pixel exact. More: `medianCut` on
+  the histogram (split the most crowded box along its longest side at the
+  median; after half the colours, the most crowded × largest box; each
+  colour the mean of its pixels), then serpentine Floyd-Steinberg
+  dithering, or with `--no-dither` (`dither: false`) each pixel's nearest
+  colour alone. The nearest colour is weighted 2:4:3 for R:G:B and cached
+  by 6 bits a channel. Alpha under 128 is the
   transparent index (a graphic control extension), anything else solid in
   its own colour; `-b` flattens first, as for the others. LZW: variable
   codes from `minSize + 1` bits, widened when the next code reaches `1 <<

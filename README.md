@@ -184,7 +184,9 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
   8-bit. The op lists what a file will lose before converting it.
 - GIF: an image of 256 colours or fewer keeps them exactly; one with more
   gets a 256-colour median-cut palette with Floyd-Steinberg dithering.
-  Transparency is on or off (a pixel under half alpha is clear).
+  `-c <2-256>` sets fewer colours, and `--no-dither` maps each pixel to the
+  nearest one instead. Transparency is on or off (a pixel under half alpha
+  is clear).
 - Transparency becomes white in JPEG, BMP and PPM. JPEG / WebP quality is
   90 unless set (`-q`). Resizing (`-w` / `-h`) shrinks by halves, then a
   last high-quality `drawImage` step; it goes through the canvas, so a

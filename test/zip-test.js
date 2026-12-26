@@ -1320,10 +1320,14 @@ async function run() {
       ['alpha.png', 'ppm', 'alpha.ppm'], ['opaque.png', 'ico', 'opaque.ico'], ['checker.png', 'ico', 'checker.ico'],
       ['opaque.png', 'gif', 'opaque.gif'], ['alpha.png', 'gif', 'alpha.gif'], ['alpha.qoi', 'gif', 'alpha-qoi.gif'],
       ['palette.tga', 'gif', 'palette.gif'], ['grey.pgm', 'gif', 'grey.gif'], ['checker.png', 'gif', 'checker.gif'],
+      // GIF's -c and --no-dither.
+      ['opaque.png', 'gif', 'opaque-c16.gif', { colours: 16 }], ['opaque.png', 'gif', 'opaque-c16-plain.gif', { colours: 16, dither: false }],
+      ['palette.tga', 'gif', 'palette-c16.gif', { colours: 16 }], ['palette.tga', 'gif', 'palette-c8.gif', { colours: 8 }],
+      ['alpha.png', 'gif', 'alpha-c2.gif', { colours: 2 }],
     ];
-    for (const [src, type, out] of conversions) {
+    for (const [src, type, out, more] of conversions) {
       try {
-        const blob = await streamToBlob(offload('image', await img(src), { type }));
+        const blob = await streamToBlob(offload('image', await img(src), { type, ...more }));
         await post(`/upload/img-out/${out}`, blob);
       } catch (e) {
         check(false, `convert: ${src} -> ${type}: ${e.message}`);
@@ -1910,18 +1914,23 @@ async function optionsTests() {
   check(help[0].startsWith('[png|jpeg|webp|gif|ico|bmp|tga|qoi|ppm]') && help.some((l) => /^-q, --quality <1-100> +JPEG \/ WebP quality \(default 90\)$/.test(l)),
     `optionHelp (${help.join(' | ')})`);
   check(completeArg(convert, [], 'w').join() === 'webp' && completeArg(convert, [], '--w').join() === '--width'
-    && completeArg(convert, [], '-').length === 4 && completeArg(OPS.find((o) => o.id === 'encode'), [], 'base').join() === 'base32,base32hex',
+    && completeArg(convert, [], '-').length === 7 && completeArg(OPS.find((o) => o.id === 'encode'), [], 'base').join() === 'base32,base32hex',
     'completeArg: values and flags');
+  const gc = p('gif -c 16 --no-dither');
+  check(JSON.stringify(gc.values) === '{"to":"gif","colours":16,"dither":false}' && !gc.errors.length
+    && formatArgs(convert, { ...defaults(convert), ...gc.values }) === 'gif -c 16 --no-dither'
+    && p('gif -c 1').errors[0] === "colours must be a whole number from 2 to 256 (not '1')",
+    `parseArgs: convert gif -c 16 --no-dither (${JSON.stringify(gc)} / ${p('gif -c 1').errors})`);
   // The registry's lists match the ops' own.
   check(convert.options[0].values.map(([id]) => id).join() === OUTPUTS.map((o) => o.id).join()
     && ['encode', 'decode'].every((id) => OPS.find((o) => o.id === id).options[0].values.map(([x]) => x).join() === ENCODINGS.map((e) => e.id).join()),
     'registry options match lib/image.js OUTPUTS and lib/textenc.js ENCODINGS');
   let got = null;
   const form = optionsForm(convert, { ...defaults(convert), quality: 60 }, (vals) => { got = vals; });
-  check(form.fields.to.value === 'png' && form.fields.quality.value === '60' && form.el.querySelectorAll('label').length === 5, 'optionsForm: fields set');
+  check(form.fields.to.value === 'png' && form.fields.quality.value === '60' && form.el.querySelectorAll('label').length === 7, 'optionsForm: fields set');
   form.fields.width.value = '25%';
   form.fields.width.dispatchEvent(new Event('input'));
-  check(JSON.stringify(got) === '{"to":"png","quality":60,"width":"25%","height":"","background":""}', `optionsForm: reports every value on a change (${JSON.stringify(got)})`);
+  check(JSON.stringify(got) === '{"to":"png","quality":60,"width":"25%","height":"","background":"","colours":256,"dither":true}', `optionsForm: reports every value on a change (${JSON.stringify(got)})`);
 
   // The pack ops: a positional name, and -0 for --no-compress.
   const zipOp = OPS.find((o) => o.id === 'zip'), tarOp = OPS.find((o) => o.id === 'tar');
@@ -2192,7 +2201,8 @@ async function optionsTests() {
     check(imageNotes(await imageInfo(alpha), 'gif').join('; ')
         === 'transparency is on or off: a pixel under half clear becomes clear, any other solid; text dropped; 256 colours at most: more are reduced, with dithering'
       && imageNotes(await imageInfo(alpha), 'gif', { background: 'red' })[0] === 'laid over red: no transparency left'
-      && imageNotes(await imageInfo(await fx2('img/opaque.png')), 'gif').join('; ') === '256 colours at most: more are reduced, with dithering',
+      && imageNotes(await imageInfo(await fx2('img/opaque.png')), 'gif').join('; ') === '256 colours at most: more are reduced, with dithering'
+      && imageNotes(await imageInfo(await fx2('img/opaque.png')), 'gif', { colours: 16, dither: false }).join('; ') === '16 colours at most: more are reduced, without dithering',
       `imageNotes: GIF (${imageNotes(await imageInfo(alpha), 'gif').join('; ')})`);
     // A smooth 512 x 512 gradient (262144 colours): many LZW table resets, and the browser's own decoder reads it back.
     const gw = 512, grad = new Uint8ClampedArray(gw * gw * 4);
@@ -2413,7 +2423,7 @@ async function shellTests() {
     check(cmd.value === 'convert -q 0x20 ' && !field('quality').hasAttribute('aria-invalid'), `shell: 0x hex from the popup (${cmd.value})`);
     type('convert -');
     key('Tab');
-    check(hint.textContent === '--quality  --width  --height  --background', `shell: Tab lists the flags (${hint.textContent})`);
+    check(hint.textContent === '--quality  --width  --height  --background  --colours  --dither  --no-dither', `shell: Tab lists the flags (${hint.textContent})`);
     type('convert we');
     key('Tab');
     check(cmd.value === 'convert webp ' && field('to').value === 'webp', `shell: Tab completes a value (${cmd.value})`);
@@ -2474,7 +2484,7 @@ async function shellTests() {
       `shell: an alias completes, and its popup has its words set (${cmd.value})`);
     type('topng -');
     key('Tab');
-    check(hint.textContent === '--quality  --width  --height  --background' && field('to').value === 'png', `shell: an alias's flags complete (${hint.textContent})`);
+    check(hint.textContent === '--quality  --width  --height  --background  --colours  --dither  --no-dither' && field('to').value === 'png', `shell: an alias's flags complete (${hint.textContent})`);
     type('help md5sum');
     await submit();
     check(d.getElementById('out').textContent.includes('hash - Checksums') && d.getElementById('out').textContent.includes('md5sum (hash md5)'),

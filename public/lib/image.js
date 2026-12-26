@@ -220,8 +220,9 @@ function flatRows(rows, bg) {
  * nothing is left transparent. Without it, formats that can't hold alpha
  * (JPEG, BMP, PPM) get white.
  * `width` / `height`: resize (see resizedSize), through scaled().
+ * `colours` (2-256) / `dither` (default true): GIF's palette (lib/imagefmt.js).
  */
-export async function convertImage(blob, { type = 'png', quality = QUALITY, background = '', width: rw, height: rh } = {}) {
+export async function convertImage(blob, { type = 'png', quality = QUALITY, background = '', width: rw, height: rh, colours, dither } = {}) {
   const out = output(type);
   if (!out.ours) needCanvas();
   if (!(await canWrite(out.mime))) throw new Error(`this browser can't write ${out.label}`);
@@ -239,7 +240,7 @@ export async function convertImage(blob, { type = 'png', quality = QUALITY, back
     if (out.ours) {
       if (!img.pixels) needCanvas();
       const rows = rowsOf(img);
-      return WRITERS[out.id](flatten ? flatRows(rows, bg) : rows, width, height, bg);
+      return WRITERS[out.id](flatten ? flatRows(rows, bg) : rows, width, height, bg, { colours, dither });
     }
     const bitmap = await bitmapOf(img);
     const canvas = new OffscreenCanvas(width, height);
@@ -760,9 +761,9 @@ const PARSERS = {
 /**
  * What converting to OUTPUTS[type] keeps and loses, as short phrases for the
  * user: resize, transparency filled, frames, metadata, depth, lossy encoding.
- * `options`: the op's { quality (1-100), width, height, background }.
+ * `options`: the op's { quality (1-100), width, height, background, colours, dither }.
  */
-export function imageNotes(info, type, { quality = QUALITY * 100, width, height, background } = {}) {
+export function imageNotes(info, type, { quality = QUALITY * 100, width, height, background, colours, dither = true } = {}) {
   const out = output(type);
   const notes = [];
   if (info.vector) {
@@ -796,7 +797,7 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
   const meta = info.meta.filter((m) => m !== 'ICC profile');
   if (meta.length) notes.push(`${meta.join(', ')} dropped`);
   if (info.meta.includes('ICC profile')) notes.push('ICC colour profile dropped (colours converted to sRGB)');
-  if (out.colours) notes.push(`${out.colours} colours at most: more are reduced, with dithering`);
+  if (out.colours) notes.push(`${Math.min(out.colours, colours || out.colours)} colours at most: more are reduced, ${dither ? 'with' : 'without'} dithering`);
   else if (out.id !== 'ico') notes.push(out.lossy ? `lossy, quality ${quality}` : 'lossless');
   return notes;
 }

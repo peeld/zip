@@ -1,6 +1,7 @@
 // Op: convert one image to PNG, JPEG, WebP, GIF, ICO, BMP, TGA, QOI or PPM
 // (lib/image.js), in a worker for big files, optionally resized (-w / -h),
-// at a JPEG / WebP quality (-q) and laid over a colour (-b): registry options,
+// at a JPEG / WebP quality (-q), laid over a colour (-b), with a GIF's
+// colours (-c) and dithering (--no-dither): registry options,
 // core/options.js. Says next to the file what the conversion loses
 // (transparency, frames, metadata, depth).
 //
@@ -59,7 +60,8 @@ function later(make) {
   });
 }
 
-const workerArgs = (choice, options) => ({ type: choice, quality: (options.quality ?? 90) / 100, background: options.background || '' });
+const workerArgs = (choice, options) => ({ type: choice, quality: (options.quality ?? 90) / 100, background: options.background || '',
+  colours: options.colours || 256, dither: options.dither ?? true });
 
 export const mount = transformOp({
   verb: 'Convert',
