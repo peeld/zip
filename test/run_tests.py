@@ -126,13 +126,14 @@ def make_fixtures(work: Path) -> dict:
     has_brotli = make_brotli_fixtures(work, png)
     xzs = make_xz_fixtures(work, src, text, png)
     zstds = make_zstd_fixtures(work, src, text, png)
+    lz4s = make_lz4_fixtures(work, src, text, png)
     bzip2s = make_bzip2_fixtures(work, src, text, png)
     sevenzips = make_7z_fixtures(work, src)
     isos = make_iso_fixtures(work, src)
     images = make_image_fixtures(work)
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
-                                                    "zstds": zstds, "bzip2s": bzip2s, "sevenzips": sevenzips,
+                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "sevenzips": sevenzips,
                                                     "images": images, "isos": isos}))
     return {"zips": zips}
 
@@ -545,8 +546,8 @@ def make_cpio_fixtures(work: Path, src: Path) -> list:
 
 def make_initramfs_fixtures(work: Path, cpio, newc: bytes, names: list) -> list:
     """Initramfs images as dracut / mkinitramfs make them: an uncompressed cpio of CPU microcode, then the
-    real one compressed (each compressor the kernel takes that we read). Plus lz4 after it (not read) and a
-    compressed part that's cut off inside."""
+    real one compressed (each compressor the kernel takes: lz4 in its legacy format). Plus a compressed part
+    that's cut off inside."""
     early = work / "early"
     (early / "kernel/x86/microcode").mkdir(parents=True)
     (early / "kernel/x86/microcode/GenuineIntel.bin").write_bytes(random.Random(5).randbytes(4000))
@@ -556,14 +557,16 @@ def make_initramfs_fixtures(work: Path, cpio, newc: bytes, names: list) -> list:
              "bzip2": bz2.compress(newc)}
     if shutil.which("zstd"):
         parts["zstd"] = subprocess.run(["zstd", "-q", "-c"], input=newc, capture_output=True, check=True).stdout
+    try:
+        import lz4  # noqa: F401
+        parts["lz4"] = lz4_legacy(newc)
+    except ImportError:
+        pass
     out = []
     for kind, data in parts.items():
         (work / f"initrd-{kind}.img").write_bytes(micro + data)
         out.append({"file": f"initrd-{kind}.img", "files": 1 + len(names), "check": names, "formats": ["newc"],
                     "parts": [None, kind], "second": len(micro)})
-    lz4 = b"\x02\x21\x4c\x18" + random.Random(6).randbytes(200)
-    (work / "initrd-lz4.img").write_bytes(micro + lz4)
-    out.append({"file": "initrd-lz4.img", "files": 1, "check": [], "formats": ["newc"], "trailing": len(lz4), "trailingType": "lz4"})
     (work / "initrd-cut.img").write_bytes(micro + gzip.compress(newc[: len(newc) - 2000]))
     out.append({"file": "initrd-cut.img", "files": None, "check": [], "formats": ["newc"],
                 "parts": [None, "gzip"], "second": len(micro), "error": "cpio archive is cut off"})
@@ -742,6 +745,120 @@ def make_xz_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
     (work / "junk.xz").write_bytes(good + b"junk")
     (work / "arm.xz").write_bytes(lzma.compress(small, filters=[{"id": lzma.FILTER_ARM}, {"id": lzma.FILTER_LZMA2}]))
     return xzs
+
+
+def lz4_legacy(data: bytes, hc=False) -> bytes:
+    """The legacy lz4 format (lz4 -l, what the kernel reads): the magic, then 8 MB blocks, each its compressed size and bytes."""
+    import lz4.block
+    out = bytearray(b"\x02\x21\x4c\x18")
+    for i in range(0, len(data), 8 << 20):
+        c = lz4.block.compress(data[i:i + (8 << 20)], store_size=False, mode="high_compression" if hc else "default")
+        out += len(c).to_bytes(4, "little") + c
+    return bytes(out)
+
+
+def lz4_unlegacy(data: bytes) -> bytes:
+    """Decode the legacy lz4 format (for checking what the browser wrote)."""
+    import lz4.block
+    assert data[:4] == b"\x02\x21\x4c\x18", "not the legacy lz4 magic"
+    out, p = bytearray(), 4
+    while p < len(data):
+        n = int.from_bytes(data[p:p + 4], "little")
+        out += lz4.block.decompress(data[p + 4:p + 4 + n], uncompressed_size=8 << 20)
+        p += 4 + n
+    return bytes(out)
+
+
+def make_lz4_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
+    """.lz4 files from the Python lz4 module (pip install lz4; none without it: the lz4 tests are then skipped).
+    Each entry: { file, want (fixture with the expected output), size (content size from the headers, or null) }."""
+    try:
+        import lz4.frame as F
+    except ImportError:
+        return []
+    lz4s = []
+    def add(name, data: bytes, want: str, raw: bytes, size=True):
+        (work / name).write_bytes(data)
+        if not (work / want).exists():
+            (work / want).write_bytes(raw)
+        lz4s.append({"file": name, "want": want, "size": len(raw) if size else None})
+    part = text[:3 << 20]
+    # Python's defaults: 64 KB linked blocks, the content size, no checksum.
+    add("text.lz4", F.compress(text), "bgzf-like.txt", text)
+    add("text-4mb.lz4", F.compress(part, block_size=F.BLOCKSIZE_MAX4MB, block_linked=False, content_checksum=True), "lz4-text.txt", part)
+    add("text-1mb.lz4", F.compress(part, block_size=F.BLOCKSIZE_MAX1MB, content_checksum=True, block_checksum=True), "lz4-text.txt", part)
+    add("text-256k.lz4", F.compress(part, block_size=F.BLOCKSIZE_MAX256KB, store_size=False, content_checksum=True), "lz4-text.txt", part, size=False)
+    add("text-hc.lz4", F.compress(part, compression_level=12, content_checksum=True), "lz4-text.txt", part)
+    add("text-9.lz4", F.compress(part, compression_level=9, block_linked=False), "lz4-text.txt", part)
+    add("random.bin.lz4", F.compress(SOURCES["random.bin"], content_checksum=True), "src/random.bin", SOURCES["random.bin"])  # stored blocks
+    add("empty.lz4", F.compress(b"", content_checksum=True), "src/empty.txt", b"", size=False)  # LZ4F stores no size 0
+    small = text[:100_000]
+    add("small.lz4", F.compress(small, content_checksum=True), "lz4-small.txt", small)
+    add("picture.lz4", F.compress(png, store_size=False), "png.bin", png, size=False)
+    add("multi.lz4", F.compress(b"part one\n") + F.compress(b"part two\n"), "lz4-multi.txt", b"part one\npart two\n")
+    skippable = lambda n, data: (0x184D2A50 + n).to_bytes(4, "little") + len(data).to_bytes(4, "little") + data
+    add("skip.lz4", F.compress(small) + skippable(3, b"skip me") + skippable(15, b""), "lz4-small.txt", small)
+    # Frames of every length near XXH32's 16-byte stripes (its tail paths), each with a checksum.
+    lengths = [1, 3, 4, 5, 15, 16, 17, 31, 32, 33, 100, 1000]
+    add("sizes.lz4", b"".join(F.compress(text[:n], content_checksum=True) for n in lengths), "lz4-sizes.txt", b"".join(text[:n] for n in lengths))
+    # The legacy format: two 8 MB blocks; then a frame after one (the kernel takes them end to end); then zero padding.
+    big = text + text[:100_000]
+    add("legacy.lz4", lz4_legacy(big, hc=True), "lz4-big.txt", big, size=False)
+    add("legacy-cat.lz4", lz4_legacy(b"part one\n") + F.compress(b"part two\n"), "lz4-multi.txt", b"part one\npart two\n", size=False)
+    add("legacy-pad.lz4", lz4_legacy(small) + bytes(1000), "lz4-small.txt", small, size=False)
+    # Archives inside lz4, for untar / uncpio.
+    tar = io.BytesIO()
+    with tarfile.open(fileobj=tar, mode="w") as t:
+        for n in SOURCES:
+            t.add(src / n, n)
+    (work / "python.tar.lz4").write_bytes(F.compress(tar.getvalue()))
+    if (work / "newc.cpio").exists():
+        (work / "newc.cpio.lz4").write_bytes(lz4_legacy((work / "newc.cpio").read_bytes()))
+    # Damaged: a flipped byte, cut off, a wrong checksum, a wrong header checksum, a wrong block checksum,
+    # junk after the end; and unsupported: a dictionary (FLG bit 0, id 7).
+    good = F.compress(small, content_checksum=True)
+    bad = bytearray(good)
+    bad[len(bad) // 2] ^= 0x55
+    (work / "corrupt.lz4").write_bytes(bad)
+    (work / "cut.lz4").write_bytes(good[: len(good) // 2])
+    badcheck = bytearray(good)
+    badcheck[-1] ^= 1
+    (work / "badcheck.lz4").write_bytes(badcheck)
+    badhc = bytearray(good)
+    badhc[4 + 2 + 8] ^= 1  # FLG, BD, the 8-byte size, then HC
+    (work / "badhc.lz4").write_bytes(badhc)
+    blk = bytearray(F.compress(small, block_checksum=True))
+    blk[4 + 2 + 8 + 1 + 4 + 10] ^= 1  # inside the first block's data
+    (work / "badblock.lz4").write_bytes(blk)
+    (work / "junk.lz4").write_bytes(good + b"junk")
+    desc = bytes([0x40 | 0x20 | 0x01, 0x40]) + (7).to_bytes(4, "little")
+    (work / "dict.lz4").write_bytes(b"\x04\x22\x4d\x18" + desc + bytes([(xxh32(desc) >> 8) & 0xFF]) + bytes(4))
+    return lz4s
+
+
+def xxh32(data: bytes, seed=0) -> int:
+    """XXH32, for lz4 frame header checksums the lz4 module can't be asked to write."""
+    P1, P2, P3, P4, P5, M = 0x9E3779B1, 0x85EBCA77, 0xC2B2AE3D, 0x27D4EB2F, 0x165667B1, 0xFFFFFFFF
+    rotl = lambda x, r: ((x << r) | (x >> (32 - r))) & M
+    rnd = lambda acc, lane: rotl((acc + lane * P2) & M, 13) * P1 & M
+    n, p = len(data), 0
+    if n >= 16:
+        v = [(seed + P1 + P2) & M, (seed + P2) & M, seed, (seed - P1) & M]
+        while p + 16 <= n:
+            v = [rnd(v[i], int.from_bytes(data[p + 4 * i:p + 4 * i + 4], "little")) for i in range(4)]
+            p += 16
+        h = (rotl(v[0], 1) + rotl(v[1], 7) + rotl(v[2], 12) + rotl(v[3], 18)) & M
+    else:
+        h = (seed + P5) & M
+    h = (h + n) & M
+    while p + 4 <= n:
+        h = rotl((h + int.from_bytes(data[p:p + 4], "little") * P3) & M, 17) * P4 & M
+        p += 4
+    for b in data[p:]:
+        h = rotl((h + b * P5) & M, 11) * P1 & M
+    h = (h ^ (h >> 15)) * P2 & M
+    h = (h ^ (h >> 13)) * P3 & M
+    return h ^ (h >> 16)
 
 
 def make_zstd_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
@@ -1173,6 +1290,27 @@ def verify_brotli(work: Path, results: list):
         return  # the browser has no native brotli encoder: zip-test.js logged a SKIP
     ok = brotli.decompress(p.read_bytes()) == SOURCES["unicodé 名前.txt"] * 50
     results.append(f"{'PASS' if ok else 'FAIL'} written.br: python brotli decompresses it")
+
+
+def verify_lz4(work: Path, results: list):
+    """Check the .lz4 files the browser wrote with the Python lz4 module (and our legacy reader on its block decoder)."""
+    try:
+        import lz4.frame
+    except ImportError:
+        return
+    for name, want in (("written.lz4", "lz4-text.txt"), ("written-9.lz4", "lz4-text.txt"), ("written-random.lz4", "src/random.bin"),
+                       ("written-legacy.lz4", "lz4-big.txt")):
+        p = work / name
+        if not p.exists():
+            results.append(f"FAIL {name} was not uploaded")
+            continue
+        data = p.read_bytes()
+        try:
+            got = lz4_unlegacy(data) if "legacy" in name else lz4.frame.decompress(data)
+            ok, why = got == (work / want).read_bytes(), "content differs"
+        except Exception as e:  # noqa: BLE001
+            ok, why = False, str(e)
+        results.append(f"{'PASS' if ok else 'FAIL'} {name}: python lz4 decompresses it{'' if ok else f' ({why})'}")
 
 
 # A hand-written module exporting add(i32, i32) -> i32, for the WebAssembly / CSP check.
@@ -1780,6 +1918,7 @@ def main():
     verify_sums(work, results)
     verify_textenc(work, results)
     verify_brotli(work, results)
+    verify_lz4(work, results)
     verify_images(work, results)
 
     print("\n".join(results))

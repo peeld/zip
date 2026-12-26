@@ -262,22 +262,17 @@ async function compressionOf(blob) {
   return head.length === 14 && head[0] < 225 && (await import('./lzma.js')).isLzmaAlone(head) ? 'lzma' : null;
 }
 
-// lz4 (legacy frame, which the kernel uses, or the standard one): not read, but named in `trailingType`.
-const isLz4 = (b) => b.length >= 4 && b[1] === 0x22 && b[2] === 0x4d && b[3] === 0x18 && b[0] === 0x04
-  || b.length >= 4 && b[0] === 0x02 && b[1] === 0x21 && b[2] === 0x4c && b[3] === 0x18;
-
 /**
  * List a .cpio (or .cpio.gz, …) Blob. `start` skips a header first (an rpm's payload offset).
- * Resolves to { entries, compressed, parts, formats, trailing, trailingType, error }:
+ * Resolves to { entries, compressed, parts, formats, trailing, error }:
  *   entries     [{ index, part, name, kind, dir, size, offset, mode, uid, gid, mtime, link, special }]
  *               kind: 'file', 'dir', 'symlink', 'link' (hard link), 'char device',
  *               'block device', 'fifo', 'socket' or 'other'
- *   compressed  the first part's compression ('gzip', 'xz', 'lzma', 'zstd', 'bzip2' or null)
+ *   compressed  the first part's compression ('gzip', 'xz', 'lzma', 'zstd', 'bzip2', 'lz4' or null)
  *   parts       [{ start, compressed, first, count }]: more than one when compressed
  *               data follows an uncompressed cpio (an initramfs)
  *   formats     the header formats seen ('newc', 'crc', 'odc', 'bin-le', 'bin-be')
  *   trailing    bytes after the last archive that aren't read (0 if none)
- *   trailingType  'lz4' if they look like lz4 (not decoded), else null
  *   error       why a second part stopped early (its entries so far are kept), or null
  * Throws if it isn't a cpio (or a compressed file holding one).
  */
@@ -285,7 +280,7 @@ export async function readCpio(blob, { start = 0 } = {}) {
   const entries = [];
   const parts = [];
   const formats = new Set();
-  let trailing = 0, trailingType = null, error = null;
+  let trailing = 0, error = null;
   let part = { start, compressed: await compressionOf(start ? blob.slice(start) : blob), first: 0, count: 0 };
   while (part) {
     const src = sourceFor(blob, part);
@@ -304,10 +299,7 @@ export async function readCpio(blob, { start = 0 } = {}) {
           const rest = blob.slice(restAt);
           const kind = await compressionOf(rest);
           if (kind) next = { start: restAt, compressed: kind, first: entries.length, count: 0 };
-          else {
-            trailing = rest.size;
-            trailingType = isLz4(new Uint8Array(await rest.slice(0, 4).arrayBuffer())) ? 'lz4' : null;
-          }
+          else trailing = rest.size;
         } else {
           trailing = src.pos - state.restAt + await countRest(src);
         }
@@ -325,7 +317,7 @@ export async function readCpio(blob, { start = 0 } = {}) {
     part = next;
   }
   resolveHardLinks(entries);
-  return { entries, compressed: parts[0].compressed, parts, formats: [...formats], trailing, trailingType, error };
+  return { entries, compressed: parts[0].compressed, parts, formats: [...formats], trailing, error };
 }
 
 /** Walk one part, stopping after its listed entries (a part that failed later isn't read past them). */

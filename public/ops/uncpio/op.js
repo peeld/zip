@@ -11,14 +11,14 @@ export const mount = archiveOp({
   noun: 'cpio',
   async open(file) {
     const rpm = isRpm(new Uint8Array(await file.slice(0, 4).arrayBuffer())) ? await readRpm(file) : null;
-    const { entries, parts, formats, trailing, trailingType, error } = await readCpio(file, { start: rpm?.payload ?? 0 });
+    const { entries, parts, formats, trailing, error } = await readCpio(file, { start: rpm?.payload ?? 0 });
     const note = [
       rpm ? `rpm ${rpmLabel(rpm) || 'package'}` : '',
       formats.map((f) => FORMAT[f]).join(' + '),
       // Two parts: an initramfs (CPU microcode, then the real one compressed).
       parts.length > 1 ? `then ${parts[1].compressed}-compressed from byte ${parts[1].start}`
         : parts[0].compressed ? `${parts[0].compressed}-compressed` : '',
-      trailing ? `${fmtBytes(trailing)} of ${trailingType ? `${trailingType} data (not supported)` : 'other data'} after the archive (not read)` : '',
+      trailing ? `${fmtBytes(trailing)} of other data after the archive (not read)` : '',
       error ? `stopped early in ${error}` : '',
     ].filter(Boolean).join(', ');
     return {

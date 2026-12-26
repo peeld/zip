@@ -6,9 +6,10 @@ Built so far: `gzip` / `gunzip`, `base64` / `unbase64`, `tar` / `untar`,
 URL), `brotli` / `unbrotli` (native), `unxz` (.xz, .lzma; also .tar.xz /
 .cpio.xz in untar / uncpio) and `unzstd` (.zst; also .tar.zst / .cpio.zst
 and a .deb's `data.tar.zst`), `bunzip2` (.bz2; also .tar.bz2 / .cpio.bz2),
-`un7z` (.7z: LZMA, LZMA2, Deflate, BZip2, Copy, zstd, with BCJ x86 /
+`lz4` / `unlz4` (.lz4 frames and the kernel's legacy format; also .tar.lz4 /
+.cpio.lz4 and an lz4 initramfs), `un7z` (.7z: LZMA, LZMA2, Deflate, BZip2, Copy, zstd, with BCJ x86 /
 Delta). unzip also reads bzip2 / LZMA / zstd / xz entries, and uncpio reads
-a whole initramfs and .rpm packages. Tier 1 is done except zlib (low demand). `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done. Tier 2 left: lz4,
+a whole initramfs and .rpm packages. Tier 1 is done except zlib (low demand). `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done. Tier 2 left:
 zip encryption, unrar (stored only). How the built ones behave, and the decisions they settled:
 [../ref/formats.md](../ref/formats.md).
 
@@ -87,7 +88,7 @@ and add their content type to the registry `sniff` list (see
   a Web Worker now, so it's only slow, not blocking.
 - [ ] uncpio: an initramfs with more than one compressed part (the kernel
   allows several end to end). Needs the decoders to report where their input
-  ended. lz4 parts (legacy frame) aren't decoded at all (see Tier 2 lz4).
+  ended. (An lz4 part, the kernel's legacy format, is read now.)
 - [ ] uncpio: rpm signatures / digests aren't checked (SHA-256 of the header
   and payload is cheap with `crypto.subtle`); rpm v6 packages are untested.
 - [ ] unzip: Deflate64 (method 9, Windows Explorer writes it for big zips)
@@ -112,6 +113,14 @@ and add their content type to the registry `sniff` list (see
   read past, not shown.
 - [ ] unzstd: dictionaries (`zstd -D`). Rare in files; would need a way to
   give the dictionary (drop two files?).
+- [ ] lz4: levels 10-12 only search further; lz4hc's optimal parser
+  would make them smaller (~1-2%). Linked-block output (`lz4 -BD`), block
+  checksums (`-BX`) and other block sizes (`-B4` … `-B6`) aren't written.
+- [ ] unlz4: speed (~50 MB/s in Firefox, ~165 in Node). Frames with
+  dictionaries (`-D`) are refused, as unzstd does.
+- [ ] un7z: lz4 is a codec of the 7-Zip-zstd fork (check its id and
+  whether it stores plain lz4 frames; then `unlz4`'s reader would fit).
+  Rare outside that fork.
 - [ ] unbase64: skip PEM `-----BEGIN …` / `-----END …` lines instead of
   rejecting them.
 
@@ -127,7 +136,6 @@ Only zlib is left (or fold it into gzip).
 
 | Command | Format | Work | Notes |
 |---|---|---|---|
-| `lz4` / `unlz4` | .lz4 frame | small–med | Both directions are simple. Low demand. |
 | zip: encryption | ZipCrypto, WinZip AES | med | Fits in the existing `unzip`. AES-CTR, PBKDF2 and HMAC-SHA1 are all in `crypto.subtle`. Needs a password prompt in the UI. |
 | `unrar` (stored only) | .rar v4/v5, store method | small–med | Parse headers to **list** any RAR and extract *stored* (uncompressed) entries. A useful stepping stone, but most real RARs are compressed. |
 

@@ -18,7 +18,7 @@
 
 ## New ops
 - [ ] Image follow-ups: crop, GIF animation, TIFF pages past the first. `convert` (the browser's codecs, our own GIF (with `-c` colours and `--no-dither`) / ICO / TGA / QOI / PNM / TIFF (in and out, fax too), SVG in, resize, quality, a background colour) is done. See [images.md](images.md).
-- [ ] More archive / compression / encoding commands (Tier 2 left: lz4, zip encryption, … up to rar), in tiers by difficulty, plus follow-ups on gzip/brotli/xz/zstd/bzip2/7z/iso/base64/tar/ar/cpio/uu/hex/hash/encode. See [new-ops.md](new-ops.md).
+- [ ] More archive / compression / encoding commands (Tier 2 left: zip encryption, … up to rar), in tiers by difficulty, plus follow-ups on gzip/brotli/xz/zstd/bzip2/lz4/7z/iso/base64/tar/ar/cpio/uu/hex/hash/encode. See [new-ops.md](new-ops.md).
 
 ## Later
 - [ ] Command line follow-ups: a `history` command, `help` usage text and a `man` alias, `tar` / `cpio` compressors past gzip, saying where dropped files went, a `theme` command. (`help` completion, per-op aliases and saved history are done.) See [commands.md](commands.md).

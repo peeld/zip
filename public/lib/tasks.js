@@ -12,6 +12,10 @@ export const TASKS = {
   unzstd: async (blob, _, onBytes) => (await import('./zstd.js')).unzstd(blob, { onBytes }),
   /** A .bz2 file. */
   bunzip2: async (blob, _, onBytes) => (await import('./bzip2.js')).bunzip2(blob, { onBytes }),
+  /** A .lz4 file. */
+  unlz4: async (blob, _, onBytes) => (await import('./lz4.js')).unlz4(blob, { onBytes }),
+  /** A file compressed to .lz4; args { level, legacy } for lib/lz4.js lz4. */
+  lz4: async (blob, args, onBytes) => (await import('./lz4.js')).lz4(blob, { ...args, onBytes }),
   /** A zip entry's compressed bytes; args { method, size, name } from the entry. */
   zip: async (blob, entry) => (await import('./zip.js')).decodeEntryData(blob, entry),
   /** One 7z folder's whole output; `blob` is the .7z, args the folder from read7z. */

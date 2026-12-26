@@ -20,6 +20,7 @@
 // 'black'; kept as '#rrggbb' or the name in lower case; '' = not set), text. Values are
 // kept as strings for size / text / choice, arrays (in `values` order) for
 // set, numbers for int (typed in decimal or 0x hex), booleans for bool.
+// `digits: true` on an int lets `-9` mean `--level 9` (gzip / lz4 levels).
 // `what` names the value in help (`--seek <offset>`). `remember: false`:
 // the shell doesn't keep it for the next visit (core/store.js).
 
@@ -130,7 +131,7 @@ function convert(o, raw) {
 
 /**
  * Parse the words after the command name: --name value, --name=value,
- * -x value, -xVALUE, --flag / --no-flag, bundled bool flags (-up), and one
+ * -x value, -xVALUE, --flag / --no-flag, bundled bool flags (-up), -9 for a `digits` int, and one
  * bare word for the positional option (a set takes several). Returns { values (only what was given), errors,
  * bad: { name: the text } for values that didn't convert, so the popup can show them as typed }.
  */
@@ -165,6 +166,9 @@ export function parseArgs(op, words) {
       else if (o.type === 'bool') raw = 'true';
       else if (i + 1 < words.length) raw = words[++i];
       else { errors.push(`--${o.name} needs a value`); continue; }
+    } else if (/^-\d+$/.test(w) && opts.some((x) => x.digits)) { // -9: a level
+      o = opts.find((x) => x.digits);
+      raw = w.slice(1);
     } else if (/^-[^-]/.test(w)) { // -x, -x value, -xVALUE (-0 too: a flag, not a word)
       const off = w.length === 2 && opts.find((x) => x.shortOff === w[1] && x.type === 'bool');
       if (off) { values[off.name] = false; continue; }
@@ -205,6 +209,7 @@ export function formatArgs(op, values, base = defaults(op)) {
       else out.push(o.short ? `-${o.short}` : `--${o.name}`, quote(v.join(',')));
     } else if (o.positional) out.push(quote(String(v)));
     else if (o.type === 'bool') out.push(v ? `--${o.name}` : o.shortOff ? `-${o.shortOff}` : `--no-${o.name}`);
+    else if (o.digits && Number.isSafeInteger(v) && v >= 0) out.push(`-${v}`);
     else out.push(o.short ? `-${o.short}` : `--${o.name}`, quote(String(v)));
   }
   return out.join(' ');
@@ -217,7 +222,7 @@ export function optionHelp(op) {
       : o.type === 'int' ? (o.min != null && o.max != null ? `${o.min}-${o.max}` : 'n') : o.type === 'size' ? 'px|%' : o.type === 'colour' ? 'colour' : o.type === 'bool' ? '' : o.name);
     const flag = o.positional ? `[${what}]${o.type === 'set' ? ' …' : ''}`
       : o.shortOff ? `-${o.shortOff}, --no-${o.name}`
-        : `${o.short ? `-${o.short}, ` : '    '}--${o.name}${what ? ` <${what}>` : ''}`;
+        : `${o.digits ? `-<${what}>, ` : o.short ? `-${o.short}, ` : '    '}--${o.name}${what ? ` <${what}>` : ''}`;
     const d = o.default;
     const dflt = o.type === 'bool' ? (d ? ' (on by default)' : '')
       : d !== undefined && d !== '' ? ` (default ${Array.isArray(d) ? d.join(',') : d})` : '';
@@ -286,7 +291,7 @@ export function optionsForm(op, values, onChange) {
     }
     fields[o.name] = f;
     f.addEventListener(['choice', 'bool', 'set'].includes(o.type) ? 'change' : 'input', () => onChange(read()));
-    const flag = o.positional ? '' : o.shortOff ? `-${o.shortOff} = off` : o.short ? `-${o.short}` : `--${o.name}`;
+    const flag = o.positional ? '' : o.shortOff ? `-${o.shortOff} = off` : o.digits ? '-<n>' : o.short ? `-${o.short}` : `--${o.name}`;
     return el('div', { className: 'opt' },
       el('label', { htmlFor: id, className: 'opt-name', textContent: o.label || o.name }),
       el('span', { className: 'opt-field' }, f),

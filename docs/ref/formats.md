@@ -6,7 +6,7 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
 
 ## Shared decisions
 - **Encode and decode are two commands** (`gzip` / `gunzip`, `base64` /
-  `unbase64`, `tar` / `untar`, `ar` / `unar`, `cpio` / `uncpio`, `brotli` / `unbrotli`, `uuencode` / `uudecode`, `hex` / `unhex`, `encode` / `decode`): one word per direction is easier to find in `help` than a `-d` flag.
+  `unbase64`, `tar` / `untar`, `ar` / `unar`, `cpio` / `uncpio`, `brotli` / `unbrotli`, `lz4` / `unlz4`, `uuencode` / `uudecode`, `hex` / `unhex`, `encode` / `decode`): one word per direction is easier to find in `help` than a `-d` flag.
   Decode-only formats (`unxz`, `unzstd`, `bunzip2`) have no encoder command. Decoders
   accept specific extensions (and content types, `input.sniff`) and go
   *before* `zip` in the registry; encoders take any file and go after it
@@ -75,7 +75,7 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
     allows a worker from one of our own URLs (which would get no CSP on Pages),
     so we never start one that way.
   - **What runs there:** only the jobs in `lib/tasks.js` (unxz, unzstd,
-    bunzip2, a zip entry for methods 12/14/93/95, a 7z folder, an image
+    bunzip2, unlz4, lz4 compression, a zip entry for methods 12/14/93/95, a 7z folder, an image
     conversion). A message names
     a task; it never carries a module URL or code. `offload(task, blob, args)`
     returns a ReadableStream. The Blob is sent (cheap: no copy), chunks come
@@ -238,6 +238,52 @@ doesn't check the CRC.
   short frames (XXH64 tails), `.tar.zst`, `.cpio.zst`, `dpkg-deb -Zzstd`.
   Damaged copies: a flipped byte, cut off, a wrong checksum, junk after the
   end; a dictionary frame and a 2 GB window by hand.
+
+## lz4 (`lib/lz4.js`)
+- Our own, both directions (~520 lines with XXH32), written from lz4's
+  `lz4_Frame_format.md` and `lz4_Block_format.md`. No browser has a native
+  lz4 stream, and the block format is simple enough that a library would
+  buy little.
+- **Reading:** several frames end to end, skippable frames, linked blocks
+  (the 64 KB before each block is kept in front of the output buffer) or
+  independent ones, stored blocks, all the checksums (header byte, block,
+  content: XXH32, `xxh32()`), the content size checked. Frames that need a
+  dictionary are refused. The **legacy format** (`lz4 -l`: magic
+  `02 21 4C 18`, 8 MB blocks with no checksums and no end mark) is read
+  too: it is what the Linux kernel takes, so an initramfs whose second
+  part is lz4 now opens in uncpio. A legacy frame ends at the end of the
+  data or at a word too big to be a block size, which is the next frame's
+  magic (lz4's own rule). Zero padding after the last frame is ignored (a
+  kernel's initramfs is padded); other junk is an error, as with zstd.
+- **Writing** (`lz4`): one frame of independent 4 MB blocks with the
+  content size and checksum (`lz4 --content-size`; a block that doesn't
+  shrink is stored), or the legacy format with `-l`. `-1` (the default) is
+  LZ4's fast greedy parse: one hash probe a position and a step that grows
+  through data that doesn't match. `-2` … `-12` search a hash chain for the
+  longest match, 2^(level-1) candidates, as lz4hc's levels do; lz4's
+  levels 10-12 use an optimal parser, which isn't done, so ours only search
+  further there. Sizes against lz4 1.9.4 on 600 KB of JS: level 9 within
+  2.5% of lz4hc's.
+- **Speed** (headless Firefox, 3 MB of text): compress ~85 MB/s at `-1`,
+  ~20 MB/s at `-9`; decompress ~50 MB/s (Node is ~3x faster). Both run in a
+  Web Worker. Matches are compared 4 bytes at a time, which took `-1` from
+  ~50 to ~73 MB/s in Node.
+- **Info without decompressing:** `lz4Info(blob)` walks the frame and block
+  headers: frames, legacy, content size (null if any frame lacks it, or
+  legacy), checksum, linked, the largest block size.
+- `.tar.lz4` / `.cpio.lz4` go through `lib/decompress.js` (`'lz4'`), so
+  untar and uncpio open them. `.tlz4` -> `.tar`; a name with no other
+  extension gets one from the content.
+- Tests: Python's `lz4` module (liblz4 1.9.4; skipped without it) makes the
+  fixtures: 64 KB linked (its default), 256 KB / 1 MB / 4 MB blocks,
+  block checksums, levels 9 and 12, stored blocks, empty, two frames,
+  skippable frames, 12 short frames (XXH32 tails), legacy with two blocks,
+  legacy followed by a frame, legacy with zero padding, `.tar.lz4`,
+  `.cpio.lz4`, an initramfs. Damaged copies: a flipped byte, cut off, wrong
+  content / header / block checksums, junk; a dictionary frame by hand (with
+  `xxh32` in `run_tests.py` for its header byte). Ours is decompressed by the
+  Python module (and the legacy one block by block), every level round trips
+  through sizes around the 12-byte end rules.
 
 ## bzip2 (`lib/bzip2.js`)
 - Our own decoder, decode only (~400 lines). There's no spec: written from
@@ -497,8 +543,8 @@ doesn't check the CRC.
   one part). Inside a compressed part, only another cpio can follow: the
   decoders don't say where their input ended, so a third compressed part
   (the kernel allows several) is not found. Data that isn't read is counted
-  in `trailing`; lz4 (the kernel's legacy lz4 frame, or a standard one) is
-  named in `trailingType`, not decoded. If a second part breaks partway
+  in `trailing` (`trailingType` is gone: an lz4 part, the kernel's legacy
+  format, is now read like the others). If a second part breaks partway
   (cut off, corrupt), its entries so far are kept and `error` says why
   (`the gzip-compressed part at byte 5120: cpio archive is cut off`), and
   the walks stop after the listed entries, so "Extract all" still works.
@@ -748,10 +794,10 @@ doesn't check the CRC.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
-`tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`) for a gzip (or xz, zstd, bzip2) whose first decompressed
+`tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`) for a gzip (or xz, zstd, bzip2, lz4) whose first decompressed
 bytes are a tar / cpio header, `lzma` for a legacy .lzma header (see xz above), `uu`
 for text starting with a uuencode `begin` line, `iso` for an ISO 9660
 image (`CD001` at byte 32769), or `hex` for an xxd /

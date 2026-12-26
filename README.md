@@ -1,6 +1,6 @@
 # ZipMedia
 
-File tools that run in the browser (currently: zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, gzip, gunzip, unxz, unzstd, bunzip2, brotli, unbrotli, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert). Files are never uploaded: all the
+File tools that run in the browser (currently: zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, brotli, unbrotli, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert). Files are never uploaded: all the
 work happens in the user's tab. The site is plain static files with no build
 step. Third-party code is allowed only when it's light and earns its place,
 and it's vendored under `public/vendor/` (see
@@ -10,13 +10,13 @@ and it's vendored under `public/vendor/` (see
 
 The page is a terminal-style prompt (`>`) under one drop zone. Type `help` to
 list commands, then a command such as `unzip` or `zip`. Or just drop files:
-a single .zip opens in `unzip`, a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 or an .rpm in `uncpio`, a .7z in `un7z`, an .iso in `uniso`, a .gz in
-`gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .br in `unbrotli`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. To check a download, run `hash` and drop the file
+a single .zip opens in `unzip`, a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 or an .rpm in `uncpio`, a .7z in `un7z`, an .iso in `uniso`, a .gz in
+`gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .br in `unbrotli`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. To check a download, run `hash` and drop the file
 together with its `SHA256SUMS` (or paste the expected hash). To convert an
 image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PBM / PGM / PPM / PAM, SVG in;
 PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out), run
 `convert` first: a dropped image goes to `zip` otherwise. Commands with
-settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `hash md5 sha1`), or type the
+settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `lz4 -9`, `hash md5 sha1`), or type the
 command and a space to pick them in a popup under the prompt. The usual names
 work too: `sha256sum`, `md5sum`, `xxd`, `base32`, `unlzma`, `topng`. Settings and
 the command history are kept in the browser for the next visit (`reset`
@@ -36,7 +36,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, viewer, streams, transform, archive, pack, options, store)
-  lib/               shared processing libraries (zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, bzip2.js, 7z.js, iso.js, filters.js, brotli.js, base64.js, uu.js, hex.js, hash.js, crc32.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js)
+  lib/               shared processing libraries (zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, bzip2.js, 7z.js, iso.js, filters.js, brotli.js, base64.js, uu.js, hex.js, hash.js, crc32.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -82,7 +82,7 @@ decoders' workers start from `blob:` URLs, which inherit it (see
 python3 test/run_tests.py
 ```
 
-Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, binutils `ar`, `dpkg-deb` and coreutils `sha256sum` / `md5sum` for fixtures and extra checks; the ar and .deb checks are skipped without them). `xz` adds a few xz fixtures; `zstd` and `bzip2` make the zstd and bzip2 fixtures (those tests are skipped without them); libarchive (`libarchive13`, used through ctypes) and the 7-Zip command line (`7zz`, or p7zip's `7z`) make the 7z fixtures; `genisoimage` (or `mkisofs`) and `mkzftree` (zisofs-tools) make the ISO fixtures (a hand-built image is always tested); Pillow (`pip install pillow`) makes the image fixtures and checks the converted images (skipped without it); the Python `brotli` module (`pip install brotli`) is needed for the brotli tests, which are also skipped (SKIP lines) when the browser has no native brotli. Snap Firefox works too.
+Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, binutils `ar`, `dpkg-deb` and coreutils `sha256sum` / `md5sum` for fixtures and extra checks; the ar and .deb checks are skipped without them). `xz` adds a few xz fixtures; `zstd` and `bzip2` make the zstd and bzip2 fixtures (those tests are skipped without them); libarchive (`libarchive13`, used through ctypes) and the 7-Zip command line (`7zz`, or p7zip's `7z`) make the 7z fixtures; `genisoimage` (or `mkisofs`) and `mkzftree` (zisofs-tools) make the ISO fixtures (a hand-built image is always tested); Pillow (`pip install pillow`) makes the image fixtures and checks the converted images (skipped without it); the Python `lz4` module (`pip install lz4`) makes the lz4 fixtures and checks the .lz4 files the browser writes (skipped without it); the Python `brotli` module (`pip install brotli`) is needed for the brotli tests, which are also skipped (SKIP lines) when the browser has no native brotli. Snap Firefox works too.
 
 ## Deploy
 
@@ -148,10 +148,10 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 ## Limits of lib/cpio.js
 
 - Reads newc (and newc+crc, checksum not checked), odc and old binary cpios,
-  plain or compressed (gzip, xz, zstd, bzip2), and several archives end to end.
+  plain or compressed (gzip, xz, zstd, bzip2, lz4), and several archives end to end.
 - An initramfs (an uncompressed microcode cpio, then the main one compressed
-  with gzip, xz, lzma, zstd or bzip2) is read in full. lz4 isn't, and only
-  one compressed part is found: data after it is reported, not read.
+  with gzip, xz, lzma, zstd, bzip2 or lz4) is read in full. Only one
+  compressed part is found: data after it is reported, not read.
 - .rpm packages: the payload cpio is read; signatures aren't checked. Delta
   rpms and packages with files over 4 GB (rpm's stripped cpio) are refused.
 - Symlinks, hard links (newc stores the data once), devices and FIFOs are

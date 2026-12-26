@@ -29,11 +29,12 @@ public/
     xz.js                         unxz, xzInfo, lzmaInfo, unxzName, isXz, crc64 (.xz and legacy .lzma, decode only)
     lzma.js                       LzmaDecoder, lzma2Chunks, lzmaAlone, lzmaRaw, isLzmaAlone (the LZMA core, for xz and 7z)
     zstd.js                       unzstd, zstdInfo, unzstdName, isZstd, xxh64 (.zst, decode only)
+    lz4.js                        lz4, unlz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block (.lz4 frames and the legacy format, both directions)
     bzip2.js                      bunzip2, bunzip2Chunks, bunzip2Name, isBzip2 (.bz2, decode only)
     7z.js                         read7z, open7zEntry, sevenZipWalk, is7z (.7z, decode only)
     filters.js                    deltaFilter, x86Filter (decode filters shared by xz and 7z)
     brotli.js                     brotli, unbrotli, canBrotli, canUnbrotli (the browser's native codec)
-    decompress.js                 compression, decompress (gzip / xz / zstd / bzip2 around a tar or cpio; loads xz.js / zstd.js / bzip2.js on demand)
+    decompress.js                 compression, decompress (gzip / xz / zstd / bzip2 / lz4 around a tar or cpio; loads xz.js / zstd.js / bzip2.js / lz4.js on demand)
     base64.js                     base64Encode, base64Decode, parseDataUrl, unbase64Name
     uu.js                         uuEncode, readUu, openUuEntry
     hex.js                        hexEncode, hexDecode, hexFormat, unhexSize
@@ -52,7 +53,7 @@ public/
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    unzip/ untar/ unar/ uncpio/ un7z/ uniso/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unbrotli/ brotli/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/   one op.js each
+    unzip/ untar/ unar/ uncpio/ un7z/ uniso/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unbrotli/ brotli/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/   one op.js each
 ```
 
 Rules:

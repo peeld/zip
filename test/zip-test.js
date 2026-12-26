@@ -18,6 +18,7 @@ import { brotli, unbrotli, canBrotli, canUnbrotli } from '../public/lib/brotli.j
 import { unxz, xzInfo, crc64, unxzName, isXz, lzmaInfo } from '../public/lib/xz.js';
 import { isLzmaAlone } from '../public/lib/lzma.js';
 import { unzstd, zstdInfo, unzstdName, isZstd, xxh64 } from '../public/lib/zstd.js';
+import { unlz4, lz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block } from '../public/lib/lz4.js';
 import { read7z, open7zEntry, sevenZipWalk, is7z } from '../public/lib/7z.js';
 import { readIso, openIsoEntry, isIso } from '../public/lib/iso.js';
 import { bunzip2, bunzip2Name, isBzip2 } from '../public/lib/bzip2.js';
@@ -428,6 +429,105 @@ async function run() {
     for (const n of ['text.zst', 'python.tar.zst', 'skip.zst', 'src/random.bin']) types.push(await sniffFile(await fx2(n)));
     if (manifest.cpios.length) types.push(await sniffFile(await fx2('newc.cpio.zst')));
     check(types.join() === 'zst,tar.zst,zst,' + (manifest.cpios.length ? ',cpio.zst' : ''), `sniffFile: zst, tar.zst, cpio.zst (${types.join()})`);
+  }
+
+  // 6l. lz4 (lib/lz4.js): the Python lz4 module made the fixtures (none without it); what we write is checked by verify_lz4.
+  if (!manifest.lz4s.length) skip('lz4: fixtures need the Python lz4 module (pip install lz4)');
+  else {
+    const read = async (s) => bytes(await streamToBlob(s));
+    const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+    const x32 = (s) => { const h = xxh32(); h.update(new TextEncoder().encode(s)); return h.digest(); };
+    const parts = xxh32();
+    for (const c of 'Nobody inspects the spammish repetition') parts.update(new TextEncoder().encode(c));
+    check(x32('') === 0x02cc5d05 && x32('abc') === 0x32d153ff && x32('Nobody inspects the spammish repetition') === 0xe2293b2f
+      && parts.digest() === 0xe2293b2f, 'xxh32: check values, and fed a byte at a time');
+    for (const x of manifest.lz4s) {
+      const blob = await fx2(x.file);
+      const t = performance.now();
+      let got, msg = '';
+      try { got = await read(unlz4(blob)); } catch (e) { msg = e.message; }
+      const want = await bytes(await fx2(x.want));
+      check(got && same(got, want), `unlz4: ${x.file} (${want.length} bytes, ${Math.round(performance.now() - t)} ms) ${msg}`);
+      const info = await lz4Info(blob);
+      check(info.size === x.size, `lz4Info: ${x.file} size ${info.size}, ${info.frames} frame(s), blocks up to ${info.blockMax}`);
+    }
+    const info = async (n) => lz4Info(await fx2(n));
+    const [multi, skipped, sizes, plain, four, legacy, cat] = await Promise.all(
+      ['multi.lz4', 'skip.lz4', 'sizes.lz4', 'text.lz4', 'text-4mb.lz4', 'legacy.lz4', 'legacy-cat.lz4'].map(info));
+    check(multi.frames === 2 && skipped.frames === 1 && sizes.frames === 12 && !plain.checksum && plain.linked && plain.blockMax === 65536
+      && four.checksum && !four.linked && four.blockMax === 4 << 20 && legacy.legacy && legacy.frames === 1 && cat.frames === 2 && cat.legacy,
+      'lz4Info: frames (skippable ones not counted), checksum, linked blocks, block size, legacy');
+    let progress = 0;
+    const tz = await fx2('text-hc.lz4');
+    await read(unlz4(tz, { onBytes: (n) => { progress += n; } }));
+    check(progress === tz.size, `unlz4: onBytes reaches the file size (${progress}/${tz.size})`);
+    const m = {};
+    for (const n of ['corrupt.lz4', 'cut.lz4', 'badcheck.lz4', 'badhc.lz4', 'badblock.lz4', 'junk.lz4', 'dict.lz4']) {
+      m[n] = await err(async () => read(unlz4(await fx2(n))));
+    }
+    check(/^corrupt|checksum failed/.test(m['corrupt.lz4']), `unlz4: a flipped byte is caught (${m['corrupt.lz4']})`);
+    check(m['cut.lz4'] === 'lz4 file is cut off', `unlz4: cut off (${m['cut.lz4']})`);
+    check(m['badcheck.lz4'] === 'lz4 checksum failed: the data is corrupt', `unlz4: wrong checksum (${m['badcheck.lz4']})`);
+    check(m['badhc.lz4'] === 'corrupt lz4 file: frame header checksum', `unlz4: wrong header checksum (${m['badhc.lz4']})`);
+    check(m['badblock.lz4'] === 'lz4 block checksum failed: the data is corrupt', `unlz4: wrong block checksum (${m['badblock.lz4']})`);
+    check(m['junk.lz4'].startsWith('not lz4 data after the end'), `unlz4: junk after the end (${m['junk.lz4']})`);
+    check(m['dict.lz4'].includes('needs a dictionary'), `unlz4: dictionary named (${m['dict.lz4']})`);
+    const cutInfo = await err(async () => lz4Info(await fx2('cut.lz4')));
+    const notLz4 = await err(async () => read(unlz4(await fx2('src/random.bin'))));
+    check(cutInfo === 'lz4 file is cut off' && notLz4 === 'not an lz4 file', `lz4Info: cut off; unlz4: not lz4 (${cutInfo} / ${notLz4})`);
+    const start = await readStart(unlz4(await fx2('picture.lz4')), 512);
+    check(sniffType(start.bytes)?.ext === 'png' && !start.done, 'unlz4: readStart sees the PNG inside');
+    check(unlz4Name('a.txt.lz4') === 'a.txt' && unlz4Name('x.tlz4') === 'x.tar' && unlz4Name('pic.lz4', { ext: 'png' }) === 'pic.png'
+      && unlz4Name('a.LZ4') === 'a' && unlz4Name('data') === 'data.out', 'unlz4Name');
+    const head = async (n) => new Uint8Array(await (await fx2(n)).slice(0, 4).arrayBuffer());
+    check(isLz4(await head('text.lz4')) && isLz4(await head('legacy.lz4')) && !isLz4(await head('src/random.bin')), 'isLz4');
+
+    // Writing: every level round trips, through odd sizes (no match may start in a block's last 12 bytes).
+    const text = await fx2('lz4-text.txt');
+    const sizes2 = [0, 1, 12, 13, 17, 100, 65535, 65536, 70000];
+    let rt = 0;
+    for (const level of [1, 2, 9, 12]) for (const old of [false, true]) for (const n of sizes2) {
+      const src = text.slice(0, n);
+      if (same(await read(unlz4(await streamToBlob(lz4(src, { level, legacy: old })))), await bytes(src))) rt++;
+    }
+    check(rt === 4 * 2 * sizes2.length, `lz4: levels 1/2/9/12, frame and legacy, ${sizes2.length} sizes round trip (${rt})`);
+    const t1 = performance.now();
+    const fast = await streamToBlob(lz4(text));
+    const t2 = performance.now();
+    const nine = await streamToBlob(lz4(text, { level: 9 }));
+    const t3 = performance.now();
+    check(nine.size < fast.size && fast.size < text.size / 2,
+      `lz4: compresses 3 MB of text (level 1: ${fast.size} in ${Math.round(t2 - t1)} ms, level 9: ${nine.size} in ${Math.round(t3 - t2)} ms)`);
+    const fi = await lz4Info(fast);
+    check(fi.size === text.size && fi.checksum && !fi.linked && fi.blockMax === 4 << 20, 'lz4: one frame, 4 MB independent blocks, size and checksum stored');
+    const rnd = await fx2('src/random.bin');
+    const rz = await streamToBlob(lz4(rnd));
+    check(rz.size === rnd.size + 27 && same(await read(unlz4(rz)), await bytes(rnd)), `lz4: incompressible data is stored (${rnd.size} -> ${rz.size}: header 15, block size 4, end mark 4, checksum 4)`);
+    const blk = lz4Block(new TextEncoder().encode('abcabcabcabcabcabcabcabcabcabc'));
+    check(blk.length < 30, `lz4Block: one block (${blk.length} bytes)`);
+    await post('/upload/written.lz4', fast);
+    await post('/upload/written-9.lz4', nine);
+    await post('/upload/written-random.lz4', rz);
+    await post('/upload/written-legacy.lz4', await streamToBlob(lz4(await fx2('lz4-big.txt'), { legacy: true })));
+
+    // Archives inside lz4: untar / uncpio read them through lib/decompress.js.
+    const tlz = await fx2('python.tar.lz4');
+    const t = await readTar(tlz);
+    const hello = t.entries.find((e) => e.name === 'hello.txt');
+    check(t.compressed === 'lz4' && t.entries.filter((e) => e.kind === 'file').length === manifest.sources.length
+      && same(await read(openTarEntry(tlz, hello, { compressed: 'lz4' })), await bytes(await fx2('src/hello.txt'))),
+      'readTar: a .tar.lz4 (list, open one entry)');
+    if (manifest.cpios.length) {
+      const clz = await fx2('newc.cpio.lz4');
+      const c2 = await readCpio(clz);
+      const h2 = c2.entries.find((e) => e.name === 'hello.txt');
+      check(c2.compressed === 'lz4' && same(await read(openCpioEntry(clz, h2, { compressed: 'lz4' })), await bytes(await fx2('src/hello.txt'))),
+        'readCpio: a .cpio.lz4 (legacy format)');
+    }
+    const types = [];
+    for (const n of ['text.lz4', 'legacy.lz4', 'python.tar.lz4', 'src/random.bin']) types.push(await sniffFile(await fx2(n)));
+    if (manifest.cpios.length) types.push(await sniffFile(await fx2('newc.cpio.lz4')));
+    check(types.join() === 'lz4,lz4,tar.lz4,' + (manifest.cpios.length ? ',cpio.lz4' : ''), `sniffFile: lz4, tar.lz4, cpio.lz4 (${types.join()})`);
   }
 
   // 6m. bzip2 (lib/bzip2.js): the bzip2 tool made the fixtures (none without it).
@@ -1032,15 +1132,15 @@ async function run() {
     for (const c of manifest.cpios) {
       const blob = await fx2(c.file);
       const start = c.rpm ? (await readRpm(blob)).payload : 0;
-      const { entries, compressed, parts, formats, trailing, trailingType, error } = await readCpio(blob, { start });
+      const { entries, compressed, parts, formats, trailing, error } = await readCpio(blob, { start });
       const files = entries.filter((e) => e.kind === 'file');
       const wantParts = c.parts || [c.file.endsWith('.gz') ? 'gzip' : null];
       const wantError = c.error ? `the ${wantParts[1]}-compressed part at byte ${c.second}: ${c.error}` : null;
       check((c.files === null || files.length === c.files) && formats.join() === c.formats.join() && compressed === wantParts[0]
         && parts.map((p) => p.compressed).join() === wantParts.join() && (!c.second || parts[1].start === c.second)
-        && trailing === (c.trailing || 0) && trailingType === (c.trailingType || null) && error === wantError,
+        && trailing === (c.trailing || 0) && error === wantError,
         `${c.file}: ${files.length} files (expected ${c.files}), formats ${formats}, parts ${parts.map((p) => p.compressed)}, `
-        + `trailing ${trailing} ${trailingType}, error ${error}`);
+        + `trailing ${trailing}, error ${error}`);
       let ok = 0;
       for (const name of c.check) {
         const e = entries.findLast((x) => x.name === name); // concat.cpio has two hello.txt: the later one wins, as on extract
@@ -1456,6 +1556,10 @@ async function run() {
       && by('a.dat', 'zst') === 'unzstd' && by('a.zst', 'tar.zst') === 'untar' && by('i.img', 'cpio.zst') === 'uncpio'
       && by('a.tar.zst', 'tar.zst', 'unzstd') === 'unzstd',
       'pickOp: .zst -> unzstd, .tar.zst/.tzst or tar inside -> untar, cpio inside -> uncpio, unzstd keeps them while running');
+    check(id([f('a.lz4')]) === 'unlz4' && id([f('a.tar.lz4')]) === 'untar' && id([f('a.tlz4')]) === 'untar' && id([f('i.cpio.lz4')]) === 'uncpio'
+      && by('a.dat', 'lz4') === 'unlz4' && by('a.lz4', 'tar.lz4') === 'untar' && by('a.tlz4', 'tar.lz4') === 'untar' && by('i.img', 'cpio.lz4') === 'uncpio'
+      && by('a.tar.lz4', 'tar.lz4', 'unlz4') === 'unlz4' && id([jpg], 'lz4') === 'lz4' && id([jpg]) === 'zip',
+      'pickOp: .lz4 -> unlz4, .tar.lz4/.tlz4 or tar inside -> untar, cpio inside -> uncpio, unlz4 keeps them while running, lz4 takes a file while running');
     check(id([f('a.bz2')]) === 'bunzip2' && id([f('a.tar.bz2')]) === 'untar' && id([f('a.tbz2')]) === 'untar' && id([f('a.tbz')]) === 'untar'
       && id([f('i.cpio.bz2')]) === 'uncpio' && by('a.dat', 'bz2') === 'bunzip2' && by('a.bz2', 'tar.bz2') === 'untar'
       && by('i.img', 'cpio.bz2') === 'uncpio' && by('a.tar.bz2', 'tar.bz2', 'bunzip2') === 'bunzip2',
@@ -1574,6 +1678,37 @@ async function run() {
         check(root.textContent.includes('xz file is cut off') && root.querySelector('button.primary').disabled, 'unxz op: rejects a cut-off file');
         await api.addFiles([{ path: 'arm.xz', file: new File([await fx2('arm.xz')], 'arm.xz') }]);
         check(root.textContent.includes("ARM filter isn't supported") && root.querySelector('button.primary').disabled, 'unxz op: rejects an unsupported filter');
+      }
+      if (op.id === 'unlz4' && manifest.lz4s.length) {
+        const file = new File([await fx2('small.lz4')], 'notes.txt.lz4');
+        await api.addFiles([{ path: file.name, file }]);
+        const name = root.querySelector('input').value;
+        check(name === 'notes.txt' && root.textContent.includes('lz4, checksum') && root.textContent.includes('97.7 KB uncompressed'),
+          `unlz4 op: reads the frame headers (${name}; ${root.querySelector('.muted')?.textContent})`);
+        const { row, text } = await make(root);
+        check(row.startsWith('notes.txt') && text.length > 100, `unlz4 op: makes the output, view shows it (${row})`);
+        await api.addFiles([{ path: 'picture.lz4', file: new File([await fx2('picture.lz4')], 'picture.lz4') }]);
+        check(root.querySelector('input').value === 'picture.png' && root.textContent.includes('looks like PNG')
+          && root.textContent.includes('size not stored'), 'unlz4 op: names the output from the content, no content size');
+        await api.addFiles([{ path: 'k.lz4', file: new File([await fx2('legacy-pad.lz4')], 'k.lz4') }]);
+        check(root.textContent.includes('lz4 (legacy format)'), 'unlz4 op: legacy format');
+        await api.addFiles([{ path: 'cut.lz4', file: new File([await fx2('cut.lz4')], 'cut.lz4') }]);
+        check(root.textContent.includes('lz4 file is cut off') && root.querySelector('button.primary').disabled, 'unlz4 op: rejects a cut-off file');
+      }
+      if (op.id === 'lz4') {
+        const txt = 'hello lz4 '.repeat(500);
+        await api.addFiles([{ path: 'a.txt', file: new File([txt], 'a.txt') }]);
+        check(root.querySelector('input').value === 'a.txt.lz4' && !root.querySelector('button.primary').disabled, 'lz4 op: suggests a.txt.lz4');
+        const { row } = await make(root);
+        const out = api.products.items.at(-1)?.blob;
+        const back = out && new TextDecoder().decode(await bytes(await streamToBlob(unlz4(out))));
+        check(row.startsWith('a.txt.lz4') && back === txt && out.size < 100, `lz4 op: makes the output (${row})`);
+        api.setOptions({ level: 9, legacy: true });
+        btnIn(root, 'clear')?.click();
+        const r2 = await make(root);
+        const leg = api.products.items.at(-1)?.blob;
+        const magic = leg && [...new Uint8Array(await leg.slice(0, 4).arrayBuffer())].join();
+        check(r2.row.startsWith('a.txt.lz4') && magic === '2,33,76,24', `lz4 op: -9 -l writes the legacy format (${magic})`);
       }
       if (op.id === 'unzstd' && manifest.zstds.length) {
         const file = new File([await fx2('small.zst')], 'notes.txt.zst');
@@ -2049,6 +2184,13 @@ async function optionsTests() {
     && parseArgs(uuOp, ['remote.bin']).values.name === 'remote.bin' && formatArgs(uuOp, { name: 'a b' }) === '"a b"'
     && parseArgs(hashOp, tokenize('md5 --check d41d8cd98f00b204e9800998ecf8427e')).values.check === 'd41d8cd98f00b204e9800998ecf8427e',
   'gzip -n / -N, uuencode [name], hash --check');
+  const lzOp = OPS.find((o) => o.id === 'lz4');
+  const l9 = parseArgs(lzOp, ['-9', '-l']), l13 = parseArgs(lzOp, ['-13']);
+  check(l9.values.level === 9 && l9.values.legacy === true && !l9.errors.length && parseArgs(lzOp, ['--level', '4']).values.level === 4
+    && l13.errors[0] === "level must be a whole number from 1 to 12 (not '13')" && formatArgs(lzOp, { level: 9, legacy: true }) === '-9 --legacy'
+    && formatArgs(lzOp, defaults(lzOp)) === '' && parseArgs(hexOp, ['-9']).errors[0] === 'unknown option -9'
+    && optionHelp(lzOp).some((l) => l.startsWith('-<1-12>, --level <1-12>  ')),
+  `lz4 -9 / -l: a digits option (${JSON.stringify(l9)}; ${optionHelp(lzOp).join(' | ')})`);
   let xv = null;
   const xf = optionsForm(hexOp, defaults(hexOp), (vals) => { xv = vals; });
   xf.fields.group.value = '4';

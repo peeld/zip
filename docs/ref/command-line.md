@@ -88,6 +88,7 @@ loading the op. The ops with options:
 | `hex` | xxd's `-c <cols>`, `-g <bytes>`, `-u`, `-p`, `-s <offset>`, `-l <len>`, `-o <offset>` |
 | `hash` | `[algos] …` (`hash md5 sha1`, or `-a md5,sha1`), `--check <hex>` (the Expected box) |
 | `gzip` | `-n` (no name or time in the header) / `-N` |
+| `lz4` | `-1` … `-12` (`--level`), `-l` / `--legacy` (the kernel's format) |
 | `uuencode` | `[name]`: the name on the `begin` line |
 
 Types (`core/options.js`): choice, set (several of a list: bare words add
@@ -97,7 +98,9 @@ it stays blank and the op picks: `hex -c`), size, bool
 (`shortOff: '0'` makes `-0` mean `--no-compress`; `short` and `shortOff`
 together give gzip's `-N` / `-n`), colour (`#rgb`, `#rrggbb`, the `#`
 optional, or a CSS name; kept as `#rrggbb` or the lower-case name;
-`transparent` is refused), text. `what` names the value in help
+`transparent` is refused), text. An int with `digits: true` also takes
+`-<n>` (`lz4 -9` is `--level 9`; written back as `-9`); only one option of
+an op can have it, and in ops without one `-9` stays an unknown option. `what` names the value in help
 (`--seek <offset>`).
 
 - **Typed:** `convert webp -q 80 -w 50%`. One bare word for the positional

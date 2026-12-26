@@ -40,8 +40,9 @@ jobs:
       # brotli makes the .br fixtures and checks the .br the browser writes (skipped without it, and when
       # the runner's Firefox has no native brotli).
       # Pillow makes the image fixtures and checks the images the browser converts (skipped without it).
-      - name: Install Python brotli and Pillow
-        run: python3 -m pip install -q brotli pillow
+      # lz4 makes the .lz4 fixtures and checks the .lz4 files the browser writes (likewise).
+      - name: Install Python brotli, Pillow and lz4
+        run: python3 -m pip install -q brotli pillow lz4
       - name: Run tests
         run: firefox --version && sha256sum --version | head -1 && python3 test/run_tests.py
 
