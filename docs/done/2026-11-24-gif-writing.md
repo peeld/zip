@@ -30,4 +30,4 @@ ours, in `lib/imagefmt.js`: `convert gif`, or `togif`.
   (Pillow); PNG with alpha keeps its transparent and red pixels; a QOI with every
   alpha value is clear exactly where alpha < 128; a 3072-colour PNG ends up
   at 256 colours or fewer and close; `-b` with GIF; the notes; the gradient
-  read back by the browser. 1172 pass.
+  read back by the browser. 1182 pass.
