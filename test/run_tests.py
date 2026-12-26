@@ -1484,6 +1484,31 @@ def verify_images(work: Path, results: list):
             check(min(greys) >= 96 and max(greys) <= 160,
                   f"convert: a 1-pixel checkerboard shrunk to 16 x 16 is grey, not aliased ({min(greys)}-{max(greys)})")
 
+    # GIF (lib/imagefmt.js): exact colours when there are 256 or fewer, else close; transparency on or off.
+    def gif(name, size):
+        im = load(name, "GIF", size)
+        if im and getattr(im, "is_animated", False):
+            check(False, f"convert: {name} has one frame")
+        return im
+    for name, ref, what in (("palette.gif", Image.open(src / "palette.tga"), "16 colours"),
+                            ("grey.gif", Image.open(src / "grey.pgm"), "a PGM's greys"),
+                            ("checker.gif", Image.open(src / "checker.png"), "black and white")):
+        if im := gif(name, ref.size):
+            check(list(im.convert("RGB").getdata()) == list(ref.convert("RGB").getdata()), f"convert: {name}: {what}, exactly")
+    if im := gif("alpha.gif", (64, 48)):
+        px = im.convert("RGBA")
+        check(px.getpixel((8, 20))[3] == 0 and px.getpixel((50, 20)) == (200, 50, 50, 255) and len(im.getcolors()) <= 4,
+              f"convert: PNG -> GIF keeps transparency and the colour ({px.getpixel((8, 20))}, {px.getpixel((50, 20))})")
+    if im := gif("opaque.gif", (64, 48)):
+        got, exp = list(im.convert("RGB").getdata()), list(want.getdata())
+        err = sum(abs(a - b) for p, q in zip(got, exp) for a, b in zip(p, q)) / len(exp) / 3
+        check(err < 8 and len(set(got)) <= 256, f"convert: PNG of {len(set(exp))} colours -> GIF: {len(set(got))}, off by {err:.2f} a channel")
+    if im := gif("alpha-qoi.gif", (40, 24)):
+        got, exp = list(im.convert("RGBA").getdata()), ap
+        bad = [i for i, (p, q) in enumerate(zip(got, exp)) if (p[3] == 255) != (q[3] >= 128) or p[3] not in (0, 255)]
+        check(not bad, f"convert: QOI with alpha -> GIF: clear where alpha is under 128, solid elsewhere"
+              + (f" (pixel {bad[0]}: {got[bad[0]]} vs {exp[bad[0]]})" if bad else ""))
+
 
 def make_wasm(work: Path) -> None:
     """add.wasm -> add.wasm.js through tools/wasm2js.py, the same way ops will ship wasm."""

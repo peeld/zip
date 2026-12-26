@@ -14,7 +14,7 @@ a single .zip opens in `unzip`, a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2
 `gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .br in `unbrotli`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. To check a download, run `hash` and drop the file
 together with its `SHA256SUMS` (or paste the expected hash). To convert an
 image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TGA, QOI, PBM / PGM / PPM / PAM, SVG in;
-PNG, JPEG, WebP, ICO, BMP, TGA, QOI, PPM out), run
+PNG, JPEG, WebP, GIF, ICO, BMP, TGA, QOI, PPM out), run
 `convert` first: a dropped image goes to `zip` otherwise. Commands with
 settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `hash md5 sha1`), or type the
 command and a space to pick them in a popup under the prompt. The usual names
@@ -171,7 +171,8 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 - The browser does the decoding, so what it reads depends on the browser
   (AVIF: recent ones; HEIC, TIFF, JPEG XL: not Firefox or Chrome). PNG, JPEG
   and WebP are written by the browser. `lib/imagefmt.js` reads TGA, QOI and
-  PNM and writes BMP (24-bit), TGA (32-bit, uncompressed), QOI and PPM (P6);
+  PNM and writes GIF (one frame, 256 colours), BMP (24-bit), TGA (32-bit,
+  uncompressed), QOI and PPM (P6);
   `lib/image.js` makes ICOs (PNG inside: 16, 32, 48 and 256 px, as far as
   the image is big enough; padded to a square). A
   browser that can't write the picked format (Safari: WebP) is told so
@@ -181,11 +182,14 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 - EXIF rotation is applied; then EXIF (and GPS), XMP, ICC profiles and text
   chunks are dropped, colours are converted to sRGB and 16-bit images become
   8-bit. The op lists what a file will lose before converting it.
+- GIF: an image of 256 colours or fewer keeps them exactly; one with more
+  gets a 256-colour median-cut palette with Floyd-Steinberg dithering.
+  Transparency is on or off (a pixel under half alpha is clear).
 - Transparency becomes white in JPEG, BMP and PPM. JPEG / WebP quality is
   90 unless set (`-q`). Resizing (`-w` / `-h`) shrinks by halves, then a
   last high-quality `drawImage` step; it goes through the canvas, so a
   resized image is never pixel-exact.
-  Between TGA / QOI / PNM in and BMP / TGA / QOI / PPM out there's no canvas,
+  Between TGA / QOI / PNM in and GIF / BMP / TGA / QOI / PPM out there's no canvas,
   so every pixel is kept exactly; anything else goes through the canvas,
   which loses the colour of fully transparent pixels.
 - A TGA has no magic number: one is recognised by its TGA 2.0 footer or a

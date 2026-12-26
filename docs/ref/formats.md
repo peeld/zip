@@ -579,19 +579,19 @@ doesn't check the CRC.
   flattens any output: on the canvas with a `fillRect` first, for our own
   writers through `flatRows` (and for ICO, the padding square too). A CSS
   colour name is turned into RGB by a 1×1 canvas (`colourRgb`; it works in a
-  worker). Plan and later phases (GIF writing, TIFF, crop):
+  worker). Plan and later phases (TIFF, crop, animated GIF):
   [../todo/images.md](../todo/images.md).
 - **`convertToBlob` never fails for a type it can't write:** it returns a PNG.
   `canWrite(mime)` encodes a 1×1 canvas once per type and compares the
   result's type, and `convertImage` checks the real result too. Firefox 159
-  writes PNG, JPEG, WebP and BMP, not GIF or AVIF.
+  writes PNG, JPEG, WebP and BMP, not GIF or AVIF (GIF is ours, below).
 - **BMP is ours** (24-bit, bottom-up, BITMAPINFOHEADER): Chrome's canvas
   doesn't write BMP, and ours is the same everywhere.
 - **Our own formats (`lib/imagefmt.js`)** work on RGBA pixels, with no
   canvas or DOM. `WRITERS[id](rows, width, height, bg)`: BMP, TGA (32-bit
   BGRA, uncompressed, top-left origin, TGA 2.0 footer), QOI (the reference
   encoder's choices byte for byte; the header says 4 channels only if a
-  pixel isn't opaque) and PPM (P6, 8-bit). `rows(top, n)` is called 256 rows
+  pixel isn't opaque), PPM (P6, 8-bit) and GIF (below). `rows(top, n)` is called 256 rows
   at a time, so a canvas is read back in strips rather than all at once.
   BMP and PPM flatten alpha onto `bg` themselves. `READERS[id](bytes,
   check)`: QOI, PNM (P1-P6, ASCII and binary, any maxval up to 65535,
@@ -600,6 +600,20 @@ doesn't check the CRC.
   pixels; `convertImage` writes them straight out with one of ours (exact,
   transparent pixels' colours included) or turns them into an ImageBitmap
   for the browser's encoders. A cut-off file decodes as far as it goes.
+- **GIF is ours** (GIF89a, one frame, a global palette): `rows` is read
+  twice. First pass: the exact colours (up to 256, transparent counted as
+  one) and a 5-bit-a-channel histogram. 256 or fewer: that palette, every
+  pixel exact. More: `medianCut` on the histogram (split the most crowded
+  box along its longest side at the median; after half the colours, the
+  most crowded × largest box; each colour the mean of its pixels), then
+  serpentine Floyd-Steinberg dithering, with the nearest colour (weighted
+  2:4:3 for R:G:B) cached by 6 bits a channel. Alpha under 128 is the
+  transparent index (a graphic control extension), anything else solid in
+  its own colour; `-b` flattens first, as for the others. LZW: variable
+  codes from `minSize + 1` bits, widened when the next code reaches `1 <<
+  size`, a clear code when the table holds 4096; the dictionary is an
+  open-addressed hash of `prefix << 8 | index`. The data goes out in
+  255-byte sub-blocks as it fills. At most 65535 pixels a side.
 - **ICO is put together in `lib/image.js`:** a PNG per size (16, 32, 48,
   256, up to the image's longer side; a smaller image gives one icon its own
   size), centred on a transparent square when it isn't one. PNG entries are

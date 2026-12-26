@@ -1296,7 +1296,7 @@ async function run() {
       && convertedName('a.b.webp', 'bmp') === 'a.b.bmp', 'convertedName');
     check(tooBig(16384, 16384) === null && /megapixels/.test(tooBig(20000, 20000)) && /a side/.test(tooBig(40000, 10)), 'tooBig');
     check(await canWrite('image/png') && await canWrite('image/jpeg') && await canWrite('image/bmp') && !(await canWrite('image/avif'))
-      && !(await canWrite('image/gif')), 'canWrite: PNG, JPEG, BMP yes; AVIF, GIF no (the canvas silently gives PNG)');
+      && await canWrite('image/gif'), 'canWrite: PNG, JPEG, BMP, GIF (ours) yes; AVIF no (the canvas silently gives PNG)');
     msg = '';
     try { await convertImage(await img('opaque.png'), { type: 'avif' }); } catch (e) { msg = e.message; }
     check(msg === "can't write avif images", `convertImage: refuses an output it can't write (${msg})`);
@@ -1318,6 +1318,8 @@ async function run() {
       ['opaque.ppm', 'png', 'opaque-from-ppm.png'], ['ascii.ppm', 'png', 'ascii-ppm.png'], ['grey.pgm', 'png', 'grey.png'],
       ['deep.pgm', 'png', 'deep-pgm.png'], ['ascii.pbm', 'png', 'ascii-pbm.png'], ['packed.pbm', 'png', 'packed-pbm.png'],
       ['alpha.png', 'ppm', 'alpha.ppm'], ['opaque.png', 'ico', 'opaque.ico'], ['checker.png', 'ico', 'checker.ico'],
+      ['opaque.png', 'gif', 'opaque.gif'], ['alpha.png', 'gif', 'alpha.gif'], ['alpha.qoi', 'gif', 'alpha-qoi.gif'],
+      ['palette.tga', 'gif', 'palette.gif'], ['grey.pgm', 'gif', 'grey.gif'], ['checker.png', 'gif', 'checker.gif'],
     ];
     for (const [src, type, out] of conversions) {
       try {
@@ -1889,8 +1891,8 @@ async function optionsTests() {
   check(JSON.stringify(a.values) === '{"to":"jpeg","quality":80,"width":"50%","height":"400"}' && !a.errors.length,
     `parseArgs: positional alias, -q 80, --width=, -h400px (${JSON.stringify(a)})`);
   check(p('-q80 --quality 70').values.quality === 70 && p('WebP').values.to === 'webp', 'parseArgs: -q80, the last one wins, labels match');
-  const bad = p('gif -q 0 -x --bogus -w 0 png -q');
-  check(bad.errors.join(' / ') === "to must be one of png, jpeg, webp, ico, bmp, tga, qoi, ppm (not 'gif') / quality must be a whole number from 1 to 100 (not '0')"
+  const bad = p('avif -q 0 -x --bogus -w 0 png -q');
+  check(bad.errors.join(' / ') === "to must be one of png, jpeg, webp, gif, ico, bmp, tga, qoi, ppm (not 'avif') / quality must be a whole number from 1 to 100 (not '0')"
     + " / unknown option -x / unknown option --bogus / width must be pixels or a percentage, like 800 or 50% (not '0') / -q needs a value",
     `parseArgs: errors (${bad.errors.join(' / ')})`);
   check(p('png jpeg').errors[0] === "'jpeg': to is already png", 'parseArgs: one positional');
@@ -1905,7 +1907,7 @@ async function optionsTests() {
   check(formatArgs(convert, v) === 'webp -q 75 -w 50%' && JSON.stringify(p(formatArgs(convert, v)).values) === '{"to":"webp","quality":75,"width":"50%"}'
     && formatArgs(convert, defaults(convert)) === '', 'formatArgs: positional first, only what differs, round trip');
   const help = optionHelp(convert);
-  check(help[0].startsWith('[png|jpeg|webp|ico|bmp|tga|qoi|ppm]') && help.some((l) => /^-q, --quality <1-100> +JPEG \/ WebP quality \(default 90\)$/.test(l)),
+  check(help[0].startsWith('[png|jpeg|webp|gif|ico|bmp|tga|qoi|ppm]') && help.some((l) => /^-q, --quality <1-100> +JPEG \/ WebP quality \(default 90\)$/.test(l)),
     `optionHelp (${help.join(' | ')})`);
   check(completeArg(convert, [], 'w').join() === 'webp' && completeArg(convert, [], '--w').join() === '--width'
     && completeArg(convert, [], '-').length === 4 && completeArg(OPS.find((o) => o.id === 'encode'), [], 'base').join() === 'base32,base32hex',
@@ -2180,6 +2182,45 @@ async function optionsTests() {
       && imageNotes(await imageInfo(alpha), 'jpeg', { background: '#000000' })[0] === 'any transparency becomes #000000'
       && imageNotes(await imageInfo(await fx2('img/opaque.png')), 'png', { background: 'red' }).join() === 'lossless',
       'imageNotes: background');
+
+    // GIF (lib/imagefmt.js): exact up to 256 colours, else median cut + dithering; transparency on or off.
+    const gifGreen = await convertImage(alpha, { type: 'gif', background: '#00ff00' });
+    const gifPlain = await convertImage(alpha, { type: 'gif' });
+    check(gifGreen.type === 'image/gif' && await pix(gifGreen, 8, 20) === '0,255,0,255' && await pix(gifGreen, 50, 20) === '200,50,50,255'
+      && await pix(gifPlain, 8, 20) === '0,0,0,0' && await pix(gifPlain, 50, 20) === '200,50,50,255',
+      `convertImage: GIF keeps transparency, or lays it over -b (${await pix(gifPlain, 8, 20)} / ${await pix(gifGreen, 8, 20)})`);
+    check(imageNotes(await imageInfo(alpha), 'gif').join('; ')
+        === 'transparency is on or off: a pixel under half clear becomes clear, any other solid; text dropped; 256 colours at most: more are reduced, with dithering'
+      && imageNotes(await imageInfo(alpha), 'gif', { background: 'red' })[0] === 'laid over red: no transparency left'
+      && imageNotes(await imageInfo(await fx2('img/opaque.png')), 'gif').join('; ') === '256 colours at most: more are reduced, with dithering',
+      `imageNotes: GIF (${imageNotes(await imageInfo(alpha), 'gif').join('; ')})`);
+    // A smooth 512 x 512 gradient (262144 colours): many LZW table resets, and the browser's own decoder reads it back.
+    const gw = 512, grad = new Uint8ClampedArray(gw * gw * 4);
+    for (let y = 0, i = 0; y < gw; y++) for (let x = 0; x < gw; x++, i += 4) grad.set([x >> 1, y >> 1, (x + y) >> 2, 255], i);
+    const gradGif = await convertImage(new Blob([`P7\nWIDTH ${gw}\nHEIGHT ${gw}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n`, grad]), { type: 'gif' });
+    const gb = await createImageBitmap(gradGif);
+    const gc = new OffscreenCanvas(gw, gw).getContext('2d');
+    gc.drawImage(gb, 0, 0);
+    const gp = gc.getImageData(0, 0, gw, gw).data;
+    // Per pixel, and over 8 x 8 blocks (dithering keeps the average colour).
+    let e1 = 0, eb = 0, colours = new Set();
+    for (let i = 0; i < gp.length; i += 4) {
+      e1 += Math.abs(gp[i] - grad[i]) + Math.abs(gp[i + 1] - grad[i + 1]) + Math.abs(gp[i + 2] - grad[i + 2]);
+      colours.add((gp[i] << 16) | (gp[i + 1] << 8) | gp[i + 2]);
+    }
+    for (let by = 0; by < gw; by += 8) {
+      for (let bx = 0; bx < gw; bx += 8) {
+        for (let ch = 0; ch < 3; ch++) {
+          let d = 0;
+          for (let y = by; y < by + 8; y++) for (let x = bx; x < bx + 8; x++) d += gp[(y * gw + x) * 4 + ch] - grad[(y * gw + x) * 4 + ch];
+          eb += Math.abs(d / 64);
+        }
+      }
+    }
+    e1 /= gw * gw * 3;
+    eb /= (gw / 8) ** 2 * 3;
+    check(gb.width === gw && colours.size <= 256 && colours.size > 200 && e1 < 8 && eb < 1.5,
+      `convertImage: a 512 x 512 gradient as GIF: ${colours.size} colours, off by ${e1.toFixed(2)} a channel, ${eb.toFixed(2)} over 8 x 8 blocks`);
   }
 
   // The ops given options through mount, as the shell does.

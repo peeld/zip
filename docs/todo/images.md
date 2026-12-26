@@ -1,12 +1,14 @@
 # Image conversion: plan
 
-Status (2026-11-23): **phases 1, 2 and 3 done**: `convert` turns one image
-(PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TGA, QOI, PNM, SVG / SVGZ) into PNG, JPEG, WebP,
-ICO, BMP, TGA, QOI or PPM, in the browser, with nothing uploaded, with a
-background colour (`-b`) if wanted
+Status (2026-11-24): **phases 1, 2 and 3 done, and GIF writing from phase
+4**: `convert` turns one image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TGA,
+QOI, PNM, SVG / SVGZ) into PNG, JPEG, WebP, GIF, ICO, BMP, TGA, QOI or PPM,
+in the browser, with nothing uploaded, with a background colour (`-b`) if
+wanted
 ([../done/2026-11-20-image-convert.md](../done/2026-11-20-image-convert.md),
 [../done/2026-11-20-image-formats.md](../done/2026-11-20-image-formats.md),
-[../done/2026-11-23-svg-and-background.md](../done/2026-11-23-svg-and-background.md);
+[../done/2026-11-23-svg-and-background.md](../done/2026-11-23-svg-and-background.md),
+[../done/2026-11-24-gif-writing.md](../done/2026-11-24-gif-writing.md);
 how it works: [../ref/formats.md](../ref/formats.md), "Images"). The later
 phases below are open.
 
@@ -24,7 +26,7 @@ started from a `blob:` URL (the same way `lib/offload.js` starts workers):
 |---|---|---|
 | PNG, JPEG, WebP | yes (probed) | yes, on the page and in a worker |
 | BMP | yes (24-bit, tested) | yes (24-bit: 9270 bytes for 64×48); we write our own anyway |
-| GIF, APNG, animated WebP | yes, first frame only (tested) | GIF: **no**, silently returns a PNG |
+| GIF, APNG, animated WebP | yes, first frame only (tested) | GIF: **no**, silently returns a PNG (we write our own) |
 | ICO | yes: the largest size (48 of 16/32/48, tested) | not probed |
 | AVIF | expected (not probed) | **no**: silently returns a PNG |
 | JPEG XL | expected no | no (silently PNG) |
@@ -110,8 +112,13 @@ only takes images while it's running. The original plan:
    size (`-w` / `-h`), .svgz too
    ([../done/2026-11-23-svg-and-background.md](../done/2026-11-23-svg-and-background.md)).
    Left: SVGZ preview in the viewer; trying Chrome / Safari.
-4. **GIF writing** (needs colour quantisation: median cut or octree, plus LZW;
-   medium), **TIFF reading** (medium; baseline + LZW / Deflate first).
+4. ~~**GIF writing**~~: done, one frame, exact up to 256 colours, else median
+   cut + Floyd-Steinberg
+   ([../done/2026-11-24-gif-writing.md](../done/2026-11-24-gif-writing.md)).
+   Left: options for the number of colours and no dithering; animated GIF out
+   (all frames: the browser's decoder gives only the first, so it needs our
+   own GIF reader, or `ImageDecoder` where there is one); interlaced output.
+   **TIFF reading** (medium; baseline + LZW / Deflate first).
 5. **AVIF / JPEG XL / HEIC:** would need WebAssembly codecs of ~1 MB+ each
    (Tier 3 in [new-ops.md](new-ops.md)). Skip unless asked. HEIC also has
    patent / licence questions.
@@ -121,7 +128,7 @@ only takes images while it's running. The original plan:
 
 ## Open questions
 
-- Name: went with `convert`, with aliases `topng`, `tojpg`, `towebp`, `toico`.
+- Name: went with `convert`, with aliases `topng`, `tojpg`, `towebp`, `togif`, `toico`.
 - Several files at once (a folder of HEIC → JPEG is a common wish)?
   `transformOp` is one file in, one out; a batch would want a zip of the outputs.
 - ~~Transparency in JPEG / BMP~~: white unless `-b` says otherwise.

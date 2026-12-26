@@ -1,4 +1,4 @@
-// Op: convert one image to PNG, JPEG, WebP, ICO, BMP, TGA, QOI or PPM
+// Op: convert one image to PNG, JPEG, WebP, GIF, ICO, BMP, TGA, QOI or PPM
 // (lib/image.js), in a worker for big files, optionally resized (-w / -h),
 // at a JPEG / WebP quality (-q) and laid over a colour (-b): registry options,
 // core/options.js. Says next to the file what the conversion loses
@@ -14,7 +14,7 @@ import { OUTPUTS, output, imageInfo, imageNotes, canWrite, tooBig, svgTooBig, co
 
 // A new file keeps the picked format, unless it's already in that format:
 // then a PNG goes to JPEG (the usual reason to convert one), anything else to PNG.
-const SAME = { png: 'png', jpg: 'jpeg', webp: 'webp', bmp: 'bmp', ico: 'ico', tga: 'tga', qoi: 'qoi', pnm: 'ppm' };
+const SAME = { png: 'png', jpg: 'jpeg', webp: 'webp', gif: 'gif', bmp: 'bmp', ico: 'ico', tga: 'tga', qoi: 'qoi', pnm: 'ppm' };
 const pickFor = (info, picked) => (SAME[info.format] !== picked ? picked : info.format === 'png' ? 'jpeg' : 'png');
 
 /** The SVG `file` drawn at width × height, as a PNG Blob. Page only (needs <img>). */

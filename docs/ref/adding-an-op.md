@@ -46,7 +46,7 @@ public/
     hash.js                       ALGOS, hasher, hashStream, formatSums, parseSums, sumsFileAlgo, parseExpected
     magic.js                      sniffType (magic numbers -> { ext, mime }), extForMime, sniffFile (routing), decodedName, isSvg
     image.js                      convertImage, imageInfo, imageNotes, canWrite, OUTPUTS (the browser's codecs; ICO writer), svgSize, sizedSvg, svgText, colourRgb
-    imagefmt.js                   READERS (QOI, PNM, TGA), WRITERS (BMP, TGA, QOI, PPM): RGBA pixels, no canvas
+    imagefmt.js                   READERS (QOI, PNM, TGA), WRITERS (GIF, BMP, TGA, QOI, PPM), medianCut: RGBA pixels, no canvas
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)

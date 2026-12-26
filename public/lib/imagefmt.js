@@ -1,5 +1,5 @@
 // Image formats read and written in plain JS, to and from RGBA pixels: QOI,
-// PNM (PBM / PGM / PPM / PAM), TGA, and the BMP writer. No DOM, no canvas:
+// PNM (PBM / PGM / PPM / PAM), TGA, and the GIF and BMP writers. No DOM, no canvas:
 // lib/image.js hands the writers pixels (from a canvas, or from a reader
 // here) and turns what the readers return into an ImageBitmap when it needs
 // the browser's encoders. See docs/ref/formats.md, "Images".
@@ -8,7 +8,8 @@
 //   const blob = WRITERS.tga(rows, width, height, [255, 255, 255]);      // rows(top, n): RGBA of n rows
 //
 // Writers read `rows` STRIP rows at a time, so a canvas isn't copied out all
-// at once. Formats without alpha (BMP, PPM) are flattened onto `bg` here.
+// at once. Formats without alpha (BMP, PPM) are flattened onto `bg` here;
+// GIF reads them twice (its palette, then the pixels).
 
 export const STRIP = 256;
 
@@ -165,8 +166,268 @@ function qoi(rows, width, height) {
   return new Blob([head, ...body, end], { type: 'image/qoi' });
 }
 
+// ------------------------------------------------------------------ GIF
+
+const HIST_BITS = 5; // histogram for median cut: 5 bits a channel, 32768 bins
+const MAP_BITS = 6;  // nearest-colour cache: 6 bits a channel
+
+/**
+ * A palette of at most `max` colours for the histogram `count` (pixels a
+ * 5-bit-a-channel bin) with `sum` (their R, G, B totals): median cut. Boxes are
+ * split along their longest side at the median pixel, the most crowded first,
+ * then (after half the colours) the most crowded × largest, so big flat areas
+ * and wide spreads of colour both get some. Each colour is the mean of its box.
+ */
+export function medianCut(count, sum, max) {
+  const S = 1 << HIST_BITS;
+  const bin = (r, g, b) => (r << (2 * HIST_BITS)) | (g << HIST_BITS) | b;
+  // A box: [lo, hi] (inclusive) on each axis, shrunk to the bins in use, and its pixel count.
+  const fit = (box) => {
+    const lo = [S, S, S], hi = [-1, -1, -1];
+    let n = 0;
+    for (let r = box.lo[0]; r <= box.hi[0]; r++) {
+      for (let g = box.lo[1]; g <= box.hi[1]; g++) {
+        for (let b = box.lo[2]; b <= box.hi[2]; b++) {
+          const c = count[bin(r, g, b)];
+          if (!c) continue;
+          n += c;
+          const v = [r, g, b];
+          for (let k = 0; k < 3; k++) { if (v[k] < lo[k]) lo[k] = v[k]; if (v[k] > hi[k]) hi[k] = v[k]; }
+        }
+      }
+    }
+    return n ? { lo, hi, n } : null;
+  };
+  const volume = (box) => (box.hi[0] - box.lo[0] + 1) * (box.hi[1] - box.lo[1] + 1) * (box.hi[2] - box.lo[2] + 1);
+  const first = fit({ lo: [0, 0, 0], hi: [S - 1, S - 1, S - 1] });
+  if (!first) return [];
+  const boxes = [first];
+  while (boxes.length < max) {
+    const byVolume = boxes.length >= max / 2;
+    let best = -1, score = 0;
+    boxes.forEach((box, i) => {
+      if (volume(box) === 1) return; // one bin: can't split
+      const s = byVolume ? box.n * volume(box) : box.n;
+      if (s > score) { score = s; best = i; }
+    });
+    if (best < 0) break;
+    const box = boxes[best];
+    let axis = 0;
+    for (let k = 1; k < 3; k++) if (box.hi[k] - box.lo[k] > box.hi[axis] - box.lo[axis]) axis = k;
+    // Pixels in each slice along the axis; cut after the slice where half are passed (never at the end).
+    const slices = new Float64Array(S);
+    for (let r = box.lo[0]; r <= box.hi[0]; r++) {
+      for (let g = box.lo[1]; g <= box.hi[1]; g++) {
+        for (let b = box.lo[2]; b <= box.hi[2]; b++) slices[[r, g, b][axis]] += count[bin(r, g, b)];
+      }
+    }
+    let cut = box.lo[axis], seen = slices[cut];
+    while (cut < box.hi[axis] - 1 && seen < box.n / 2) seen += slices[++cut];
+    const a = { lo: [...box.lo], hi: [...box.hi] }, b = { lo: [...box.lo], hi: [...box.hi] };
+    a.hi[axis] = cut;
+    b.lo[axis] = cut + 1;
+    boxes.splice(best, 1, ...[fit(a), fit(b)].filter(Boolean));
+  }
+  return boxes.map((box) => {
+    const t = [0, 0, 0];
+    for (let r = box.lo[0]; r <= box.hi[0]; r++) {
+      for (let g = box.lo[1]; g <= box.hi[1]; g++) {
+        for (let b = box.lo[2]; b <= box.hi[2]; b++) {
+          const i = bin(r, g, b);
+          for (let k = 0; k < 3; k++) t[k] += sum[i * 3 + k];
+        }
+      }
+    }
+    return t.map((v) => Math.round(v / box.n));
+  });
+}
+
+/**
+ * GIF LZW: feed it palette indices a row at a time, then end(). Returns the
+ * image data as sub-blocks (a length byte, up to 255 bytes) as they fill,
+ * so a big image isn't held twice.
+ */
+function lzwWriter(minSize) {
+  const clear = 1 << minSize, eoi = clear + 1;
+  const HSIZE = 8192; // open addressing, at most 4096 - 258 entries
+  const keys = new Int32Array(HSIZE), codes = new Int16Array(HSIZE);
+  let size, next, prefix = -1, acc = 0, bits = 0;
+  let buf = new Uint8Array(65536 + 255), at = 0;
+  const parts = [];
+  const flush = (all) => { // whole sub-blocks out of buf (all: the last, short one too)
+    const n = all ? at : at - (at % 255);
+    if (!n) return;
+    const out = new Uint8Array(n + Math.ceil(n / 255));
+    let o = 0;
+    for (let i = 0; i < n; i += 255) {
+      const len = Math.min(255, n - i);
+      out[o++] = len;
+      out.set(buf.subarray(i, i + len), o);
+      o += len;
+    }
+    parts.push(out);
+    buf.copyWithin(0, n, at);
+    at -= n;
+  };
+  const emit = (code) => {
+    acc |= code << bits;
+    bits += size;
+    while (bits >= 8) {
+      buf[at++] = acc & 255;
+      acc >>>= 8;
+      bits -= 8;
+    }
+    if (at >= 65536) flush(false);
+  };
+  const reset = () => {
+    keys.fill(-1);
+    size = minSize + 1;
+    next = eoi + 1;
+  };
+  reset();
+  emit(clear);
+  return {
+    write(indices) {
+      for (let i = 0; i < indices.length; i++) {
+        const k = indices[i];
+        if (prefix < 0) { prefix = k; continue; }
+        const key = (prefix << 8) | k;
+        let h = (Math.imul(key, 0x9e3779b1) >>> 19) & (HSIZE - 1);
+        while (keys[h] !== -1 && keys[h] !== key) h = (h + 1) & (HSIZE - 1);
+        if (keys[h] === key) { prefix = codes[h]; continue; }
+        emit(prefix);
+        if (next === 4096) {
+          emit(clear);
+          reset();
+        } else {
+          if (next >= 1 << size) size++; // the decoder widens one code later
+          keys[h] = key;
+          codes[h] = next++;
+        }
+        prefix = k;
+      }
+      flush(false);
+      return parts.splice(0);
+    },
+    end() {
+      if (prefix >= 0) emit(prefix);
+      emit(eoi);
+      if (bits) buf[at++] = acc & 255;
+      flush(true);
+      return [...parts.splice(0), new Uint8Array([0])]; // the block terminator
+    },
+  };
+}
+
+/**
+ * A GIF89a: one frame, a global palette of up to 256 colours. An image with
+ * at most 256 colours (counting "transparent" as one) keeps them exactly;
+ * one with more gets a median-cut palette and Floyd-Steinberg dithering.
+ * Transparency is on or off: a pixel under half alpha is clear, any other is
+ * opaque in its own colour. Reads rows() twice: colours, then pixels.
+ */
+function gif(rows, width, height) {
+  if (width > 65535 || height > 65535) throw new Error('too big for a GIF (at most 65535 pixels a side)');
+  const HB = HIST_BITS, HS = 8 - HB;
+  const count = new Float64Array(1 << (3 * HB)), sum = new Float64Array(3 << (3 * HB));
+  let exact = new Map(), clear = false, last = -1;
+  strips(height, (top, n) => {
+    const px = rows(top, n);
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 128) { clear = true; continue; }
+      const r = px[i], g = px[i + 1], b = px[i + 2];
+      const h = ((r >> HS) << (2 * HB)) | ((g >> HS) << HB) | (b >> HS);
+      count[h]++;
+      sum[h * 3] += r; sum[h * 3 + 1] += g; sum[h * 3 + 2] += b;
+      const c = (r << 16) | (g << 8) | b;
+      if (exact && c !== last) {
+        last = c;
+        if (!exact.has(c)) {
+          if (exact.size === 256) exact = null;
+          else exact.set(c, exact.size);
+        }
+      }
+    }
+  });
+  if (exact && exact.size + clear > 256) exact = null;
+  const palette = exact ? [...exact.keys()].map((c) => [c >> 16, (c >> 8) & 255, c & 255]) : medianCut(count, sum, clear ? 255 : 256);
+  const clearIndex = clear ? palette.length : -1;
+  const colours = palette.length + clear;
+  let bits = 1;
+  while (1 << bits < colours) bits++;
+  const minSize = Math.max(2, bits);
+
+  const head = [...ascii('GIF89a'), width & 255, width >> 8, height & 255, height >> 8,
+    0x80 | ((bits - 1) << 4) | (bits - 1), 0, 0];
+  const table = new Uint8Array(3 << bits);
+  palette.forEach((c, i) => table.set(c, i * 3));
+  const gce = clear ? [0x21, 0xf9, 4, 1, 0, 0, clearIndex, 0] : [];
+  const desc = [0x2c, 0, 0, 0, 0, width & 255, width >> 8, height & 255, height >> 8, 0, minSize];
+  const parts = [new Uint8Array(head), table, new Uint8Array([...gce, ...desc])];
+
+  // Nearest palette colour, cached by 6 bits a channel.
+  const MS = 8 - MAP_BITS;
+  const cache = new Int16Array(1 << (3 * MAP_BITS)).fill(-1);
+  const nearest = (r, g, b) => {
+    const key = ((r >> MS) << (2 * MAP_BITS)) | ((g >> MS) << MAP_BITS) | (b >> MS);
+    let best = cache[key];
+    if (best >= 0) return best;
+    const cr = (r & ~((1 << MS) - 1)) + (1 << (MS - 1)), cg = (g & ~((1 << MS) - 1)) + (1 << (MS - 1)), cb = (b & ~((1 << MS) - 1)) + (1 << (MS - 1));
+    let dist = Infinity;
+    for (let i = 0; i < palette.length; i++) {
+      const p = palette[i];
+      const d = 2 * (p[0] - cr) ** 2 + 4 * (p[1] - cg) ** 2 + 3 * (p[2] - cb) ** 2;
+      if (d < dist) { dist = d; best = i; }
+    }
+    cache[key] = best;
+    return best;
+  };
+
+  const lzw = lzwWriter(minSize);
+  const line = new Uint8Array(width);
+  // Error carried to this row and the next: (width + 2) × RGB, one pixel of margin each side.
+  let err = new Float32Array((width + 2) * 3), below = new Float32Array((width + 2) * 3);
+  let y = 0;
+  strips(height, (top, n) => {
+    const px = rows(top, n);
+    for (let row = 0; row < n; row++, y++) {
+      const base = row * width * 4;
+      if (exact) {
+        for (let x = 0, i = base; x < width; x++, i += 4) {
+          line[x] = px[i + 3] < 128 ? clearIndex : exact.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]);
+        }
+      } else {
+        // Serpentine: left to right on even rows, right to left on odd ones.
+        const rtl = y & 1, step = rtl ? -1 : 1;
+        below.fill(0);
+        for (let k = 0, x = rtl ? width - 1 : 0; k < width; k++, x += step) {
+          const i = base + x * 4, e = (x + 1) * 3;
+          if (px[i + 3] < 128) { line[x] = clearIndex; continue; }
+          const r = Math.min(255, Math.max(0, px[i] + err[e]));
+          const g = Math.min(255, Math.max(0, px[i + 1] + err[e + 1]));
+          const b = Math.min(255, Math.max(0, px[i + 2] + err[e + 2]));
+          const p = nearest(r | 0, g | 0, b | 0);
+          line[x] = p;
+          const c = palette[p], ahead = e + 3 * step, behind = e - 3 * step;
+          for (let ch = 0; ch < 3; ch++) {
+            const d = (ch === 0 ? r : ch === 1 ? g : b) - c[ch];
+            err[ahead + ch] += d * 7 / 16;
+            below[behind + ch] += d * 3 / 16;
+            below[e + ch] += d * 5 / 16;
+            below[ahead + ch] += d / 16;
+          }
+        }
+        [err, below] = [below, err];
+      }
+      parts.push(...lzw.write(line));
+    }
+  });
+  parts.push(...lzw.end(), new Uint8Array([0x3b]));
+  return new Blob(parts, { type: 'image/gif' });
+}
+
 /** writer(rows, width, height, bg [r, g, b]) -> Blob, for the formats written here. */
-export const WRITERS = { bmp, ppm, tga, qoi };
+export const WRITERS = { bmp, ppm, tga, qoi, gif };
 
 // ------------------------------------------------------------------ readers
 // Each takes the whole file and `check(width, height)`, which throws if the

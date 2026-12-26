@@ -52,7 +52,7 @@ gone on reload.
   `aliases` are other names, each standing for the op plus some words:
   `sha256sum` / `md5sum` / … / `crc32` = `hash <algo>`, `xxd` = `hex`,
   `base32` / `base32hex` / `ascii85` = `encode <format>`, `topng` /
-  `tojpg` / `towebp` / `toico` = `convert <format>`, `unlzma` = `unxz`.
+  `tojpg` / `towebp` / `togif` / `toico` = `convert <format>`, `unlzma` = `unxz`.
   Words typed after an alias come after its own (`sha256sum md5` hashes
   both). The echo shows the line as typed; the popup, Tab completion and
   `help <alias>` (which shows the op, with an `also:` line) work the same

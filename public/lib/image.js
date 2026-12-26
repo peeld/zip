@@ -7,7 +7,7 @@
 //
 // The browser decodes PNG, JPEG, GIF, WebP, BMP, ICO and AVIF (where
 // supported) and encodes PNG / JPEG / WebP. lib/imagefmt.js reads QOI, PNM
-// and TGA and writes BMP, TGA, QOI and PPM; ICO (PNGs inside, several sizes)
+// and TGA and writes GIF, BMP, TGA, QOI and PPM; ICO (PNGs inside, several sizes)
 // is put together below. The browser's decode applies EXIF
 // rotation and converts colours to sRGB; everything else in the file
 // (metadata, extra frames, 16-bit depth) is lost, and imageNotes says what.
@@ -21,12 +21,14 @@ import { READERS, WRITERS, pnmHeader, tgaHeader } from './imagefmt.js';
 
 /**
  * Formats convertImage writes, in the op's menu order. `alpha`: keeps
- * transparency. `ours`: written here (lib/imagefmt.js, or the ICO writer below), not by the browser.
+ * transparency (GIF: on or off). `ours`: written here (lib/imagefmt.js, or the ICO
+ * writer below), not by the browser. `colours`: a palette of at most that many.
  */
 export const OUTPUTS = [
   { id: 'png', label: 'PNG', mime: 'image/png', ext: 'png', alpha: true },
   { id: 'jpeg', label: 'JPEG', mime: 'image/jpeg', ext: 'jpg', lossy: true },
   { id: 'webp', label: 'WebP', mime: 'image/webp', ext: 'webp', alpha: true, lossy: true },
+  { id: 'gif', label: 'GIF', mime: 'image/gif', ext: 'gif', alpha: true, ours: true, colours: 256 },
   { id: 'ico', label: 'ICO', mime: 'image/x-icon', ext: 'ico', alpha: true, ours: true },
   { id: 'bmp', label: 'BMP', mime: 'image/bmp', ext: 'bmp', ours: true },
   { id: 'tga', label: 'TGA', mime: 'image/x-tga', ext: 'tga', alpha: true, ours: true },
@@ -93,10 +95,10 @@ const writable = new Map(); // mime -> Promise<boolean>
 /**
  * Whether this browser's canvas really encodes `mime`. convertToBlob doesn't
  * fail for a type it can't write: it returns a PNG instead (Safari: WebP;
- * everyone: GIF, AVIF), so compare the result's type.
+ * everyone: GIF, AVIF), so compare the result's type. Ours (GIF, ICO, …) need no check.
  */
 export function canWrite(mime) {
-  if (OUTPUTS.some((o) => o.ours && o.mime === mime)) return Promise.resolve(true); // ICO: PNG inside
+  if (OUTPUTS.some((o) => o.ours && o.mime === mime)) return Promise.resolve(true);
   if (!writable.has(mime)) {
     writable.set(mime, (async () => {
       try {
@@ -209,9 +211,9 @@ function flatRows(rows, bg) {
 }
 
 /**
- * Convert an image to OUTPUTS[type] ('png', 'jpeg', 'webp', 'ico', 'bmp',
+ * Convert an image to OUTPUTS[type] ('png', 'jpeg', 'webp', 'gif', 'ico', 'bmp',
  * 'tga', 'qoi', 'ppm'). Resolves to a Blob of the output's mime type. Works
- * in a worker. QOI / PNM / TGA in and BMP / TGA / QOI / PPM out go through
+ * in a worker. QOI / PNM / TGA in and GIF / BMP / TGA / QOI / PPM out go through
  * RGBA pixels without a canvas, so between those it's exact (transparent
  * pixels keep their colour too), unless resized.
  * `background` ('#rrggbb' or a CSS colour name): lay the image over it, so
@@ -779,6 +781,7 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
   if (info.alpha || (background && out.id === 'ico')) {
     if (!out.alpha) notes.push(`any transparency becomes ${background || 'white'}`);
     else if (background) notes.push(`laid over ${background}: no transparency left`);
+    else if (out.id === 'gif') notes.push('transparency is on or off: a pixel under half clear becomes clear, any other solid');
   }
   if (out.id === 'ico') {
     notes.push(info.width != null ? `${icoSizes(info.width, info.height).join(', ')} px icons` : 'icons up to 256 px');
@@ -793,7 +796,8 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
   const meta = info.meta.filter((m) => m !== 'ICC profile');
   if (meta.length) notes.push(`${meta.join(', ')} dropped`);
   if (info.meta.includes('ICC profile')) notes.push('ICC colour profile dropped (colours converted to sRGB)');
-  if (out.id !== 'ico') notes.push(out.lossy ? `lossy, quality ${quality}` : 'lossless');
+  if (out.colours) notes.push(`${out.colours} colours at most: more are reduced, with dithering`);
+  else if (out.id !== 'ico') notes.push(out.lossy ? `lossy, quality ${quality}` : 'lossless');
   return notes;
 }
 
