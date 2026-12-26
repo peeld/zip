@@ -8,9 +8,10 @@
 // Deflate64 (9: Windows Explorer, 7-Zip), bzip2 (12), LZMA (14), zstd (93) and
 // xz (95) entries (7-Zip, WinZip, Python's zipfile write them): their decoders
 // (lib/inflate.js, bzip2.js, lzma.js, zstd.js, xz.js) are only downloaded when
-// such an entry is opened.
-// Not supported: encryption, split/spanned archives, other compression methods
-// (PPMd, implode, …).
+// such an entry is opened. Encrypted entries (ZipCrypto and WinZip AES, read
+// only: lib/zipcrypt.js) take a password.
+// Not supported: PKWARE strong encryption, split/spanned archives, other
+// compression methods (PPMd, implode, …).
 
 import { crc32Update } from './crc32.js';
 import { offload } from './offload.js';
@@ -27,16 +28,26 @@ const SIG_EOCD64 = 0x06064b50;
 const SIG_EOCD64_LOC = 0x07064b50;
 
 const FLAG_UTF8 = 0x0800;
+const FLAG_ENCRYPTED = 0x0001;
+const FLAG_DESCRIPTOR = 0x0008; // sizes and CRC after the data
+const FLAG_STRONG = 0x0040;     // PKWARE strong encryption
+const FLAG_HIDDEN_CD = 0x2000;  // the central directory is encrypted too
+const METHOD_AES = 99;
 
 // Compression methods openEntry() reads, and names for some it doesn't (for the error).
 const METHODS = { 0: 'store', 8: 'deflate', 9: 'Deflate64', 12: 'bzip2', 14: 'LZMA', 93: 'zstd', 95: 'xz' };
 const OTHER_METHODS = { 6: 'implode', 97: 'WavPack', 98: 'PPMd', 99: 'AES' };
 
+/** An error that a password would fix: `password` is 'needed' or 'wrong'. */
+function passwordError(message, password) {
+  return Object.assign(new Error(message), { password });
+}
+
 // ---------------------------------------------------------------- CRC-32
 
 // Pass-through stream that computes CRC-32 + byte count of everything flowing
 // through it. If `expected` is given, the stream errors on mismatch.
-function crcTap(state, onBytes, expected) {
+function crcTap(state, onBytes, expected, mismatch = () => new Error('CRC mismatch — the archive is corrupt')) {
   return new TransformStream({
     transform(chunk, ctl) {
       state.crc = crc32Update(state.crc, chunk);
@@ -46,7 +57,7 @@ function crcTap(state, onBytes, expected) {
     },
     flush() {
       if (expected !== undefined && ((state.crc ^ MAX32) >>> 0) !== expected) {
-        throw new Error('CRC mismatch — the archive is corrupt');
+        throw mismatch();
       }
     },
   });
@@ -267,6 +278,7 @@ export async function readZip(blob) {
 
     let x = q + 46 + nl;
     const xEnd = x + xl;
+    let aes = null;
     while (x + 4 <= xEnd) {
       const id = v.getUint16(x, true);
       const len = v.getUint16(x + 2, true);
@@ -275,21 +287,34 @@ export async function readZip(blob) {
         if (size === MAX32) { size = Number(v.getBigUint64(f, true)); f += 8; }
         if (compressedSize === MAX32) { compressedSize = Number(v.getBigUint64(f, true)); f += 8; }
         if (offset === MAX32) { offset = Number(v.getBigUint64(f, true)); }
+      } else if (id === 0x9901 && len >= 7 && x + 11 <= xEnd) {
+        // WinZip AES: version (1 = AE-1, 2 = AE-2: no CRC), 'AE', strength (1-3), the real method.
+        aes = { version: v.getUint16(x + 4, true), strength: v.getUint8(x + 8), method: v.getUint16(x + 9, true) };
       }
       x += 4 + len;
     }
 
-    entries.push({
+    const encrypted = !!(flags & FLAG_ENCRYPTED);
+    const isAes = encrypted && method === METHOD_AES && aes && aes.strength >= 1 && aes.strength <= 3;
+    const entry = {
       name,
       dir: name.endsWith('/'),
       size,
       compressedSize,
-      method,
+      method: isAes ? aes.method : method,
       crc,
       offset,
-      encrypted: !!(flags & 1),
+      encrypted,
       lastModified: fromDos(date, time),
-    });
+    };
+    if (encrypted) {
+      // 'ZipCrypto', 'AES-256', … or 'strong' (PKWARE's, not read). Plus what the password is checked against.
+      entry.encryption = flags & (FLAG_STRONG | FLAG_HIDDEN_CD) ? 'strong'
+        : isAes ? `AES-${64 * (aes.strength + 1)}` : method === METHOD_AES ? 'AES' : 'ZipCrypto';
+      if (isAes) entry.aes = { version: aes.version, strength: aes.strength };
+      else entry.check = flags & FLAG_DESCRIPTOR ? [time >> 8, crc >>> 24] : [crc >>> 24];
+    }
+    entries.push(entry);
     q = xEnd + cl;
   }
   return entries;
@@ -297,14 +322,16 @@ export async function readZip(blob) {
 
 /**
  * Stream the uncompressed contents of one entry. The stream errors if the
- * CRC doesn't match.
+ * CRC doesn't match. An encrypted entry needs `password`: without it, or with
+ * a wrong one, this throws an error whose `password` is 'needed' or 'wrong'.
  * @param {Blob} blob  the zip file
  * @param {object} entry  from readZip()
  * @param {(n: number) => void} [onBytes]  called with each chunk's byte count
+ * @param {{password?: string}} [opts]
  * @returns {Promise<ReadableStream<Uint8Array>>}
  */
-export async function openEntry(blob, entry, onBytes) {
-  if (entry.encrypted) throw new Error(`${entry.name}: encrypted entries are not supported`);
+export async function openEntry(blob, entry, onBytes, { password } = {}) {
+  if (entry.encryption === 'strong') throw new Error(`${entry.name}: PKWARE strong encryption isn't supported`);
   if (!(entry.method in METHODS)) {
     const name = OTHER_METHODS[entry.method];
     throw new Error(`${entry.name}: unsupported compression method ${entry.method}${name ? ` (${name})` : ''}`);
@@ -312,47 +339,124 @@ export async function openEntry(blob, entry, onBytes) {
   const lh = view(await readBytes(blob, entry.offset, entry.offset + 30));
   if (lh.getUint32(0, true) !== SIG_LOCAL) throw new Error(`${entry.name}: corrupt local header`);
   const start = entry.offset + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
+  const tap = (stream, expected, mismatch) => stream.pipeThrough(crcTap({ crc: MAX32, size: 0 }, onBytes, expected, mismatch));
+  if (entry.encrypted) {
+    const { data, crypt } = await decryption(blob, entry, start, password);
+    const decoded = offload('zip', data, { method: entry.method, size: entry.size, name: entry.name, crypt });
+    // AE-2 leaves the CRC out (0): the MAC checks the data instead.
+    return tap(decoded, entry.aes?.version === 2 ? undefined : entry.crc,
+      () => passwordError(`${entry.name}: CRC mismatch: a wrong password, or the archive is corrupt`, 'wrong'));
+  }
   const data = blob.slice(start, start + entry.compressedSize);
   // Stored and Deflate are native; the others are our JS decoders, run in a worker.
   const decoded = entry.method === 0 ? data.stream()
     : entry.method === 8 ? data.stream().pipeThrough(new DecompressionStream('deflate-raw'))
       : offload('zip', data, { method: entry.method, size: entry.size, name: entry.name });
-  return decoded.pipeThrough(crcTap({ crc: MAX32, size: 0 }, onBytes, entry.crc));
+  return tap(decoded, entry.crc);
+}
+
+/**
+ * Check the password against an encrypted entry's header, and work out its
+ * keys: { data (the encrypted bytes, Blob), crypt (for decodeEntryData) }.
+ */
+async function decryption(blob, entry, start, password) {
+  if (!password) throw passwordError(`${entry.name} is encrypted (${entry.encryption}): it needs the password`, 'needed');
+  const { zipCryptoInit, aesKeys, aesSaltSize, AES_MAC_SIZE } = await import('./zipcrypt.js');
+  const pw = enc.encode(password);
+  const end = start + entry.compressedSize;
+  const wrong = () => passwordError(`${entry.name}: wrong password`, 'wrong');
+  const cut = () => new Error(`${entry.name}: the encrypted data is cut off`);
+  if (entry.aes) {
+    const at = start + aesSaltSize(entry.aes.strength) + 2;
+    if (at + AES_MAC_SIZE > end) throw cut();
+    const head = await readBytes(blob, start, at);
+    const mac = await readBytes(blob, end - AES_MAC_SIZE, end);
+    if (head.length < at - start || mac.length < AES_MAC_SIZE) throw cut();
+    const k = await aesKeys(pw, head.subarray(0, -2), entry.aes.strength);
+    if (k.verifier[0] !== head[head.length - 2] || k.verifier[1] !== head[head.length - 1]) throw wrong();
+    return { data: blob.slice(at, end - AES_MAC_SIZE), crypt: { aes: true, key: k.key, macKey: k.macKey, mac } };
+  }
+  if (entry.encryption !== 'ZipCrypto') throw new Error(`${entry.name}: unsupported encryption (${entry.encryption})`);
+  const head = await readBytes(blob, start, start + 12);
+  if (head.length < 12 || entry.compressedSize < 12) throw cut();
+  const z = zipCryptoInit(pw, head);
+  if (!entry.check.includes(z.check)) throw wrong();
+  return { data: blob.slice(start + 12, end), crypt: { keys: z.keys } };
 }
 
 /**
  * An entry's compressed bytes (`data`) as a stream of its uncompressed bytes,
- * for the methods with JS decoders. `entry` needs { method, size, name }.
+ * for the methods with JS decoders, and for every method when the entry is
+ * encrypted (`entry.crypt` from decryption()). `entry` needs { method, size, name }.
  * Through lib/offload.js (the `zip` task), not called directly.
  */
 export async function decodeEntryData(data, entry) {
+  if (entry.crypt) return decodePlain(await decrypt(data, entry), entry);
   switch (entry.method) {
     case 9: return (await import('./inflate.js')).inflate(data, { deflate64: true });
     case 12: return (await import('./bzip2.js')).bunzip2(data);
     case 93: return (await import('./zstd.js')).unzstd(data);
     case 95: return (await import('./xz.js')).unxz(data);
-    case 14: return lzmaEntry(data, entry);
+    case 14: {
+      const { blobReader } = await import('./source.js');
+      return lzmaEntry(blobReader(data, lzmaCutOff(entry)), entry);
+    }
   }
   throw new Error(`${entry.name}: unsupported compression method ${entry.method}`);
 }
+
+async function decrypt(data, { crypt, name }) {
+  const z = await import('./zipcrypt.js');
+  return data.stream().pipeThrough(crypt.aes ? z.aesStream(crypt.key, crypt.macKey, crypt.mac, name) : z.zipCryptoStream(crypt.keys));
+}
+
+/** Decompress a decrypted entry, a stream: read front to back once. */
+async function decodePlain(plain, entry) {
+  const cutOff = () => new Error(`${entry.name}: the compressed data is cut off`);
+  const { streamReader, toStream } = await import('./source.js');
+  switch (entry.method) {
+    case 0: return plain;
+    case 8: return plain.pipeThrough(new DecompressionStream('deflate-raw'));
+    case 9: return toStream((await import('./inflate.js')).inflateChunks(streamReader(plain, cutOff), { deflate64: true, cutOff }));
+    case 12: return toStream((await import('./bzip2.js')).bunzip2Chunks(streamReader(plain, cutOff), { cutOff }));
+    case 14: return lzmaEntry(streamReader(plain, lzmaCutOff(entry)), entry);
+  }
+  // xz and zstd read a Blob: decrypt the whole entry into one first.
+  const blob = await collect(plain);
+  if (entry.method === 93) return (await import('./zstd.js')).unzstd(blob);
+  if (entry.method === 95) return (await import('./xz.js')).unxz(blob);
+  throw new Error(`${entry.name}: unsupported compression method ${entry.method}`);
+}
+
+async function collect(stream) {
+  const parts = [];
+  const reader = stream.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return new Blob(parts);
+    parts.push(value);
+  }
+}
+
+const lzmaCutOff = (entry) => () => new Error(`${entry.name}: LZMA data is cut off`);
 
 /**
  * Method 14: a 4-byte header (LZMA SDK version, properties size), the 5 LZMA
  * properties (lc/lp/pb byte, dictionary size), then raw LZMA1 data. Flag bit 1
  * says it ends with an end marker; the size from the central directory ends it either way.
+ * `src` is a lib/source.js reader over the entry's data.
  */
-async function lzmaEntry(data, entry) {
-  if (entry.size === 0) return new Blob([]).stream();
-  const cutOff = () => new Error(`${entry.name}: LZMA data is cut off`);
+async function lzmaEntry(src, entry) {
+  const { toStream } = await import('./source.js');
+  if (entry.size === 0) { src.close(); return new Blob([]).stream(); }
+  const cutOff = lzmaCutOff(entry);
   const { lzmaRaw, parseProps } = await import('./lzma.js');
-  const { blobReader, toStream } = await import('./source.js');
-  const h = await readBytes(data, 0, 4);
+  const h = await src.read(4);
   const propsSize = h.length === 4 ? h[2] | h[3] << 8 : 0;
   if (propsSize < 5) throw new Error(`${entry.name}: corrupt LZMA header`);
-  const p = view(await readBytes(data, 4, 4 + propsSize));
-  if (p.byteLength < 5) throw cutOff();
-  const src = blobReader(data.slice(4 + propsSize), cutOff);
-  return toStream(lzmaRaw(src, { props: parseProps(p.getUint8(0)), dictSize: p.getUint32(1, true), size: entry.size, cutOff }));
+  const p = await src.read(propsSize);
+  if (p.length < propsSize) throw cutOff();
+  return toStream(lzmaRaw(src, { props: parseProps(p[0]), dictSize: view(p).getUint32(1, true), size: entry.size, cutOff }));
 }
 
 /**
@@ -361,8 +465,8 @@ async function lzmaEntry(data, entry) {
  * not checked, because the entry isn't read to the end.
  * @returns {Promise<Uint8Array>}
  */
-export async function peekEntry(blob, entry, limit) {
-  const reader = (await openEntry(blob, entry)).getReader();
+export async function peekEntry(blob, entry, limit, opts) {
+  const reader = (await openEntry(blob, entry, undefined, opts)).getReader();
   const out = new Uint8Array(Math.min(limit, entry.size));
   let n = 0;
   try {
@@ -379,7 +483,7 @@ export async function peekEntry(blob, entry, limit) {
   return out.subarray(0, n);
 }
 
-/** Extract one entry to a Blob. */
-export async function entryBlob(blob, entry, onBytes) {
-  return new Response(await openEntry(blob, entry, onBytes)).blob();
+/** Extract one entry to a Blob. (Not through Response: Firefox would replace the stream's error with an AbortError.) */
+export async function entryBlob(blob, entry, onBytes, opts) {
+  return collect(await openEntry(blob, entry, onBytes, opts));
 }

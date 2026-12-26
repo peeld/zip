@@ -18,6 +18,9 @@ const T = (() => {
 
 export const CRC_INIT = 0xffffffff;
 
+/** The one-byte table (byte-at-a-time CRC steps, as in ZipCrypto's keys). */
+export const CRC_TABLE = T.subarray(0, 256);
+
 export function crc32Update(crc, b) {
   let i = 0;
   const end8 = b.length - 7;

@@ -1,5 +1,6 @@
 // Browser side of test/run_tests.py. Exercises lib/zip.js, core helpers and every op, then POSTs results.
 import { createZip, readZip, entryBlob, peekEntry } from '../public/lib/zip.js';
+import { aesEncryptBlock, aesCtr, aesKeys, pbkdf2Sha1 } from '../public/lib/zipcrypt.js';
 import { decodeText, hexDump, viewer } from '../public/core/viewer.js';
 import { safePath, acceptsFiles, pickOp } from '../public/core/files.js';
 import { OPS, GROUPS } from '../public/ops/registry.js';
@@ -96,6 +97,81 @@ async function run() {
     }
     check([12, 14, 95].every((m) => methods.includes(m)), `zip: method zips cover bzip2, LZMA and xz (${[...new Set(methods)]})`);
     if (manifest.inflates.some((x) => x.deflate64)) check(methods.includes(9), 'zip: the 7-Zip command line wrote a Deflate64 (9) zip');
+  }
+
+  // 2b. Encrypted zips (lib/zipcrypt.js): ZipCrypto and WinZip AES, password "secret".
+  {
+    const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+    const unhex = (h) => Uint8Array.from(h.match(/../g), (x) => parseInt(x, 16));
+    const te = new TextEncoder();
+    const pt = unhex('00112233445566778899aabbccddeeff');
+    const fips = { 16: '69c4e0d86a7b0430d8cdb78070b4c55a', 24: 'dda97ca4864cdfe06eaf70a0ec0d7191', 32: '8ea2b7ca516745bfeafc49904b496089' };
+    check(Object.entries(fips).every(([n, want]) => hex(aesEncryptBlock(Uint8Array.from({ length: +n }, (_, i) => i), pt)) === want),
+      'zipcrypt: AES-128 / 192 / 256 match FIPS-197 appendix C');
+    // RFC 6070 (PBKDF2-HMAC-SHA1).
+    check(hex(pbkdf2Sha1(te.encode('password'), te.encode('salt'), 4096, 20)) === '4b007901b765489abead49d926f721d065a429c1'
+      && hex(pbkdf2Sha1(te.encode('passwordPASSWORDpassword'), te.encode('saltSALTsaltSALTsaltSALTsaltSALTsalt'), 4096, 25))
+        === '3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038', 'zipcrypt: our PBKDF2 matches RFC 6070');
+    const salt = te.encode('0123456789abcdef');
+    const k = await aesKeys(te.encode('secret'), salt, 3);
+    check(hex([...k.key, ...k.macKey, ...k.verifier]) === hex(pbkdf2Sha1(te.encode('secret'), salt, 1000, 66)),
+      'zipcrypt: crypto.subtle PBKDF2 (aesKeys) and ours agree');
+    const data = Uint8Array.from({ length: 5000 }, (_, i) => (i * 31) & 255);
+    const whole = aesCtr(k.key)(data);
+    const f = aesCtr(k.key);
+    const parts = [];
+    for (let p = 0, n = 1; p < data.length; p += n, n = (n * 3 + 1) % 97) parts.push(...f(data.subarray(p, p + n)));
+    check(same(Uint8Array.from(parts), whole) && same(aesCtr(k.key)(whole), data), 'zipcrypt: AES-CTR in odd-sized chunks, and back');
+
+    const msg = async (p) => { try { await p; return ''; } catch (e) { return `${e.password ?? ''}:${e.message}`; } };
+    for (const z of manifest.cryptZips) {
+      const zip = await fx2(z.file);
+      const entries = await readZip(zip);
+      const hello = entries.find((e) => e.name === 'hello.txt');
+      check(hello.encrypted && hello.encryption === z.encryption && hello.method === z.method,
+        `${z.file}: hello.txt is ${hello.encryption}, method ${hello.method} (expected ${z.encryption}, ${z.method})`);
+      const none = await msg(entryBlob(zip, hello));
+      const wrong = await msg(entryBlob(zip, hello, undefined, { password: 'Secret' }));
+      check(none === `needed:hello.txt is encrypted (${z.encryption}): it needs the password` && wrong === 'wrong:hello.txt: wrong password',
+        `${z.file}: no password / a wrong one (${none} / ${wrong})`);
+      let ok = 0;
+      for (const name of z.check) {
+        const e = entries.find((x) => x.name === name);
+        const want = name === 'plain.txt' ? te.encode('not secret\n') : await bytes(await fx2(`src/${name}`));
+        if (e && same(await bytes(await entryBlob(zip, e, undefined, { password: 'secret' })), want)) ok++;
+      }
+      check(ok === z.check.length, `${z.file}: ${ok}/${z.check.length} files decrypt and match`);
+      const head = await peekEntry(zip, hello, 11, { password: 'secret' });
+      check(new TextDecoder().decode(head) === 'hello world', `${z.file}: peek at an encrypted entry`);
+    }
+    if (!manifest.cryptZips.some((z) => z.file.startsWith('cli-aes'))) skip('zip AES: fixtures need the 7-Zip command line (7zz or 7z)');
+    {
+      const zip = await fx2('hand-zc-utf8.zip');
+      const [e] = await readZip(zip);
+      check(same(await bytes(await entryBlob(zip, e, undefined, { password: 'sécret ✓' })), await bytes(await fx2('src/hello.txt'))),
+        'zip: a non-ASCII ZipCrypto password (UTF-8)');
+      const strong = await fx2('strong.zip');
+      const [s] = await readZip(strong);
+      check(s.encryption === 'strong' && await msg(entryBlob(strong, s, undefined, { password: 'x' })) === ":a.txt: PKWARE strong encryption isn't supported",
+        'zip: PKWARE strong encryption is named');
+    }
+    if (manifest.cryptZips.some((z) => z.file === 'ae1.zip')) {
+      const bad = await fx2('ae1-badcrc.zip');
+      const e = (await readZip(bad)).find((x) => x.name === 'hello.txt');
+      const m = await msg(entryBlob(bad, e, undefined, { password: 'secret' }));
+      check(m === 'wrong:hello.txt: CRC mismatch: a wrong password, or the archive is corrupt', `zip AE-1: the CRC is checked (${m})`);
+      const t = await fx2('aes-tampered.zip');
+      const te2 = (await readZip(t)).find((x) => x.name === 'hello.txt');
+      const mt = await msg(entryBlob(t, te2, undefined, { password: 'secret' }));
+      check(mt === ":hello.txt: the AES authentication code doesn't match: the archive is corrupt", `zip AE-2: a flipped byte fails the MAC (${mt})`);
+      // In a worker: a big AES entry (over offload's threshold).
+      const z = await fx2('cli-aes256.zip');
+      const r = (await readZip(z)).find((x) => x.name === 'random.bin');
+      const jobs = offloadStats.jobs + offloadStats.local;
+      const t0 = performance.now();
+      check(same(await bytes(await entryBlob(z, r, undefined, { password: 'secret' })), await bytes(await fx2('src/random.bin')))
+        && offloadStats.jobs + offloadStats.local > jobs, `zip AES: a ${r.size}-byte entry through offload (${Math.round(performance.now() - t0)} ms)`);
+    }
   }
 
   // 3. Write a zip from the source files; Python verifies it.
@@ -1863,6 +1939,22 @@ async function run() {
         await api.addFiles([{ path: 'python.zip', file: new File([await fx2('python.zip')], 'python.zip') }]);
         check(root.querySelectorAll('tbody tr').length === manifest.sources.length && root.textContent.includes('python.zip: 7 files'),
           'unzip op: lists the files');
+        const pwRow = () => root.querySelector('input[type=password]')?.closest('p');
+        check(pwRow()?.hidden === true, 'unzip op: no password field for a plain zip');
+        await api.addFiles([{ path: 'hand-zc.zip', file: new File([await fx2('hand-zc.zip')], 'hand-zc.zip') }]);
+        const field = root.querySelector('input[type=password]');
+        check(!pwRow().hidden && /encrypted \(ZipCrypto\)/.test(root.textContent), `unzip op: a password field for an encrypted zip (${root.querySelector('.status')?.textContent ?? ''})`);
+        const viewBtn = () => [...[...root.querySelectorAll('tbody tr')].find((r) => r.textContent.startsWith('hello.txt')).querySelectorAll('button')]
+          .find((b) => b.textContent === 'view');
+        viewBtn().click();
+        await sleep(300);
+        check(root.querySelector('.viewer')?.textContent.includes('it needs the password'), 'unzip op: view without the password says so');
+        field.value = 'secret';
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        for (let i = 0; i < 30 && !root.querySelector('.viewer pre')?.textContent.startsWith('hello world'); i++) await sleep(100);
+        check(root.querySelector('.viewer pre')?.textContent.startsWith('hello world'), 'unzip op: Enter in the password field retries the view');
+        await api.addFiles([{ path: 'python.zip', file: new File([await fx2('python.zip')], 'python.zip') }]);
+        check(pwRow().hidden, 'unzip op: the password field goes away for a plain zip');
       }
       if (op.id === 'untar') {
         await api.addFiles([{ path: 'pax.tar.gz', file: new File([await fx2('pax.tar.gz')], 'pax.tar.gz') }]);

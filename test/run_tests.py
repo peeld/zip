@@ -81,6 +81,7 @@ def make_fixtures(work: Path) -> dict:
     zips.append({"file": "python-many.zip", "count": 70002, "check": names[:2]})
 
     zips += make_method_zips(work, src, names)
+    crypt_zips = make_crypt_zips(work, src, names)
 
     # Flip a byte inside the compressed data of the only entry.
     with zipfile.ZipFile(work / "corrupt.zip", "w", zipfile.ZIP_DEFLATED) as z:
@@ -135,7 +136,7 @@ def make_fixtures(work: Path) -> dict:
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
                                                     "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips,
-                                                    "images": images, "isos": isos}))
+                                                    "images": images, "isos": isos, "cryptZips": crypt_zips}))
     return {"zips": zips}
 
 
@@ -176,6 +177,112 @@ def make_method_zips(work: Path, src: Path, names: list) -> list:
     bad[len(bad) // 2] ^= 0x55
     hand_zip(work / "corrupt-bzip2.zip", [("hello.txt", SOURCES["hello.txt"], 12, bytes(bad))])
     return zips
+
+
+def zipcrypto_encrypt(password: bytes, data: bytes, check: int, seed: int) -> bytes:
+    """Traditional PKWARE encryption (APPNOTE 6.1): a 12-byte header (11 random bytes, then `check`), then the data."""
+    k = [0x12345678, 0x23456789, 0x34567890]
+    step = lambda crc, c: zlib.crc32(bytes([c]), crc ^ 0xFFFFFFFF) ^ 0xFFFFFFFF  # one raw CRC-32 step, no pre/post inversion
+
+    def update(c):
+        k[0] = step(k[0], c)
+        k[1] = ((k[1] + (k[0] & 0xFF)) * 134775813 + 1) & 0xFFFFFFFF
+        k[2] = step(k[2], k[1] >> 24)
+    for c in password:
+        update(c)
+    out = bytearray()
+    for c in random.Random(seed).randbytes(11) + bytes([check]) + data:
+        t = (k[2] | 2) & 0xFFFF
+        out.append(c ^ (((t * (t ^ 1)) >> 8) & 0xFF))
+        update(c)
+    return bytes(out)
+
+
+def hand_crypt_zip(path: Path, items: list):
+    """Like hand_zip, with flags: items [(name, data, method, packed bytes, flags)]. ZipCrypto entries come packed already."""
+    out, cd = bytearray(), bytearray()
+    for name, data, method, packed, flags in items:
+        n, crc = name.encode(), zlib.crc32(data)
+        cd += struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 63, 63, 0x800 | flags, method, 0, 0x21, crc, len(packed), len(data),
+                          len(n), 0, 0, 0, 0, 0, len(out)) + n
+        out += struct.pack("<IHHHHHIIIHH", 0x04034B50, 63, 0x800 | flags, method, 0, 0x21, crc, len(packed), len(data), len(n), 0) + n + packed
+    path.write_bytes(bytes(out + cd + struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, len(items), len(items), len(cd), len(out), 0)))
+
+
+def ae1_from_ae2(raw: bytes, crcs: dict, bad_crc=False) -> bytes:
+    """An AE-2 zip (no CRCs) made AE-1: the 0x9901 extras say version 1 and the real CRCs go in (wrong ones with bad_crc)."""
+    z = bytearray(raw)
+    def patch(at, name_at, nl, xl, crc_at):
+        name = bytes(z[name_at:name_at + nl]).decode()
+        x = name_at + nl
+        while x < name_at + nl + xl:
+            if struct.unpack_from("<H", z, x)[0] == 0x9901:
+                struct.pack_into("<H", z, x + 4, 1)
+            x += 4 + struct.unpack_from("<H", z, x + 2)[0]
+        if name in crcs:  # not the folders
+            struct.pack_into("<I", z, crc_at, crcs[name] ^ (1 if bad_crc else 0))
+    p = 0
+    while struct.unpack_from("<I", z, p)[0] == 0x04034B50:
+        flags, = struct.unpack_from("<H", z, p + 6)
+        cs, _, nl, xl = struct.unpack_from("<IIHH", z, p + 18)
+        patch(p, p + 30, nl, xl, p + 14)
+        p += 30 + nl + xl + cs
+        if flags & 8:
+            p += 16 if struct.unpack_from("<I", z, p)[0] == 0x08074B50 else 12
+    while struct.unpack_from("<I", z, p)[0] == 0x02014B50:
+        nl, xl, cl = struct.unpack_from("<HHH", z, p + 28)
+        patch(p, p + 46, nl, xl, p + 16)
+        p += 46 + nl + xl + cl
+    return bytes(z)
+
+
+def make_crypt_zips(work: Path, src: Path, names: list) -> list:
+    """Encrypted zips (password "secret"): Info-ZIP's zip -P, the 7-Zip command line (ZipCrypto and AES-128 / 192 / 256,
+    several methods), AE-1 made from an AE-2 zip, and by hand (zstd, a mixed zip, strong encryption, a corrupt AES entry).
+    Each: { file, check: names to extract, encryption, method (of hello.txt), plain: names not encrypted }."""
+    out = []
+    subprocess.run(["zip", "-qr", "-P", "secret", str(work / "infozip-zc.zip"), "."], cwd=src, check=True)
+    out.append({"file": "infozip-zc.zip", "check": names, "encryption": "ZipCrypto", "method": 8})
+    tool = find_7z()
+    if tool:
+        for name, args, enc, method in (("cli-zc.zip", ["-mem=ZipCrypto"], "ZipCrypto", 8),
+                                        ("cli-aes128.zip", ["-mem=AES128"], "AES-128", 8),
+                                        ("cli-aes192.zip", ["-mem=AES192", "-mm=BZip2"], "AES-192", 12),
+                                        ("cli-aes256.zip", ["-mem=AES256"], "AES-256", 8),
+                                        ("cli-aes256-store.zip", ["-mem=AES256", "-mx=0"], "AES-256", 0),
+                                        ("cli-aes256-lzma.zip", ["-mem=AES256", "-mm=LZMA"], "AES-256", 14),
+                                        ("cli-zc-deflate64.zip", ["-mem=ZipCrypto", "-mm=Deflate64"], "ZipCrypto", 9),
+                                        ("cli-zc-xz.zip", ["-mem=ZipCrypto", "-mm=XZ"], "ZipCrypto", 95)):
+            r = subprocess.run([tool, "a", "-tzip", "-psecret", *args, "-bd", "-y", str(work / name), "."], cwd=src, capture_output=True)
+            if r.returncode == 0:  # p7zip may refuse a method in a zip
+                out.append({"file": name, "check": names, "encryption": enc, "method": method})
+        if (work / "cli-aes256.zip").exists():
+            crcs = {n: zlib.crc32(d) for n, d in SOURCES.items()}
+            raw = (work / "cli-aes256.zip").read_bytes()
+            (work / "ae1.zip").write_bytes(ae1_from_ae2(raw, crcs))
+            out.append({"file": "ae1.zip", "check": names, "encryption": "AES-256", "method": 8})
+            (work / "ae1-badcrc.zip").write_bytes(ae1_from_ae2(raw, crcs, bad_crc=True))
+        if (work / "cli-aes256-store.zip").exists():
+            # Stored AE-2: no CRC, so only the MAC can catch a flipped byte.
+            z = bytearray((work / "cli-aes256-store.zip").read_bytes())
+            at = z.index(b"hello.txt") - 30  # its local header (they come before the central directory)
+            assert struct.unpack_from("<I", z, at)[0] == 0x04034B50
+            nl, xl = struct.unpack_from("<HH", z, at + 26)
+            z[at + 30 + nl + xl + 18 + 500] ^= 0x20  # past the salt and the verifier
+            (work / "aes-tampered.zip").write_bytes(bytes(z))
+    # By hand: ZipCrypto over zstd (93) and stored, next to a plain entry; check bytes from the CRC.
+    hello, csv = SOURCES["hello.txt"], SOURCES["dir/sub/nested.csv"]
+    items = [("plain.txt", b"not secret\n", 0, b"not secret\n", 0),
+             ("hello.txt", hello, 0, zipcrypto_encrypt(b"secret", hello, zlib.crc32(hello) >> 24, 1), 1)]
+    if shutil.which("zstd"):
+        packed = subprocess.run(["zstd", "-q", "-c"], input=csv, capture_output=True, check=True).stdout
+        items.append(("dir/sub/nested.csv", csv, 93, zipcrypto_encrypt(b"secret", packed, zlib.crc32(csv) >> 24, 2), 1))
+    hand_crypt_zip(work / "hand-zc.zip", items)
+    out.append({"file": "hand-zc.zip", "check": [i[0] for i in items], "encryption": "ZipCrypto", "method": 0, "plain": ["plain.txt"]})
+    # A non-ASCII password (UTF-8), and PKWARE strong encryption (flag bit 6), which isn't read.
+    hand_crypt_zip(work / "hand-zc-utf8.zip", [("hello.txt", hello, 0, zipcrypto_encrypt("sécret ✓".encode(), hello, zlib.crc32(hello) >> 24, 3), 1)])
+    hand_crypt_zip(work / "strong.zip", [("a.txt", b"abc", 0, b"\0" * 40, 0x41)])
+    return out
 
 
 def uu_block(name: str, data: bytes, backtick=True, mode="644") -> bytes:

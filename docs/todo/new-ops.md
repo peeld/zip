@@ -9,8 +9,8 @@ and a .deb's `data.tar.zst`), `bunzip2` (.bz2; also .tar.bz2 / .cpio.bz2),
 `lz4` / `unlz4` (.lz4 frames and the kernel's legacy format; also .tar.lz4 /
 .cpio.lz4 and an lz4 initramfs), `un7z` (.7z: LZMA, LZMA2, Deflate, Deflate64, BZip2, Copy, zstd, with BCJ x86 /
 Delta). unzip also reads Deflate64 / bzip2 / LZMA / zstd / xz entries, and uncpio reads
-a whole initramfs and .rpm packages. Tier 1 is done except zlib (low demand). `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done. Tier 2 left:
-zip encryption, unrar (stored only). How the built ones behave, and the decisions they settled:
+a whole initramfs and .rpm packages, and encrypted zips (ZipCrypto, WinZip AES). Tier 1 is done except zlib (low demand). `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done. Tier 2 left:
+unrar (stored only). How the built ones behave, and the decisions they settled:
 [../ref/formats.md](../ref/formats.md).
 
 The site has no build step and stays light. Small third-party libraries are
@@ -101,8 +101,10 @@ and add their content type to the registry `sniff` list (see
   the literal / match copies are byte loops below 16 / 32 bytes. It runs in
   a Web Worker now.
 - [ ] un7z: AES (`-p`): AES-256-CBC with a SHA-256 key from the password
-  (2^19 rounds; `crypto.subtle` has both). Needs a password prompt in the
-  UI, the same one zip encryption would use. Encrypted names (`-mhe`) too.
+  (2^19 rounds; `crypto.subtle` has both). The password field is there now:
+  set the reader's `encrypted` and `archiveOp` shows it and passes
+  `{ password }` to open / peek (as unzip does). Encrypted names (`-mhe`) need it
+  before the listing, so a step before `open` returns.
 - [ ] un7z: BCJ2 (7-Zip's default for .exe / .dll with -mx>=5; four input
   streams, so the folder graph needs more than a chain), the ARM64 / ARM /
   PPC / SPARC / IA-64 / RISC-V filters (shared with the unxz item), PPMd
@@ -121,6 +123,16 @@ and add their content type to the registry `sniff` list (see
 - [ ] un7z: lz4 is a codec of the 7-Zip-zstd fork (check its id and
   whether it stores plain lz4 frames; then `unlz4`'s reader would fit).
   Rare outside that fork.
+- [ ] zip: write encrypted zips (`zip -e`). AES-256 (AE-2) is the safe one,
+  and `lib/zipcrypt.js` has AES-CTR and HMAC already; Windows Explorer only
+  opens ZipCrypto, which is weak. Needs a password field in the pack panel
+  (not an option: options go into the URL and history).
+- [ ] unzip: ZipCrypto passwords with non-ASCII characters from Windows,
+  which encodes them in the OEM code page (CP437 / CP850), not UTF-8. Could
+  try those bytes when the UTF-8 ones fail the check byte.
+- [ ] unzip: encrypted xz / zstd entries are decrypted whole into a Blob
+  before decoding (those decoders take a Blob). Let `unxz` / `unzstd` take a
+  source, like `inflateChunks`.
 - [ ] unbase64: skip PEM `-----BEGIN …` / `-----END …` lines instead of
   rejecting them.
 
@@ -136,7 +148,6 @@ Only zlib is left (or fold it into gzip).
 
 | Command | Format | Work | Notes |
 |---|---|---|---|
-| zip: encryption | ZipCrypto, WinZip AES | med | Fits in the existing `unzip`. AES-CTR, PBKDF2 and HMAC-SHA1 are all in `crypto.subtle`. Needs a password prompt in the UI. |
 | `unrar` (stored only) | .rar v4/v5, store method | small–med | Parse headers to **list** any RAR and extract *stored* (uncompressed) entries. A useful stepping stone, but most real RARs are compressed. |
 
 ## Tier 3: WebAssembly / licensing

@@ -114,11 +114,55 @@ doesn't check the CRC.
   flag bit 1 means an end marker follows the data, but the size from the
   central directory ends it either way. The CRC check covers them all.
 - Other methods fail by number, and by name when it's a known one:
-  `unsupported compression method 98 (PPMd)` (also implode, WavPack, AES).
+  `unsupported compression method 98 (PPMd)` (also implode, WavPack).
 - Tests: Python's zipfile (bzip2, LZMA with the end marker), 7-Zip (xz,
   bzip2, LZMA without it; empty and incompressible files are stored), and
   zips built by hand for xz and zstd (`hand_zip` in `test/run_tests.py`).
   A corrupt bzip2 entry and a PPMd one. 7-Zip's `-mm=Deflate64` too.
+
+### Encryption (`lib/zipcrypt.js`)
+Read only. Both kinds people meet: traditional PKWARE ("ZipCrypto": `zip
+-e`, Windows' compressed folders, 7-Zip's default for .zip) and WinZip AES
+(AE-1 and AE-2, 128 / 192 / 256-bit: WinZip, 7-Zip `-mem=AES256`). Any
+compression method works under either one.
+- **The password** is typed into a field in the unzip panel
+  (`archiveOp`'s `encrypted`), not passed as an option. Options go into
+  the URL, the saved settings and the history, and a password must not.
+  It stays in that field only, and is sent as UTF-8 (what Info-ZIP on
+  Linux / macOS and 7-Zip use; see the todo for Windows code pages).
+- **Checked before any data:** `openEntry` throws an error with
+  `password: 'needed'` or `'wrong'`, which the panel answers by focusing the
+  field (and Enter there retries). ZipCrypto has one check byte (the CRC's
+  high byte, or with a data descriptor the DOS time's; both are accepted
+  then), so 1 wrong password in 256 gets past it and fails later as a CRC
+  mismatch, reported as "a wrong password, or the archive is corrupt".
+  AES has a 2-byte verifier from PBKDF2.
+- **ZipCrypto:** three keys updated with CRC-32 steps (`CRC_TABLE` from
+  `lib/crc32.js`); a 12-byte header comes before the data. ~110 MB/s in Node.
+- **AES:** the 0x9901 extra field gives the strength and the real method
+  (the header says 99). PBKDF2-HMAC-SHA1, 1000 rounds, gives the AES key,
+  the HMAC key and the verifier. It uses `crypto.subtle` when the page has
+  one, and our own (`pbkdf2Sha1`, on `lib/hash.js`'s SHA-1) when it doesn't
+  (plain http to a LAN address). AES-CTR is ours (T-tables, ~75 MB/s in Node):
+  WinZip's counter is a little-endian number in the block's first 8 bytes
+  (Gladman's `fileenc.c`), WebCrypto's a big-endian one at its end, so
+  they differ from the second block on. The last 10 bytes are an HMAC-SHA1
+  of the encrypted data, checked when the stream ends. AE-2 stores no CRC
+  (0), so the MAC is the only check; AE-1 has both.
+- **Off the page:** an encrypted entry of any method goes through the `zip`
+  worker task with its keys (`crypt`), and is decrypted and decompressed
+  there. Decrypted data is a stream, which inflate, bzip2 and LZMA read as
+  it comes (`streamReader`). xz and zstd entries are decrypted whole into a
+  Blob first, because those decoders take a Blob.
+- Not read: PKWARE strong encryption (flag bit 6, or an encrypted central
+  directory), which is named in the error.
+- Tests: Info-ZIP `zip -P`; 7-Zip ZipCrypto (deflate, Deflate64, xz) and AES
+  (128 deflate, 192 bzip2, 256 deflate / store / LZMA); AE-1 made from an AE-2
+  zip (`ae1_from_ae2`), one with a bad CRC; a flipped byte in a stored AE-2
+  entry (the MAC fails); by hand (`zipcrypto_encrypt`, which Python's zipfile
+  reads back): ZipCrypto over zstd and store next to a plain entry, a
+  non-ASCII password, strong encryption. FIPS-197 and RFC 6070 vectors, and
+  `crypto.subtle`'s PBKDF2 against ours.
 
 ## Deflate64 (`lib/inflate.js`)
 

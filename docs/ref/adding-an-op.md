@@ -25,6 +25,7 @@ public/
     products.js                   products: the "made" list on the right (name = download link, [view] [x], [clear])
   lib/                            format/processing libraries shared by several ops
     zip.js                        createZip, readZip, openEntry, peekEntry, entryBlob
+    zipcrypt.js                   ZipCrypto and WinZip AES decryption for zip.js (AES-CTR, HMAC-SHA1, PBKDF2)
     gzip.js                       gzip, gunzip, parseHeader, gunzipName, isGzip
     xz.js                         unxz, xzInfo, lzmaInfo, unxzName, isXz, crc64 (.xz and legacy .lzma, decode only)
     lzma.js                       LzmaDecoder, lzma2Chunks, lzmaAlone, lzmaRaw, isLzmaAlone (the LZMA core, for xz and 7z)
@@ -131,7 +132,8 @@ Rules:
    returns a reader: `{ entries, open(entry) → stream, peek?, each?, note? }`
    (see the comment at the top of the file, and `ops/untar/op.js`). An entry
    with `link` or `special` set (`'fifo'`, `'char device'`) is listed but not
-   saved or extracted.
+   saved or extracted. A reader with `encrypted` (a count) gets a password
+   field, and `open` / `peek` get `{ password }` (`ops/unzip/op.js`).
    `sizeLabel` changes the word after the total size (`uudecode`: 'decoded').
 
    **Packing files into one archive?** `core/pack.js` `packOp` is the whole
