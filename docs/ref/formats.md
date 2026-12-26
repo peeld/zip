@@ -208,6 +208,29 @@ with `deflate64: false`; nothing uses that but the tests (native is faster).
 - Output name: the stored name (path parts removed), else `.gz` stripped,
   `.tgz` -> `.tar`, else `.out` added.
 
+## zlib (`lib/zlib.js`)
+RFC 1950: a 2-byte header (CM 8, window size, FLEVEL, FDICT, a check
+mod 31), raw Deflate, a big-endian Adler-32. `.zz` (pigz -z, zlib-flate),
+git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
+- `zlib` is `CompressionStream('deflate')` (the browser's level: no option).
+- `unzlib` runs `DecompressionStream('deflate')` first. It refuses bytes
+  after the stream, which a PDF stream cut out with its line end has, and
+  its errors say nothing useful. When it fails, `lib/inflate.js` runs from
+  the start instead, passing on only the output after what was already sent
+  (inflate always gives the same bytes). It finds where the Deflate data
+  ends (`onPos`), checks the Adler-32 there, and ignores the rest, as Python
+  and zlib-flate do. Otherwise it says what's wrong: cut off, a bad block,
+  the checksum.
+- A preset dictionary (FDICT) is named and refused: nothing to get it from.
+- `zlibInfo` gives the window and FLEVEL's word (fastest, fast, default,
+  maximum: what the compressor says, not a setting to reuse).
+- Routing by content needs more than the header (see
+  [command-line.md](command-line.md), routing).
+- Tests: Python's zlib at levels 1 / 3 / 6 / 9, a 512-byte window, empty,
+  trailing bytes, pigz -z, a git object from Python and one `git hash-object
+  -w` wrote; cut off, a flipped byte, a wrong Adler-32, FDICT, a fake header.
+  What `zlib` writes is checked by Python (`verify_zlib`).
+
 ## brotli (`lib/brotli.js`)
 - Native only: `CompressionStream` / `DecompressionStream('brotli')`. Firefox
   153 has both (checked 2026-11-08; the format name is `'brotli'`, `'br'` is

@@ -6,10 +6,10 @@ Built so far: `gzip` / `gunzip`, `base64` / `unbase64`, `tar` / `untar`,
 URL), `brotli` / `unbrotli` (native), `unxz` (.xz, .lzma; also .tar.xz /
 .cpio.xz in untar / uncpio) and `unzstd` (.zst; also .tar.zst / .cpio.zst
 and a .deb's `data.tar.zst`), `bunzip2` (.bz2; also .tar.bz2 / .cpio.bz2),
-`lz4` / `unlz4` (.lz4 frames and the kernel's legacy format; also .tar.lz4 /
+`zlib` / `unzlib` (.zz, git objects), `lz4` / `unlz4` (.lz4 frames and the kernel's legacy format; also .tar.lz4 /
 .cpio.lz4 and an lz4 initramfs), `un7z` (.7z: LZMA, LZMA2, Deflate, Deflate64, BZip2, Copy, zstd, with BCJ x86 /
-Delta). unzip also reads Deflate64 / bzip2 / LZMA / zstd / xz entries, and uncpio reads
-a whole initramfs and .rpm packages, and encrypted zips (ZipCrypto, WinZip AES). Tier 1 is done except zlib (low demand). `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done. Tier 2 left:
+Delta). unzip also reads Deflate64 / bzip2 / LZMA / zstd / xz entries and encrypted
+zips (ZipCrypto, WinZip AES), and uncpio reads a whole initramfs and .rpm packages. Tier 1 is done. `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done. Tier 2 left:
 unrar (stored only). How the built ones behave, and the decisions they settled:
 [../ref/formats.md](../ref/formats.md).
 
@@ -133,16 +133,15 @@ and add their content type to the registry `sniff` list (see
 - [ ] unzip: encrypted xz / zstd entries are decrypted whole into a Blob
   before decoding (those decoders take a Blob). Let `unxz` / `unzstd` take a
   source, like `inflateChunks`.
+- [ ] unzlib: a git object could also be saved without its `blob <size>\0`
+  header (what `git cat-file -p` shows), or a tree object listed.
+- [ ] zlib: no level option (`CompressionStream` has none).
 - [ ] unbase64: skip PEM `-----BEGIN …` / `-----END …` lines instead of
   rejecting them.
 
 ## Tier 1: easy, pure JS / native
 
-| Command | Format | Work | Notes |
-|---|---|---|---|
-| `zlib` / `unzlib` | .zz / zlib | tiny | `CompressionStream('deflate')`. Low demand; could fold into gzip later. |
-
-Only zlib is left (or fold it into gzip).
+Done: all of it (zlib last).
 
 ## Tier 2: pure JS, a real decoder
 

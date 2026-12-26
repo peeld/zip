@@ -178,14 +178,17 @@ Routing by content: when exactly one file is dropped, the shell runs
 `lib/magic.js` `sniffFile` on it (magic.js is imported on the first drop, not
 with the page) and passes the type to `pickOp`. An op whose `input.sniff`
 lists types (`unzip`: zip; `untar`: tar, tar.gz, tar.xz, tar.zst, tar.bz2; `unar`: a, deb; `uncpio`: cpio, cpio.gz, cpio.xz, cpio.zst, cpio.bz2, rpm; `un7z`: 7z; `uniso`: iso;
-`gunzip`: gz, tar.gz, cpio.gz; `unxz`: xz, tar.xz, cpio.xz, lzma; `unzstd`: zst, tar.zst, cpio.zst; `bunzip2`: bz2, tar.bz2, cpio.bz2; `uudecode`: uu; `unhex`: hex) goes by
+`gunzip`: gz, tar.gz, cpio.gz; `unxz`: xz, tar.xz, cpio.xz, lzma; `unzstd`: zst, tar.zst, cpio.zst; `bunzip2`: bz2, tar.bz2, cpio.bz2; `unzlib`: zlib; `uudecode`: uu; `unhex`: hex) goes by
 the content when it's recognised, and by the name (`accept`) only when it
 isn't. So `backup.dat` holding a tar.gz opens in untar, a `.tar.gz` that's
 really plain gzip opens in gunzip, and a `.docx` (a zip) opens in unzip.
 Folders and several files aren't sniffed. brotli has no magic number, so a
 `.br` goes to `unbrotli` by name only. Legacy `.lzma` has none either:
 `sniffFile` does a quick check of the header and only then loads
-`lib/lzma.js` for the stricter `isLzmaAlone`.
+`lib/lzma.js` for the stricter `isLzmaAlone`. zlib's header is only 2 bytes
+(about 1 file in 1000 passes it by chance), so a zlib file must also inflate
+natively: to its end with a good Adler-32 when it's 64 KB or less, or to 4 KB of
+output. That routes a git loose object (no extension) to `unzlib`.
 
 ## Look
 Always dark (phosphor green), system monospace font, no web fonts.

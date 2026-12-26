@@ -35,6 +35,7 @@ public/
     7z.js                         read7z, open7zEntry, sevenZipWalk, is7z (.7z, decode only)
     filters.js                    deltaFilter, x86Filter (decode filters shared by xz and 7z)
     brotli.js                     brotli, unbrotli, canBrotli, canUnbrotli (the browser's native codec)
+    zlib.js                       zlib, unzlib, zlibInfo, isZlib, adler32, gitObject (native, with lib/inflate.js when that fails)
     decompress.js                 compression, decompress (gzip / xz / zstd / bzip2 / lz4 around a tar or cpio; loads xz.js / zstd.js / bzip2.js / lz4.js on demand)
     base64.js                     base64Encode, base64Decode, parseDataUrl, unbase64Name
     uu.js                         uuEncode, readUu, openUuEntry
@@ -54,7 +55,7 @@ public/
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    unzip/ untar/ unar/ uncpio/ un7z/ uniso/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unbrotli/ brotli/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/   one op.js each
+    unzip/ untar/ unar/ uncpio/ un7z/ uniso/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/   one op.js each
 ```
 
 Rules:

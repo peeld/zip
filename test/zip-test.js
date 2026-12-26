@@ -16,6 +16,7 @@ import { readRpm, rpmLabel, isRpm } from '../public/lib/rpm.js';
 import { base32Encode, base32Decode, ascii85Encode, ascii85Decode, qpEncode, qpDecode, urlEncode, urlDecode,
   ENCODINGS, detectEncoding, decodedTextName } from '../public/lib/textenc.js';
 import { brotli, unbrotli, canBrotli, canUnbrotli } from '../public/lib/brotli.js';
+import { zlib, unzlib, zlibInfo, isZlib, adler32, gitObject } from '../public/lib/zlib.js';
 import { unxz, xzInfo, crc64, unxzName, isXz, lzmaInfo } from '../public/lib/xz.js';
 import { isLzmaAlone } from '../public/lib/lzma.js';
 import { unzstd, zstdInfo, unzstdName, isZstd, xxh64 } from '../public/lib/zstd.js';
@@ -354,6 +355,51 @@ async function run() {
       const m = await err(() => brotli(new Blob(['x']).stream()));
       check(m.includes("can't compress brotli"), `brotli: says the browser can't do it (${m})`);
     }
+  }
+
+  // 6i2. zlib / unzlib (lib/zlib.js): Python's zlib, pigz -z and git made the fixtures; what we write is checked by verify_zlib.
+  {
+    const unz = async (blob, opts) => bytes(await streamToBlob(unzlib(blob, opts)));
+    const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+    const a = adler32();
+    a.update(new TextEncoder().encode('Wikipedia'));
+    check(a.value() === 0x11e60398, `adler32: "Wikipedia" (${a.value().toString(16)})`);
+    for (const x of manifest.zlibs) {
+      const blob = await fx2(x.file);
+      const head = await bytes(blob.slice(0, 2));
+      const t = performance.now();
+      let got, msg = '';
+      try { got = await unz(blob); } catch (e) { msg = e.message; }
+      const want = await bytes(await fx2(x.want));
+      check(got && same(got, want) && (!x.level || zlibInfo(head).level === x.level),
+        `unzlib: ${x.file} (${want.length} bytes, level ${zlibInfo(head).level}, ${Math.round(performance.now() - t)} ms) ${msg}`);
+      if (x.git) check(gitObject(got.subarray(0, 32))?.type === x.git, `unzlib: ${x.file} is a git ${x.git} object`);
+    }
+    check(zlibInfo(await bytes((await fx2('window.zz')).slice(0, 2))).window === 512, 'zlibInfo: a 512-byte window (wbits 9)');
+    const m = {};
+    for (const n of ['cut.zz', 'corrupt.zz', 'badsum.zz', 'dict.zz', 'fake.zz', 'src/random.bin']) m[n] = await err(async () => unz(await fx2(n)));
+    check(m['cut.zz'] === 'zlib data is cut off', `unzlib: cut off (${m['cut.zz']})`);
+    check(m['corrupt.zz'].startsWith('corrupt'), `unzlib: a flipped byte is caught (${m['corrupt.zz']})`);
+    check(m['badsum.zz'] === 'corrupt zlib data: the Adler-32 checksum does not match', `unzlib: wrong Adler-32 (${m['badsum.zz']})`);
+    check(m['dict.zz'].includes('preset dictionary'), `unzlib: preset dictionary named (${m['dict.zz']})`);
+    check(m['fake.zz'] !== '' && m['src/random.bin'] === 'not zlib data (no zlib header)', `unzlib: not zlib (${m['fake.zz']} / ${m['src/random.bin']})`);
+    const big = await fx2('text9.zz');
+    let progress = 0;
+    await unz(big, { onBytes: (n) => { progress += n; } });
+    check(progress === big.size, `unzlib: onBytes reaches the file size (${progress}/${big.size})`);
+    let tp = 0;
+    const tb = await fx2('trailing.zz');
+    await unz(tb, { onBytes: (n) => { tp += n; } });
+    check(tp === tb.size, `unzlib: onBytes reaches the end past trailing bytes (${tp}/${tb.size})`);
+    const types = [];
+    for (const n of ['hello.txt.zz', 'random.bin.zz', manifest.zlibs.find((x) => x.git).file, 'fake.zz', 'dict.zz', 'src/random.bin']) types.push(await sniffFile(await fx2(n)));
+    check(types.join() === 'zlib,zlib,zlib,,,', `sniffFile: zlib only when it inflates (${types.join()})`);
+    check(isZlib(new TextEncoder().encode('x^ not zlib')) && await sniffFile(new File(['x^ not zlib at all, just text'], 'a.txt')) === null,
+      'sniffFile: text that passes the header check is not zlib');
+    const text = new Blob(Array(50).fill(await fx2('src/unicodé 名前.txt')));
+    const zz = await streamToBlob(zlib(text.stream()));
+    check(zz.size < text.size && isZlib(await bytes(zz.slice(0, 2))) && same(await unz(zz), await bytes(text)), `zlib: compresses (${text.size} -> ${zz.size}), round trip`);
+    await post('/upload/written.zz', zz);
   }
 
   // 6j. xz / lzma (lib/xz.js, lib/lzma.js): Python's lzma (liblzma) and the xz tool made the fixtures.
@@ -1677,6 +1723,8 @@ async function run() {
       'pickOp: .bz2 -> bunzip2, .tar.bz2/.tbz2 or tar inside -> untar, cpio inside -> uncpio, bunzip2 keeps them while running');
     check(id([f('pkg.rpm')]) === 'uncpio' && by('x.dat', 'rpm') === 'uncpio', 'pickOp: .rpm or rpm content -> uncpio');
     check(id([f('a.7z')]) === 'un7z' && id([f('A.7Z')]) === 'un7z' && by('a.dat', '7z') === 'un7z', 'pickOp: .7z or 7z content -> un7z');
+    check(id([f('a.zz')]) === 'unzlib' && by('3b18e512dba79e4c8300dd08aeb37f8e728b8d', 'zlib') === 'unzlib' && id([f('a.txt')], 'zlib') === 'zlib'
+      && id([f('a.zz')], 'zlib') === 'zlib', 'pickOp: .zz or zlib content -> unzlib; zlib takes anything while running');
     check(id([f('a.css.br')]) === 'unbrotli' && id([f('B.BR')]) === 'unbrotli' && id([jpg], 'brotli') === 'brotli' && id([jpg, jpg], 'brotli') === 'zip',
       'pickOp: .br -> unbrotli (by name: brotli has no magic number), brotli takes one file while running');
     check(id([f('a.b64')]) === 'unbase64' && id([f('a.BASE64')]) === 'unbase64' && id([jpg], 'base64') === 'base64',
@@ -1704,6 +1752,7 @@ async function run() {
 
   // 7. Every registered op loads and mounts without throwing.
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const unz2 = async (blob) => bytes(await streamToBlob(unzlib(blob)));
   const btnIn = (root, label) => [...root.querySelectorAll('button')].find((b) => b.textContent === label);
   /** Click the primary button, wait for the product, [view] it; resolves to the product row's text and the viewer text. */
   async function make(root) {
@@ -1895,6 +1944,26 @@ async function run() {
         await api.addFiles([{ path: p.name, file: p }]);
         for (let i = 0; i < 50 && !root.textContent.includes('PPMd'); i++) await sleep(100);
         check(root.textContent.includes("PPMd method isn't supported yet: the files can be listed"), 'un7z op: says what it can\'t extract');
+      }
+      if (op.id === 'unzlib') {
+        const g = manifest.zlibs.find((x) => x.git && !x.file.startsWith('git-real'));
+        await api.addFiles([{ path: g.file, file: new File([await fx2(g.file)], g.file) }]);
+        for (let i = 0; i < 30 && !root.textContent.includes('git blob'); i++) await sleep(100);
+        check(root.querySelector('input').value === `${g.file}.bin` && root.textContent.includes('a git blob object (11.7 KB)')
+          && root.textContent.includes('level default'), `unzlib op: a git object (${root.querySelector('input').value})`);
+        await api.addFiles([{ path: 'picture.zz', file: new File([await fx2('picture.zz')], 'picture.zz') }]);
+        for (let i = 0; i < 30 && !root.textContent.includes('looks like PNG'); i++) await sleep(100);
+        check(root.querySelector('input').value === 'picture.png' && !root.querySelector('button.primary').disabled, 'unzlib op: names the output from the content');
+        await api.addFiles([{ path: 'x.zz', file: new File(['nope, not zlib'], 'x.zz') }]);
+        for (let i = 0; i < 30 && !root.textContent.includes('not zlib'); i++) await sleep(100);
+        check(root.textContent.includes('not zlib data') && root.querySelector('button.primary').disabled, 'unzlib op: rejects non-zlib');
+      }
+      if (op.id === 'zlib') {
+        await api.addFiles([{ path: 'a.txt', file: new File(['hello '.repeat(100)], 'a.txt') }]);
+        check(root.querySelector('input').value === 'a.txt.zz', 'zlib op: suggests a.txt.zz');
+        const { row } = await make(root);
+        const out = api.products?.items?.[0]?.blob;
+        check(row.startsWith('a.txt.zz') && (!out || new TextDecoder().decode(await unz2(out)) === 'hello '.repeat(100)), `zlib op: makes the .zz (${row})`);
       }
       if (op.id === 'unbase64') {
         const file = new File([await fx2('pixel.txt')], 'pixel.txt');

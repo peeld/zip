@@ -71,6 +71,9 @@ export const OPS = [
   // brotli has no magic number: by name only. Needs the browser's native decoder (lib/brotli.js).
   { id: 'unbrotli', group: 'compress', title: 'Decompress a brotli file', description: 'Decompress a .br file.',
     input: { accept: '.br' } },
+  // zlib's header is 2 bytes: sniffed only when it also inflates (lib/magic.js). Git's loose objects are zlib.
+  { id: 'unzlib', group: 'compress', title: 'Decompress zlib data', description: 'Decompress a .zz file or other zlib data (a git object).',
+    input: { accept: '.zz,.zlib', sniff: ['zlib'] } },
   { id: 'unbase64', group: 'encode', title: 'Decode base64', description: 'Decode base64 text or a data: URL to a file.',
     input: { accept: '.b64,.base64' } },
   { id: 'uudecode', group: 'encode', title: 'Decode uuencoded files', description: 'Decode the uuencoded files in a text file.',
@@ -98,6 +101,8 @@ export const OPS = [
     input: {}, options: [{ name: 'name', short: 'N', shortOff: 'n', type: 'bool', default: true,
       help: "store the file's name and time in the header (-n: leave them out)" }] },
   { id: 'brotli', group: 'compress', title: 'Compress with brotli', description: 'Compress one file to .br.',
+    input: {} },
+  { id: 'zlib', group: 'compress', title: 'Compress with zlib', description: 'Compress one file to .zz (zlib: Deflate with a 2-byte header and an Adler-32).',
     input: {} },
   { id: 'lz4', group: 'compress', title: 'Compress with lz4', description: 'Compress one file to .lz4.',
     input: {}, options: [

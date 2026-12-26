@@ -125,6 +125,7 @@ def make_fixtures(work: Path) -> dict:
     cpios = make_cpio_fixtures(work, src)
     make_wasm(work)
     has_brotli = make_brotli_fixtures(work, png)
+    zlibs = make_zlib_fixtures(work, text, png)
     xzs = make_xz_fixtures(work, src, text, png)
     zstds = make_zstd_fixtures(work, src, text, png)
     lz4s = make_lz4_fixtures(work, src, text, png)
@@ -136,7 +137,7 @@ def make_fixtures(work: Path) -> dict:
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
                                                     "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips,
-                                                    "images": images, "isos": isos, "cryptZips": crypt_zips}))
+                                                    "images": images, "isos": isos, "cryptZips": crypt_zips, "zlibs": zlibs}))
     return {"zips": zips}
 
 
@@ -1456,6 +1457,63 @@ def make_brotli_fixtures(work: Path, png: bytes) -> bool:
     return True
 
 
+def make_zlib_fixtures(work: Path, text: bytes, png: bytes) -> list:
+    """zlib streams from Python's zlib (each FLEVEL), pigz -z and git if installed, and broken ones.
+    Each: { file, want (fixture with the expected output), level, git }."""
+    out = []
+
+    def add(name, data: bytes, want: str, raw: bytes, level, git=None):
+        (work / name).write_bytes(data)
+        if not (work / want).exists():
+            (work / want).write_bytes(raw)
+        out.append({"file": name, "want": want, "level": level, "git": git})
+    hello, rnd = SOURCES["hello.txt"], SOURCES["random.bin"]
+    add("hello.txt.zz", zlib.compress(hello), "src/hello.txt", hello, "default")
+    add("random.bin.zz", zlib.compress(rnd, 1), "src/random.bin", rnd, "fastest")
+    add("text3.zz", zlib.compress(text[:1 << 20], 3), "text1m.txt", text[:1 << 20], "fast")
+    add("text9.zz", zlib.compress(text, 9), "bgzf-like.txt", text, "maximum")
+    add("picture.zz", zlib.compress(png), "png.bin", png, "default")
+    add("empty.zz", zlib.compress(b""), "empty.bin", b"", "default")
+    # Bytes after the end (as a PDF stream cut out with its line end), and a small window (wbits 9).
+    add("trailing.zz", zlib.compress(hello) + b"\r\nendstream", "src/hello.txt", hello, "default")
+    c = zlib.compressobj(9, zlib.DEFLATED, 9)
+    add("window.zz", c.compress(hello) + c.flush(), "src/hello.txt", hello, "maximum")
+    if shutil.which("pigz"):
+        z = subprocess.run(["pigz", "-z", "-c"], input=text[:1 << 20], capture_output=True, check=True).stdout
+        add("pigz.zz", z, "text1m.txt", text[:1 << 20], None)
+    # A git loose object, as git writes it ("blob <size>\0" then the file).
+    obj = b"blob %d\0" % len(hello) + hello
+    (work / "git-blob.bin").write_bytes(obj)
+    name = hashlib.sha1(obj).hexdigest()  # what git names it (objects/<2>/<38>; the file here is the whole hash)
+    add(name, zlib.compress(obj), "git-blob.bin", obj, "default", "blob")
+    if shutil.which("git"):
+        repo = work / "gitrepo"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "hello.txt").write_bytes(hello)
+        h = subprocess.run(["git", "hash-object", "-w", "hello.txt"], cwd=repo, capture_output=True, check=True, text=True).stdout.strip()
+        assert h == name, (h, name)
+        add("git-real-object", (repo / ".git" / "objects" / h[:2] / h[2:]).read_bytes(), "git-blob.bin", obj, None, "blob")
+    # Broken: cut off, a flipped byte, a wrong Adler-32, a preset dictionary, not zlib.
+    z = bytearray(zlib.compress(rnd, 6))
+    (work / "cut.zz").write_bytes(bytes(z[:-3000]))
+    b = z[:]; b[len(b) // 2] ^= 0x10
+    (work / "corrupt.zz").write_bytes(bytes(b))
+    b = z[:]; b[-1] ^= 1
+    (work / "badsum.zz").write_bytes(bytes(b))
+    c = zlib.compressobj(zdict=b"hello world")
+    (work / "dict.zz").write_bytes(c.compress(hello) + c.flush())
+    # Passes the 2-byte header check but isn't zlib: must not be sniffed as zlib.
+    (work / "fake.zz").write_bytes(b"x^" + random.Random(9).randbytes(5000))
+    return out
+
+
+def verify_zlib(work: Path, results: list):
+    """Check the .zz the browser wrote with Python's zlib."""
+    p = work / "written.zz"
+    ok = p.exists() and zlib.decompress(p.read_bytes()) == SOURCES["unicodé 名前.txt"] * 50
+    results.append(f"{'PASS' if ok else 'FAIL'} written.zz: python zlib decompresses it")
+
+
 def verify_brotli(work: Path, results: list):
     """Check the .br the browser wrote with the Python brotli module."""
     p = work / "written.br"
@@ -2095,6 +2153,7 @@ def main():
     verify_sums(work, results)
     verify_textenc(work, results)
     verify_brotli(work, results)
+    verify_zlib(work, results)
     verify_lz4(work, results)
     verify_images(work, results)
 

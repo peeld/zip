@@ -97,7 +97,8 @@ export function isSvg(b) {
 /**
  * Content type of a file for routing: sniffType's ext ('zip', 'gz', 'png', …),
  * 'iso' for an ISO 9660 image (read at byte 32769), 'uu' for text that starts with a uuencode `begin` line, 'hex' for an
- * xxd or hexdump -C dump, 'svg' for an SVG document (and 'svgz' gzipped),
+ * xxd or hexdump -C dump, 'svg' for an SVG document (and 'svgz' gzipped), 'zlib' for zlib
+ * data that inflates (a git object, a .zz),
  * 'tar.gz' / 'cpio.gz' (likewise .xz, .zst, .bz2, .lz4) for a compressed file whose content
  * starts with a tar / cpio header, or null.
  * Reads the first 512 bytes (and, when compressed, decompresses the first 512 bytes inside).
@@ -116,6 +117,7 @@ export async function sniffFile(file) {
     // then lib/lzma.js's stricter one.
     if (head.length >= 14 && head[0] < 225 && head[1] === 0 && head[13] === 0
       && (await import('./lzma.js')).isLzmaAlone(head)) return 'lzma';
+    if (await isZlibFile(file, head)) return 'zlib';
     if (isSvg(head)) return 'svg';
     const text = String.fromCharCode.apply(null, head);
     return UU.test(text) ? 'uu' : HEX.test(text) ? 'hex' : null;
@@ -146,6 +148,31 @@ export async function sniffFile(file) {
   const innerExt = sniffType(inner.subarray(0, n))?.ext;
   if (t.ext === 'gz' && !innerExt && isSvg(inner.subarray(0, n))) return 'svgz';
   return innerExt === 'tar' || innerExt === 'cpio' ? `${innerExt}.${t.ext}` : t.ext;
+}
+
+/**
+ * zlib (git objects, .zz) has only a 2-byte header, which about 1 file in
+ * 1000 passes by chance. So it must also inflate: to its end with the right
+ * Adler-32 (a small file), or for 4 KB of output from the first 64 KB.
+ */
+async function isZlibFile(file, head) {
+  const { isZlib } = await import('./zlib.js');
+  if (!isZlib(head) || head[1] & 0x20) return false; // no preset dictionaries
+  const whole = file.size <= 1 << 16;
+  const reader = file.slice(0, 1 << 16).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+  let n = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return whole;
+      n += value.length;
+      if (n >= 4096 && !whole) return true;
+    }
+  } catch {
+    return false;
+  } finally {
+    reader.cancel().catch(() => {});
+  }
 }
 
 /**
