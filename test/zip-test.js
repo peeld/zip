@@ -22,6 +22,7 @@ import { unlz4, lz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block } from '../publi
 import { read7z, open7zEntry, sevenZipWalk, is7z } from '../public/lib/7z.js';
 import { readIso, openIsoEntry, isIso } from '../public/lib/iso.js';
 import { bunzip2, bunzip2Name, isBzip2 } from '../public/lib/bzip2.js';
+import { inflate } from '../public/lib/inflate.js';
 import { readStart, countBytes, streamToBlob } from '../public/core/streams.js';
 import { offload, offloadStats, setOffloadThreshold } from '../public/lib/offload.js';
 import { imageInfo, imageNotes, convertImage, canWrite, convertedName, tooBig, resizedSize, OUTPUTS, svgSize, sizedSvg, svgText, colourRgb, svgTooBig } from '../public/lib/image.js';
@@ -94,6 +95,7 @@ async function run() {
       check(new TextDecoder().decode(head) === 'hello world', `${z.file}: peek at a method ${e.method} entry`);
     }
     check([12, 14, 95].every((m) => methods.includes(m)), `zip: method zips cover bzip2, LZMA and xz (${[...new Set(methods)]})`);
+    if (manifest.inflates.some((x) => x.deflate64)) check(methods.includes(9), 'zip: the 7-Zip command line wrote a Deflate64 (9) zip');
   }
 
   // 3. Write a zip from the source files; Python verifies it.
@@ -587,6 +589,39 @@ async function run() {
     if (manifest.cpios.length) types.push(await sniffFile(await fx2('newc.cpio.bz2')));
     types.push(await sniffFile(new Blob(['BZh is not a bzip2 file'])));
     check(types.join() === 'bz2,tar.bz2,' + (manifest.cpios.length ? ',cpio.bz2' : '') + ',', `sniffFile: bz2, tar.bz2, cpio.bz2 (${types.join()})`);
+  }
+
+  // 6m2. Deflate / Deflate64 (lib/inflate.js): raw streams from zlib and (Deflate64) the 7-Zip command line.
+  {
+    const read = async (s) => bytes(await streamToBlob(s));
+    const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+    for (const x of manifest.inflates) {
+      const blob = await fx2(x.file);
+      const want = await bytes(await fx2(x.want));
+      let got = null, msg = '';
+      const t = performance.now();
+      try { got = await read(inflate(blob, { deflate64: x.deflate64 })); } catch (e) { msg = e.message; }
+      check(got && same(got, want), `inflate${x.deflate64 ? ' (Deflate64)' : ''}: ${x.file} (${want.length} bytes, ${Math.round(performance.now() - t)} ms) ${msg}`);
+    }
+    if (!manifest.inflates.some((x) => x.deflate64)) skip('Deflate64: fixtures need the 7-Zip command line (7zz or 7z)');
+    const cut = await err(async () => read(inflate(await fx2('cut.deflate'), { deflate64: false })));
+    const bad = await err(async () => read(inflate(await fx2('corrupt.deflate'), { deflate64: false })));
+    check(cut === 'deflate data is cut off', `inflate: cut off (${cut})`);
+    check(bad.startsWith('corrupt deflate data'), `inflate: a flipped byte zlib refuses (${bad})`);
+    // The same random inputs through ours and the browser's deflate-raw, compressed by the browser.
+    let agree = 0;
+    const sizes = [0, 1, 100, 33_000, 70_000, 300_000];
+    for (const n of sizes) {
+      const text = await bytes(await fx2('lz4-text.txt'));
+      const data = new Blob([text.subarray(1000, 1000 + n)]);
+      const packed = await streamToBlob(data.stream().pipeThrough(new CompressionStream('deflate-raw')));
+      if (same(await read(inflate(packed, { deflate64: false })), await bytes(data))) agree++;
+    }
+    check(agree === sizes.length, `inflate: reads the browser's own deflate-raw (${agree}/${sizes.length} sizes)`);
+    let progress = 0;
+    const tb = await fx2('text-9.deflate');
+    await read(inflate(tb, { deflate64: false, onBytes: (n) => { progress += n; } }));
+    check(progress === tb.size, `inflate: onBytes reaches the input size (${progress}/${tb.size})`);
   }
 
   // 6l. 7z (lib/7z.js): libarchive, hand-built coder chains and (if installed) the 7-Zip command line.

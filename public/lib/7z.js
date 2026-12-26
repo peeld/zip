@@ -5,7 +5,7 @@
 // folder from the start up to it, like a .tar.gz. sevenZipWalk() decodes each
 // folder once, for "extract all".
 //
-// Methods: LZMA, LZMA2, Deflate (native), BZip2, Copy, zstd (the 7-Zip-zstd
+// Methods: LZMA, LZMA2, Deflate (native), Deflate64, BZip2, Copy, zstd (the 7-Zip-zstd
 // fork), with the x86 BCJ and Delta filters in front. Others (BCJ2, ARM64 and
 // the other BCJ filters, PPMd, AES encryption) are refused by name.
 // Checked: the start header's, the header's and every file's CRC32.
@@ -314,6 +314,8 @@ function decodeCoder(coder, input, size) {
       const s = input.blob ? input.blob.stream() : toStream(input.it);
       return chunksOf(s.pipeThrough(new DecompressionStream('deflate-raw')));
     }
+    case '040109':
+      return (async function* () { yield* (await import('./inflate.js')).inflateChunks(src(), { deflate64: true, cutOff }); })();
     case '04f71101':
       if (!input.blob) break;
       return (async function* () { yield* chunksOf((await import('./zstd.js')).unzstd(input.blob)); })();
@@ -329,7 +331,7 @@ function decodeCoder(coder, input, size) {
   throw new Error(`the 7z ${name} method isn't supported yet`);
 }
 
-const SUPPORTED = new Set(['00', '21', '030101', '040108', '040202', '04f71101', '03030103', '03']);
+const SUPPORTED = new Set(['00', '21', '030101', '040108', '040109', '040202', '04f71101', '03030103', '03']);
 
 /** Why a folder can't be decoded (an error message), or null. */
 function folderProblem(f) {

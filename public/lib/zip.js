@@ -5,11 +5,12 @@
 //
 // Supported: stored + deflate entries, UTF-8 names, ZIP64 (read and write, >4 GB
 // files / >65535 entries), CRC-32 verification on extract. Reading also takes
-// bzip2 (12), LZMA (14), zstd (93) and xz (95) entries (7-Zip, WinZip, Python's
-// zipfile write them): their decoders (lib/bzip2.js, lzma.js, zstd.js, xz.js)
-// are only downloaded when such an entry is opened.
+// Deflate64 (9: Windows Explorer, 7-Zip), bzip2 (12), LZMA (14), zstd (93) and
+// xz (95) entries (7-Zip, WinZip, Python's zipfile write them): their decoders
+// (lib/inflate.js, bzip2.js, lzma.js, zstd.js, xz.js) are only downloaded when
+// such an entry is opened.
 // Not supported: encryption, split/spanned archives, other compression methods
-// (Deflate64, PPMd, …).
+// (PPMd, implode, …).
 
 import { crc32Update } from './crc32.js';
 import { offload } from './offload.js';
@@ -28,8 +29,8 @@ const SIG_EOCD64_LOC = 0x07064b50;
 const FLAG_UTF8 = 0x0800;
 
 // Compression methods openEntry() reads, and names for some it doesn't (for the error).
-const METHODS = { 0: 'store', 8: 'deflate', 12: 'bzip2', 14: 'LZMA', 93: 'zstd', 95: 'xz' };
-const OTHER_METHODS = { 9: 'Deflate64', 6: 'implode', 97: 'WavPack', 98: 'PPMd', 99: 'AES' };
+const METHODS = { 0: 'store', 8: 'deflate', 9: 'Deflate64', 12: 'bzip2', 14: 'LZMA', 93: 'zstd', 95: 'xz' };
+const OTHER_METHODS = { 6: 'implode', 97: 'WavPack', 98: 'PPMd', 99: 'AES' };
 
 // ---------------------------------------------------------------- CRC-32
 
@@ -326,6 +327,7 @@ export async function openEntry(blob, entry, onBytes) {
  */
 export async function decodeEntryData(data, entry) {
   switch (entry.method) {
+    case 9: return (await import('./inflate.js')).inflate(data, { deflate64: true });
     case 12: return (await import('./bzip2.js')).bunzip2(data);
     case 93: return (await import('./zstd.js')).unzstd(data);
     case 95: return (await import('./xz.js')).unxz(data);

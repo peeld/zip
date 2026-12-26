@@ -7,8 +7,8 @@ URL), `brotli` / `unbrotli` (native), `unxz` (.xz, .lzma; also .tar.xz /
 .cpio.xz in untar / uncpio) and `unzstd` (.zst; also .tar.zst / .cpio.zst
 and a .deb's `data.tar.zst`), `bunzip2` (.bz2; also .tar.bz2 / .cpio.bz2),
 `lz4` / `unlz4` (.lz4 frames and the kernel's legacy format; also .tar.lz4 /
-.cpio.lz4 and an lz4 initramfs), `un7z` (.7z: LZMA, LZMA2, Deflate, BZip2, Copy, zstd, with BCJ x86 /
-Delta). unzip also reads bzip2 / LZMA / zstd / xz entries, and uncpio reads
+.cpio.lz4 and an lz4 initramfs), `un7z` (.7z: LZMA, LZMA2, Deflate, Deflate64, BZip2, Copy, zstd, with BCJ x86 /
+Delta). unzip also reads Deflate64 / bzip2 / LZMA / zstd / xz entries, and uncpio reads
 a whole initramfs and .rpm packages. Tier 1 is done except zlib (low demand). `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done. Tier 2 left:
 zip encryption, unrar (stored only). How the built ones behave, and the decisions they settled:
 [../ref/formats.md](../ref/formats.md).
@@ -91,8 +91,8 @@ and add their content type to the registry `sniff` list (see
   ended. (An lz4 part, the kernel's legacy format, is read now.)
 - [ ] uncpio: rpm signatures / digests aren't checked (SHA-256 of the header
   and payload is cheap with `crypto.subtle`); rpm v6 packages are untested.
-- [ ] unzip: Deflate64 (method 9, Windows Explorer writes it for big zips)
-  and PPMd (98, shared with the un7z item) entries.
+- [ ] unzip: PPMd (98, shared with the un7z item) entries. (Deflate64 is
+  done: `lib/inflate.js`.)
 - [ ] bunzip2: speed (~17 MB/s in Firefox). Most time is the inverse-BWT
   walk and the symbol loop. It runs in a Web Worker now.
 - [ ] bunzip2: randomised blocks (bzip2 0.9.0 / 0.9.5, before 2000) are
@@ -106,7 +106,7 @@ and add their content type to the registry `sniff` list (see
 - [ ] un7z: BCJ2 (7-Zip's default for .exe / .dll with -mx>=5; four input
   streams, so the folder graph needs more than a chain), the ARM64 / ARM /
   PPC / SPARC / IA-64 / RISC-V filters (shared with the unxz item), PPMd
-  (PPMd7 / variant H, ~800 lines), Deflate64.
+  (PPMd7 / variant H, ~800 lines). (Deflate64 is done.)
 - [ ] un7z: split archives (.7z.001, .002, …): drop all the parts and
   read them as one Blob (`new Blob(parts)`).
 - [ ] un7z: CTime / ATime and Windows attributes (hidden, read-only) are

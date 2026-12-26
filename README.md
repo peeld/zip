@@ -36,7 +36,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, viewer, streams, transform, archive, pack, options, store)
-  lib/               shared processing libraries (zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, bzip2.js, 7z.js, iso.js, filters.js, brotli.js, base64.js, uu.js, hex.js, hash.js, crc32.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js)
+  lib/               shared processing libraries (zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, bzip2.js, inflate.js, 7z.js, iso.js, filters.js, brotli.js, base64.js, uu.js, hex.js, hash.js, crc32.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -212,9 +212,9 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 
 ## Limits of lib/zip.js
 
-- Methods: store and deflate; reading also takes bzip2, LZMA, zstd and xz
-  entries. Encrypted entries and other methods (Deflate64, PPMd) are
-  reported as unsupported.
+- Methods: store and deflate; reading also takes Deflate64, bzip2, LZMA,
+  zstd and xz entries. Encrypted entries and other methods (PPMd, implode)
+  are reported as unsupported.
 - ZIP64 is supported for reading and writing. Zips with more than 65535
   entries are tested. Single files over 4 GB follow the spec but haven't been
   tested yet.

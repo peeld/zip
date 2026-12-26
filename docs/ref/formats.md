@@ -106,20 +106,46 @@ Own reader/writer on native `CompressionStream('deflate-raw')`. Store and
 deflate, ZIP64 read and write, CRC checks. Limits are listed in the README.
 The viewer's `peekEntry` stops decompressing after the first bytes, so it
 doesn't check the CRC.
-- Reading also takes bzip2 (method 12, `bunzip2`), LZMA (14), zstd (93,
-  `unzstd`) and xz (95, `unxz`) entries, each decoder imported only when
+- Reading also takes Deflate64 (method 9, `lib/inflate.js`), bzip2 (12,
+  `bunzip2`), LZMA (14), zstd (93, `unzstd`) and xz (95, `unxz`) entries, each decoder imported only when
   such an entry is opened. They're what 7-Zip (`-mm=BZip2 / LZMA / XZ`),
   WinZip and Python's zipfile write. LZMA entries are a 4-byte header
   (version, properties size), the 5 properties, then raw LZMA1 (`lzmaRaw`);
   flag bit 1 means an end marker follows the data, but the size from the
   central directory ends it either way. The CRC check covers them all.
 - Other methods fail by number, and by name when it's a known one:
-  `unsupported compression method 98 (PPMd)` (also Deflate64, implode,
-  WavPack, AES).
+  `unsupported compression method 98 (PPMd)` (also implode, WavPack, AES).
 - Tests: Python's zipfile (bzip2, LZMA with the end marker), 7-Zip (xz,
   bzip2, LZMA without it; empty and incompressible files are stored), and
   zips built by hand for xz and zstd (`hand_zip` in `test/run_tests.py`).
-  A corrupt bzip2 entry and a PPMd one.
+  A corrupt bzip2 entry and a PPMd one. 7-Zip's `-mm=Deflate64` too.
+
+## Deflate64 (`lib/inflate.js`)
+
+Our own inflater, for what `DecompressionStream('deflate-raw')` can't do:
+Deflate64 ("enhanced deflate": zip method 9, which Windows Explorer writes
+for big zips, and 7z's `040109`). It is Deflate with a 64 KB window,
+distance codes 30 and 31 (32769 and 49153, 14 extra bits) and length code
+285 as 3 + 16 extra bits (instead of 258). Plain Deflate is the same code
+with `deflate64: false`; nothing uses that but the tests (native is faster).
+
+- Codes up to 10 bits long take one table lookup; longer ones are decoded
+  bit by bit. Code sets are checked as zlib checks them: over-subscribed or
+  incomplete sets are refused, except a single code of length 1.
+- Output goes into a 64 KB window plus a 256 KB chunk; a full chunk is
+  yielded and the last 64 KB moved to the front. Matches longer than their
+  distance are a byte loop, others `copyWithin`.
+- A cut-off stream says "deflate data is cut off": past the end the reader
+  gives zeros, and an error after that point counts as the cut. The hot loop
+  saves its bit state before it throws so this works mid-block.
+- In a zip it runs in a Web Worker (the `zip` task); in a 7z, in the 7z
+  folder's worker. Speed: ~50 MB/s of output in headless Firefox (3 MB of
+  text in ~60 ms), 100-1000 MB/s in Node.
+- Tested: zlib's raw Deflate at levels 0 / 1 / 9 and `Z_FIXED`, the
+  browser's own `deflate-raw`, and 7-Zip's Deflate64 (text, 50 KB blocks
+  repeated for the far distances, 3 MB of zeros for the long lengths), zips
+  and a .7z. Fuzzed in Node: 2100 bit-flipped or cut zlib streams gave
+  zlib's outcome every time (decoded the same, refused, or cut off).
 
 ## gzip (`lib/gzip.js`)
 - `gzip()` uses native `CompressionStream('gzip')` but swaps its 10-byte
@@ -340,11 +366,11 @@ doesn't check the CRC.
   start up to it, like a .tar.gz; `sevenZipWalk` decodes each folder once
   for "extract all". Coders are a chain of simple (one in, one out) coders:
   LZMA (`lzmaRaw`, the size comes from the folder), LZMA2, Deflate (native
-  `deflate-raw`), BZip2 (`bunzip2Chunks`), Copy, zstd (the 7-Zip-zstd fork), behind the x86 BCJ
+  `deflate-raw`), Deflate64 (`inflateChunks`), BZip2 (`bunzip2Chunks`), Copy, zstd (the 7-Zip-zstd fork), behind the x86 BCJ
   and Delta filters, which moved from `lib/xz.js` to `lib/filters.js`.
 - **Refused by name** (the archive still lists; the status line says which
   method): AES ("encrypted (it needs a password)"; encrypted names fail at
-  listing), BCJ2, PPMd, Deflate64, the non-x86 BCJ filters.
+  listing), BCJ2, PPMd, the non-x86 BCJ filters.
 - **Entries:** names are UTF-16; `\` becomes `/` (Windows-made archives).
   Empty-stream entries are folders unless marked as empty files; anti items
   (deletion markers) are left out. A symlink (p7zip / libarchive store the

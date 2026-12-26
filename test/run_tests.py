@@ -128,12 +128,13 @@ def make_fixtures(work: Path) -> dict:
     zstds = make_zstd_fixtures(work, src, text, png)
     lz4s = make_lz4_fixtures(work, src, text, png)
     bzip2s = make_bzip2_fixtures(work, src, text, png)
+    inflates = make_inflate_fixtures(work, text)
     sevenzips = make_7z_fixtures(work, src)
     isos = make_iso_fixtures(work, src)
     images = make_image_fixtures(work)
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
-                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "sevenzips": sevenzips,
+                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips,
                                                     "images": images, "isos": isos}))
     return {"zips": zips}
 
@@ -158,7 +159,7 @@ def make_method_zips(work: Path, src: Path, names: list) -> list:
                 z.write(src / n, n)
         zips.append({"file": f"python-{label}.zip", "count": len(names), "check": names})
     if find_7z():
-        for m in ("XZ", "BZip2", "LZMA"):
+        for m in ("XZ", "BZip2", "LZMA", "Deflate64"):
             out = work / f"cli-{m.lower()}.zip"
             # p7zip (CI's 7z) may not write every method into a zip: skip the ones it refuses.
             if subprocess.run([find_7z(), "a", "-tzip", f"-mm={m}", str(out), "."], cwd=src, capture_output=True).returncode == 0:
@@ -1091,6 +1092,7 @@ def make_7z_fixtures(work: Path, src: Path) -> list:
         sz("cli-deflate.7z", "-m0=Deflate")
         sz("cli-copy.7z", "-m0=Copy")
         sz("cli-bzip2.7z", "-m0=BZip2")
+        sz("cli-deflate64.7z", "-m0=Deflate64")
         sz("cli-ppmd.7z", "-m0=PPMd", problem="the 7z PPMd method")
         sz("cli-aes.7z", "-psecret", problem="this 7z is encrypted")
         subprocess.run([tool, "a", "-t7z", "-bd", "-y", "-psecret", "-mhe=on", str(work / "cli-aes-names.7z"), "."],
@@ -1207,6 +1209,74 @@ def make_iso_fixtures(work: Path, src: Path) -> list:
         out.append({"file": "zisofs.iso", "names": "rockridge", "files": {"text.txt": "z-text.txt", "zeros.bin": "z-zeros.bin",
                     "random.bin": "src/random.bin"}, "links": {}, "specials": {}, "dirs": [], "boot": False, "udf": False,
                     "absent": [], "zisofs": ["text.txt", "zeros.bin"]})
+    return out
+
+
+def deflate64_stream(work: Path, name: str, data: bytes, mx="9"):
+    """Raw Deflate64 of `data` from the 7-Zip command line (a one-entry zip, -mm=Deflate64), or None without it."""
+    tool = find_7z()
+    if not tool:
+        return None
+    tmp = work / "d64tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir()
+    (tmp / name).write_bytes(data)
+    subprocess.run([tool, "a", "-tzip", "-mm=Deflate64", f"-mx={mx}", "-bd", "-y", str(tmp / "a.zip"), name], cwd=tmp,
+                   check=True, capture_output=True)
+    z = (tmp / "a.zip").read_bytes()
+    info = zipfile.ZipFile(tmp / "a.zip").infolist()[0]
+    shutil.rmtree(tmp)
+    if info.compress_type != 9:
+        return None
+    o = info.header_offset
+    n, e = struct.unpack("<HH", z[o + 26:o + 30])
+    return z[o + 30 + n + e:o + 30 + n + e + info.compress_size]
+
+
+def make_inflate_fixtures(work: Path, text: bytes) -> list:
+    """Raw Deflate from zlib (every block type) and raw Deflate64 from the 7-Zip command line (none without it),
+    for lib/inflate.js. Each entry: { file, want (fixture with the expected output), deflate64 }."""
+    out = []
+    def add(name, data: bytes, want: str, raw: bytes, d64: bool):
+        (work / name).write_bytes(data)
+        if not (work / want).exists():
+            (work / want).write_bytes(raw)
+        out.append({"file": name, "want": want, "deflate64": d64})
+    def raw_deflate(data, level=9, strategy=0):
+        c = zlib.compressobj(level, zlib.DEFLATED, -15, 9, strategy)
+        return c.compress(data) + c.flush()
+    part = text[:3 << 20]
+    rnd = SOURCES["random.bin"]
+    for level in (0, 1, 9):
+        add(f"text-{level}.deflate", raw_deflate(part, level), "lz4-text.txt", part, False)
+    add("text-fixed.deflate", raw_deflate(part, 6, zlib.Z_FIXED), "lz4-text.txt", part, False)
+    add("random.deflate", raw_deflate(rnd), "src/random.bin", rnd, False)
+    add("empty.deflate", raw_deflate(b""), "src/empty.txt", b"", False)
+    # Deflate64: text; 50 KB random blocks repeated (distances past 32 KB, codes 30 / 31); zeros (length code 285 + 16 bits).
+    rng = random.Random(64)
+    blk = rng.randbytes(50_000)
+    far = b"".join(blk + rng.randbytes(1000) for _ in range(10))
+    zeros = bytes(3_000_000)
+    for name, data, want in (("text", part, "lz4-text.txt"), ("far", far, "d64-far.bin"), ("zeros", zeros, "d64-zeros.bin")):
+        d = deflate64_stream(work, name, data)
+        if d is not None:
+            add(f"{name}.d64", d, want, data, True)
+    d = deflate64_stream(work, "text", part, mx="1")
+    if d is not None:
+        add("text-1.d64", d, "lz4-text.txt", part, True)
+    # Damaged: cut off, and a flipped byte.
+    good = raw_deflate(part[:200_000])
+    (work / "cut.deflate").write_bytes(good[:len(good) // 2])
+    # A flipped byte that zlib refuses (not every flip is caught: the zip or 7z CRC catches the rest).
+    for at in range(100, len(good)):
+        bad = bytearray(good)
+        bad[at] ^= 0x55
+        try:
+            zlib.decompress(bytes(bad), -15)
+        except zlib.error as e:
+            if "incomplete" not in str(e) and "truncated" not in str(e):
+                break
+    (work / "corrupt.deflate").write_bytes(bad)
     return out
 
 
