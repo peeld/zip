@@ -116,15 +116,15 @@ export const OPS = [
   { id: 'encode', group: 'encode', title: 'Encode as text', description: 'Encode one file as base32, ascii85, quoted-printable or URL-encoded text.',
     input: {}, options: [textFormat('the text format')], aliases: { base32: 'base32', base32hex: 'base32hex', ascii85: 'ascii85' } },
   // Takes images, but only while it's the running command: a dropped image still goes to zip.
-  { id: 'convert', group: 'image', title: 'Convert an image', description: 'Convert an image (SVG too) to PNG, JPEG, WebP, GIF, ICO, BMP, TGA, QOI or PPM.',
-    input: { accept: '.png,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.avif,.qoi,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.svg,.svgz,'
+  { id: 'convert', group: 'image', title: 'Convert an image', description: 'Convert an image (SVG, TIFF too) to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM.',
+    input: { accept: '.png,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.avif,.qoi,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.svg,.svgz,.tif,.tiff,'
       + 'image/png,image/jpeg,image/gif,image/webp,image/bmp,image/x-icon,image/vnd.microsoft.icon,image/avif,image/qoi,image/x-tga,'
-      + 'image/x-portable-bitmap,image/x-portable-graymap,image/x-portable-pixmap,image/x-portable-anymap,image/svg+xml',
-      sniff: ['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'svg', 'svgz'] },
+      + 'image/x-portable-bitmap,image/x-portable-graymap,image/x-portable-pixmap,image/x-portable-anymap,image/svg+xml,image/tiff',
+      sniff: ['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz'] },
     options: [
       { name: 'to', positional: true, type: 'choice', default: 'png', help: 'the format to write',
-        values: [['png', 'PNG'], ['jpeg', 'JPEG'], ['webp', 'WebP'], ['gif', 'GIF'], ['ico', 'ICO'], ['bmp', 'BMP'], ['tga', 'TGA'], ['qoi', 'QOI'], ['ppm', 'PPM']],
-        aliases: { jpg: 'jpeg', jpe: 'jpeg', jfif: 'jpeg', pnm: 'ppm' } },
+        values: [['png', 'PNG'], ['jpeg', 'JPEG'], ['webp', 'WebP'], ['gif', 'GIF'], ['ico', 'ICO'], ['bmp', 'BMP'], ['tiff', 'TIFF'], ['tga', 'TGA'], ['qoi', 'QOI'], ['ppm', 'PPM']],
+        aliases: { jpg: 'jpeg', jpe: 'jpeg', jfif: 'jpeg', pnm: 'ppm', tif: 'tiff' } },
       { name: 'quality', short: 'q', type: 'int', min: 1, max: 100, default: 90, help: 'JPEG / WebP quality' },
       { name: 'width', short: 'w', type: 'size', remember: false, help: 'resize: pixels or %' },
       { name: 'height', short: 'h', type: 'size', remember: false, help: 'resize: pixels or % (with width: fit inside both)' },
@@ -132,7 +132,7 @@ export const OPS = [
       { name: 'colours', short: 'c', type: 'int', min: 2, max: 256, default: 256, help: 'GIF: the most colours in the palette' },
       { name: 'dither', type: 'bool', default: true, help: 'GIF: dither when colours are reduced (--no-dither: nearest colour)' },
     ],
-    aliases: { topng: 'png', tojpg: 'jpeg', towebp: 'webp', togif: 'gif', toico: 'ico' } },
+    aliases: { topng: 'png', tojpg: 'jpeg', towebp: 'webp', togif: 'gif', toico: 'ico', totiff: 'tiff' } },
   // Takes any files while running. A checksum list dropped with them
   // (SHA256SUMS, *.md5, *.sfv, …) is read as the list to check against.
   { id: 'hash', group: 'check', title: 'Checksums', description: 'Hash files (SHA-256, MD5, …) and check them against a hash or a SHA256SUMS list.',

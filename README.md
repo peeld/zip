@@ -13,8 +13,8 @@ list commands, then a command such as `unzip` or `zip`. Or just drop files:
 a single .zip opens in `unzip`, a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 or an .rpm in `uncpio`, a .7z in `un7z`, an .iso in `uniso`, a .gz in
 `gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .br in `unbrotli`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. To check a download, run `hash` and drop the file
 together with its `SHA256SUMS` (or paste the expected hash). To convert an
-image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TGA, QOI, PBM / PGM / PPM / PAM, SVG in;
-PNG, JPEG, WebP, GIF, ICO, BMP, TGA, QOI, PPM out), run
+image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PBM / PGM / PPM / PAM, SVG in;
+PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out), run
 `convert` first: a dropped image goes to `zip` otherwise. Commands with
 settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `hash md5 sha1`), or type the
 command and a space to pick them in a popup under the prompt. The usual names
@@ -36,7 +36,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, viewer, streams, transform, archive, pack, options, store)
-  lib/               shared processing libraries (zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, bzip2.js, 7z.js, iso.js, filters.js, brotli.js, base64.js, uu.js, hex.js, hash.js, crc32.js, magic.js, image.js, imagefmt.js)
+  lib/               shared processing libraries (zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, bzip2.js, 7z.js, iso.js, filters.js, brotli.js, base64.js, uu.js, hex.js, hash.js, crc32.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -120,6 +120,16 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 - Written tars (pax, ustar or GNU: `tar -H`) have been checked with GNU tar,
   Python's tarfile and 7-Zip. Files over 8 GB use a pax size header (GNU:
   base-256) but haven't been tested with a real file.
+
+## Limits of lib/tiff.js
+
+- Reads the first image (page) of a TIFF or BigTIFF: uncompressed, LZW,
+  Deflate, PackBits, JPEG, LZMA, zstd and CCITT fax (G3, G4, RLE); grey,
+  RGB, palette, CMYK, alpha; 1-32 bits a sample, float too. Not read:
+  JPEG 2000, WebP or JPEG XL inside a TIFF, old-style JPEG, CIELab, camera
+  raw data (a DNG gives its preview). Other pages are dropped, and so is an
+  ICC profile, without converting the colours.
+- Writes 8-bit RGB or RGBA, LZW-compressed (read back by libtiff / Pillow).
 
 ## Limits of lib/iso.js
 

@@ -14,6 +14,10 @@ const TYPES = [
   ['avif', 'image/avif', 4, ascii('ftypavif')],
   ['avif', 'image/avif', 4, ascii('ftypavis')], // an AVIF sequence
   ['qoi', 'image/qoi', 0, ascii('qoif')],
+  ['tif', 'image/tiff', 0, ascii('II*\0')],
+  ['tif', 'image/tiff', 0, ascii('MM\0*')],
+  ['tif', 'image/tiff', 0, ascii('II+\0')], // BigTIFF
+  ['tif', 'image/tiff', 0, ascii('MM\0+')],
   ['pdf', 'application/pdf', 0, ascii('%PDF-')],
   ['zip', 'application/zip', 0, ascii('PK\x03\x04')],
   ['zip', 'application/zip', 0, ascii('PK\x05\x06')], // empty zip

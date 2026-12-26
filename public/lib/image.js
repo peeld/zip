@@ -7,8 +7,8 @@
 //
 // The browser decodes PNG, JPEG, GIF, WebP, BMP, ICO and AVIF (where
 // supported) and encodes PNG / JPEG / WebP. lib/imagefmt.js reads QOI, PNM
-// and TGA and writes GIF, BMP, TGA, QOI and PPM; ICO (PNGs inside, several sizes)
-// is put together below. The browser's decode applies EXIF
+// and TGA and writes GIF, BMP, TGA, QOI and PPM; lib/tiff.js reads and writes
+// TIFF (loaded only for one); ICO (PNGs inside, several sizes) is put together below. The browser's decode applies EXIF
 // rotation and converts colours to sRGB; everything else in the file
 // (metadata, extra frames, 16-bit depth) is lost, and imageNotes says what.
 //
@@ -31,6 +31,7 @@ export const OUTPUTS = [
   { id: 'gif', label: 'GIF', mime: 'image/gif', ext: 'gif', alpha: true, ours: true, colours: 256 },
   { id: 'ico', label: 'ICO', mime: 'image/x-icon', ext: 'ico', alpha: true, ours: true },
   { id: 'bmp', label: 'BMP', mime: 'image/bmp', ext: 'bmp', ours: true },
+  { id: 'tiff', label: 'TIFF', mime: 'image/tiff', ext: 'tif', alpha: true, ours: true },
   { id: 'tga', label: 'TGA', mime: 'image/x-tga', ext: 'tga', alpha: true, ours: true },
   { id: 'qoi', label: 'QOI', mime: 'image/qoi', ext: 'qoi', alpha: true, ours: true },
   { id: 'ppm', label: 'PPM', mime: 'image/x-portable-pixmap', ext: 'ppm', ours: true },
@@ -136,7 +137,7 @@ async function decode(blob) {
 
 /**
  * The decoded image: { width, height, bitmap } from the browser, or
- * { width, height, pixels } (RGBA) from a reader in lib/imagefmt.js (QOI, PNM, TGA).
+ * { width, height, pixels } (RGBA) from a reader in lib/imagefmt.js (QOI, PNM, TGA) or lib/tiff.js.
  */
 async function load(blob) {
   // 64 KB: room for a PNM header with long comments.
@@ -146,6 +147,7 @@ async function load(blob) {
   if (format === 'qoi' || format === 'pnm' || format === 'tga') {
     return READERS[format](new Uint8Array(await blob.arrayBuffer()), checkSize);
   }
+  if (format === 'tif') return (await import('./tiff.js')).readTiff(new Uint8Array(await blob.arrayBuffer()), checkSize);
   const bitmap = await decode(blob);
   return { width: bitmap.width, height: bitmap.height, bitmap };
 }
@@ -212,7 +214,7 @@ function flatRows(rows, bg) {
 
 /**
  * Convert an image to OUTPUTS[type] ('png', 'jpeg', 'webp', 'gif', 'ico', 'bmp',
- * 'tga', 'qoi', 'ppm'). Resolves to a Blob of the output's mime type. Works
+ * 'tiff', 'tga', 'qoi', 'ppm'). Resolves to a Blob of the output's mime type. Works
  * in a worker. QOI / PNM / TGA in and GIF / BMP / TGA / QOI / PPM out go through
  * RGBA pixels without a canvas, so between those it's exact (transparent
  * pixels keep their colour too), unless resized.
@@ -240,6 +242,7 @@ export async function convertImage(blob, { type = 'png', quality = QUALITY, back
     if (out.ours) {
       if (!img.pixels) needCanvas();
       const rows = rowsOf(img);
+      if (out.id === 'tiff') return (await import('./tiff.js')).writeTiff(flatten ? flatRows(rows, bg) : rows, width, height);
       return WRITERS[out.id](flatten ? flatRows(rows, bg) : rows, width, height, bg, { colours, dither });
     }
     const bitmap = await bitmapOf(img);
@@ -464,7 +467,7 @@ function svgInfo(text, info) {
 
 const HEAD = 1 << 20; // header bytes read by imageInfo
 
-const LABELS = { png: 'PNG', jpg: 'JPEG', gif: 'GIF', webp: 'WebP', bmp: 'BMP', avif: 'AVIF', ico: 'ICO', qoi: 'QOI', pnm: 'PNM', tga: 'TGA', svg: 'SVG' };
+const LABELS = { png: 'PNG', jpg: 'JPEG', gif: 'GIF', webp: 'WebP', bmp: 'BMP', avif: 'AVIF', ico: 'ICO', tif: 'TIFF', qoi: 'QOI', pnm: 'PNM', tga: 'TGA', svg: 'SVG' };
 
 const str = (b, at, n) => String.fromCharCode(...b.subarray(at, at + n));
 const be16 = (b, i) => (b[i] << 8) | b[i + 1];
@@ -522,15 +525,16 @@ export async function previewType(b, name = '') {
 
 /**
  * What an image's header says, without decoding it:
- *   { format: 'png' | 'jpg' | 'gif' | 'webp' | 'bmp' | 'avif' | 'ico' | 'qoi' | 'pnm' | 'tga' | 'svg',
+ *   { format: 'png' | 'jpg' | 'gif' | 'webp' | 'bmp' | 'avif' | 'ico' | 'tif' | 'qoi' | 'pnm' | 'tga' | 'svg',
  *     label ('PNG', …; PNM: 'PBM', 'PGM', 'PPM' or 'PAM'),
  *     width, height (as shown: after EXIF rotation; null if not found),
  *     alpha (can hold transparency), animated, depth (bits per channel),
- *     orientation (EXIF, 1-8; JPEG only), sizes (ICO: how many),
+ *     orientation (EXIF, 1-8; JPEG and TIFF only), sizes (ICO: how many),
  *     meta: ['EXIF', 'GPS location', 'XMP', 'ICC profile', 'text', …] }
- * An SVG also has vector, sizeFrom (svgSize's `from`), script, external
+ * A TIFF also has pages, compression ('LZW', …) and raw (a camera raw
+ * file); its label is 'TIFF' or 'BigTIFF'. An SVG also has vector, sizeFrom (svgSize's `from`), script, external
  * (links to other files), gzipped (.svgz); its size is read from the first 1 MB.
- * Throws if it isn't an image format this reads.
+ * Throws if it isn't an image format this reads (or a TIFF it can't decode).
  */
 export async function imageInfo(blob) {
   const b = new Uint8Array(await blob.slice(0, HEAD).arrayBuffer());
@@ -543,8 +547,9 @@ export async function imageInfo(blob) {
     return i;
   }
   const format = await sniffImage(blob, b);
+  if (format === 'tif') return tiffImageInfo(blob, info(format));
   const parse = PARSERS[format];
-  if (!parse) throw new Error('not an image this can convert (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TGA, QOI, PNM or SVG)');
+  if (!parse) throw new Error('not an image this can convert (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PNM or SVG)');
   const i = info(format);
   try {
     parse(b, i);
@@ -553,6 +558,18 @@ export async function imageInfo(blob) {
   }
   i.meta = [...new Set(i.meta)];
   return i;
+}
+
+/**
+ * imageInfo for a TIFF (lib/tiff.js reads its IFDs, which may be anywhere in
+ * the file). Throws if it's one lib/tiff.js can't decode, saying why.
+ */
+async function tiffImageInfo(blob, i) {
+  const t = await (await import('./tiff.js')).tiffInfo(blob);
+  const size = t.width ? `, ${t.width} × ${t.height}` : '';
+  if (t.unsupported) throw new Error(`TIFF${size} (${t.compression}): can't convert it: ${t.unsupported}`);
+  const { width, height, alpha, depth, orientation, pages, compression, raw, meta } = t;
+  return Object.assign(i, { width, height, alpha, depth, orientation, pages, compression, raw, meta, label: t.big ? 'BigTIFF' : 'TIFF' });
 }
 
 /** Orientation and GPS from an EXIF block (a TIFF header and IFD0). */
@@ -789,14 +806,17 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
     if (info.width !== info.height) notes.push('padded to a square');
   }
   if (info.animated) notes.push('only the first frame is kept');
+  if (info.pages > 1) notes.push(`${info.pages >= 1000 ? '1000 or more' : info.pages} pages: only the first is kept`);
+  if (info.raw) notes.push('a camera raw file: only its preview image (the first in the file) is read');
   if (info.sizes > 1) notes.push(out.id === 'ico' ? `made again from the largest of its ${info.sizes} sizes` : `${info.sizes} icon sizes: only one is kept`);
-  if (info.orientation > 1) notes.push('turned upright from its EXIF orientation');
+  if (info.orientation > 1) notes.push(`turned upright from its ${info.format === 'tif' ? 'Orientation tag' : 'EXIF orientation'}`);
   if (info.script) notes.push("its scripts don't run");
   if (info.external) notes.push('files it links to are left out');
   if (info.depth > 8) notes.push(`${info.depth}-bit: written as 8-bit`);
   const meta = info.meta.filter((m) => m !== 'ICC profile');
   if (meta.length) notes.push(`${meta.join(', ')} dropped`);
-  if (info.meta.includes('ICC profile')) notes.push('ICC colour profile dropped (colours converted to sRGB)');
+  // The browser's decoders convert to sRGB; ours (TIFF) leave the numbers as they are.
+  if (info.meta.includes('ICC profile')) notes.push(`ICC colour profile dropped (colours ${info.format === 'tif' ? 'not converted' : 'converted to sRGB'})`);
   if (out.colours) notes.push(`${Math.min(out.colours, colours || out.colours)} colours at most: more are reduced, ${dither ? 'with' : 'without'} dithering`);
   else if (out.id !== 'ico') notes.push(out.lossy ? `lossy, quality ${quality}` : 'lossless');
   return notes;

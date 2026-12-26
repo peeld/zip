@@ -1298,6 +1298,89 @@ def pnm(magic: str, w: int, h: int, maxval, samples, ascii_=False, comment=None)
     return head.encode() + b"".join(struct.pack(">H" if maxval > 255 else "B", v) for v in samples)
 
 
+def hand_tiff(path: Path, fields: dict, chunks: list, le=True, blocks=()):
+    """A classic TIFF by hand: the chunks (strips or tiles), any other blocks, then the IFD. fields: {tag: (type, values)},
+    values 'OFFSETS' / 'COUNTS' for the chunks' offsets and sizes, ('BLOCK', i) for where blocks[i] is.
+    For layouts and tags Pillow won't write."""
+    e = "<" if le else ">"
+    body = bytearray(b"II*\0" if le else b"MM\0*") + bytes(4)
+    offs, block_at = [], []
+    for c in chunks:
+        offs.append(len(body))
+        body += c + (b"\0" if len(c) % 2 else b"")
+    for b in blocks:
+        block_at.append(len(body))
+        body += b + (b"\0" if len(b) % 2 else b"")
+    fields = {t: ((4, offs) if v == "OFFSETS" else (4, [len(c) for c in chunks]) if v == "COUNTS"
+                  else (4, [block_at[v[1]]]) if isinstance(v, tuple) else (ty, v))
+              for t, (ty, v) in fields.items()}
+    at = len(body)
+    extra_at = at + 2 + 12 * len(fields) + 4
+    ifd, extra = bytearray(struct.pack(e + "H", len(fields))), bytearray()
+    for tag in sorted(fields):
+        typ, vals = fields[tag]
+        data = vals if isinstance(vals, bytes) else b"".join(struct.pack(e + {3: "H", 4: "I"}[typ], v) for v in vals)
+        if len(data) <= 4:
+            ifd += struct.pack(e + "HHI", tag, typ, len(vals)) + data.ljust(4, b"\0")
+        else:
+            ifd += struct.pack(e + "HHII", tag, typ, len(vals), extra_at + len(extra))
+            extra += data
+    struct.pack_into(e + "I", body, 4, at)
+    path.write_bytes(bytes(body + ifd + bytes(4) + extra))
+
+
+def make_tiff_fixtures(d: Path, icc: bytes, exif):
+    """img/tif-*.tif and img/fax-*.tif: TIFFs for lib/tiff.js, mostly from Pillow's libtiff."""
+    p = pattern(64, 48)
+    for name, c, info in (("raw", "raw", {}), ("lzw", "tiff_lzw", {317: 2}), ("deflate", "tiff_adobe_deflate", {}),
+                          ("packbits", "packbits", {}), ("jpeg", "jpeg", {}), ("lzma", "lzma", {}), ("zstd", "zstd", {})):
+        p.save(d / f"tif-{name}.tif", compression=c, tiffinfo=info)
+    alpha_pattern(40, 24).save(d / "tif-rgba.tif", compression="tiff_lzw")
+    g16 = Image.new("I;16", (40, 30))
+    g16.putdata([(x * 1600 + y * 37) % 65536 for y in range(30) for x in range(40)])
+    g16.save(d / "tif-g16.tif", compression="tiff_adobe_deflate", tiffinfo={317: 2})
+    be = Image.new("I;16B", (40, 30))
+    be.putdata([(x * 1600 + y * 37) % 65536 for y in range(30) for x in range(40)])
+    be.save(d / "tif-be16.tif")
+    p.quantize(16).save(d / "tif-palette.tif")
+    p.convert("CMYK").save(d / "tif-cmyk.tif", compression="tiff_lzw")
+    f = Image.new("F", (32, 16))
+    f.putdata([x / 31 for y in range(16) for x in range(32)])
+    f.save(d / "tif-float.tif", compression="tiff_adobe_deflate", tiffinfo={317: 3})
+    p.save(d / "tif-big.tif", big_tiff=True)  # uncompressed: with libtiff compressing, Pillow ignores big_tiff
+    p.save(d / "tif-orient6.tif", tiffinfo={274: 6})
+    p.save(d / "tif-pages.tif", save_all=True, append_images=[p.convert("L"), p], tiffinfo={270: "three pages"}, icc_profile=icc)
+    bw = Image.new("1", (203, 61))
+    bw.putdata([255 if ((x - 100) ** 2 / 3 + (y - 30) ** 2 * 2 < 1500 + 400 * ((x // 17) % 3) or (x * 7 + y * 13) % 53 == 0) else 0
+                for y in range(61) for x in range(203)])
+    for name, c, info in (("g3", "group3", {}), ("g3-2d", "group3", {292: 1}), ("g4", "group4", {278: 10}), ("rle", "tiff_ccitt", {})):
+        bw.save(d / f"fax-{name}.tif", compression=c, tiffinfo=info)
+    # By hand: big-endian 16 x 16 tiles; planar RGB in strips; 4-bit WhiteIsZero; premultiplied alpha; JPEG 2000 (not read).
+    q = pattern(50, 37)
+    w, h = q.size
+    px = q.load()
+    base = {256: (3, [w]), 257: (3, [h]), 259: (3, [1])}
+    rgb = {**base, 258: (3, [8, 8, 8]), 262: (3, [2]), 277: (3, [3])}
+    tiles = [bytes(c for y in range(ty, ty + 16) for x in range(tx, tx + 16) for c in (px[x, y] if x < w and y < h else (0, 0, 0)))
+             for ty in range(0, h, 16) for tx in range(0, w, 16)]
+    hand_tiff(d / "tif-tiled.tif", {**rgb, 322: (3, [16]), 323: (3, [16]), 324: (4, "OFFSETS"), 325: (4, "COUNTS")}, tiles, le=False)
+    planes = [bytes(px[x, y][k] for y in range(top, min(h, top + 10)) for x in range(w)) for k in range(3) for top in range(0, h, 10)]
+    hand_tiff(d / "tif-planar.tif", {**rgb, 278: (3, [10]), 273: (4, "OFFSETS"), 279: (4, "COUNTS"), 284: (3, [2])}, planes)
+    grey = q.convert("L").load()
+    nib = [[grey[x, y] >> 4 for x in range(w)] + [0] for y in range(h)]
+    hand_tiff(d / "tif-grey4.tif", {**base, 258: (3, [4]), 262: (3, [0]), 277: (3, [1]), 278: (3, [h]), 273: (4, "OFFSETS"), 279: (4, "COUNTS")},
+              [b"".join(bytes((r[i] << 4) | r[i + 1] for i in range(0, w, 2)) for r in nib)])
+    pre = bytes(c for i, rgb_ in enumerate(q.getdata()) for c in (*[v * (i % w * 5 % 256) // 255 for v in rgb_], i % w * 5 % 256))
+    hand_tiff(d / "tif-assoc.tif", {**rgb, 258: (3, [8] * 4), 277: (3, [4]), 278: (3, [h]), 273: (4, "OFFSETS"), 279: (4, "COUNTS"),
+                                    338: (3, [1])}, [pre])
+    # EXIF and GPS IFDs (one inline entry each) and XMP: Pillow writes none of them in a TIFF.
+    ifd1 = lambda tag, typ, n, value: struct.pack("<HHHI", 1, tag, typ, n) + value.ljust(4, b"\0") + bytes(4)
+    hand_tiff(d / "tif-meta.tif", {**rgb, 278: (3, [h]), 273: (4, "OFFSETS"), 279: (4, "COUNTS"), 700: (1, b"<x:xmpmeta/>"),
+                                   34665: (4, ("BLOCK", 0)), 34853: (4, ("BLOCK", 1))},
+              [q.tobytes()], blocks=[ifd1(0x9000, 7, 4, b"0230"), ifd1(1, 2, 2, b"N")])
+    hand_tiff(d / "tif-jp2.tif", {**rgb, 259: (3, [34712]), 278: (3, [h]), 273: (4, "OFFSETS"), 279: (4, "COUNTS")}, [bytes(100)])
+
+
 def make_image_fixtures(work: Path) -> bool:
     """img/*: sources for the convert op, made with Pillow (the tests are skipped without it)."""
     if Image is None:
@@ -1353,6 +1436,7 @@ def make_image_fixtures(work: Path) -> bool:
     checker = Image.new("L", (300, 300))
     checker.putdata([255 * ((x + y) % 2) for y in range(300) for x in range(300)])
     checker.convert("RGB").save(d / "checker.png")
+    make_tiff_fixtures(d, icc, exif)
     return True
 
 
@@ -1529,6 +1613,50 @@ def verify_images(work: Path, results: list):
         bad = [i for i, (p, q) in enumerate(zip(got, exp)) if (p[3] == 255) != (q[3] >= 128) or p[3] not in (0, 255)]
         check(not bad, f"convert: QOI with alpha -> GIF: clear where alpha is under 128, solid elsewhere"
               + (f" (pixel {bad[0]}: {got[bad[0]]} vs {exp[bad[0]]})" if bad else ""))
+
+    verify_tiffs(out, src, load, check)
+
+
+def verify_tiffs(out: Path, src: Path, load, check):
+    """TIFF in (each img/tif-*.tif and fax-*.tif as PNG) against Pillow's own decode, and TIFF out."""
+    def flat(im):
+        return list(im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata())
+
+    def worst(got, exp, mask=None):
+        return max((abs(a - b) for i, (p, q) in enumerate(zip(got, exp)) if mask is None or mask(i) for a, b in zip(p, q)), default=0)
+
+    for p in sorted(src.glob("*.tif")):
+        if p.stem == "tif-jp2":
+            continue
+        ref = Image.open(p)
+        if p.stem == "tif-orient6":
+            ref = ImageOps.exif_transpose(ref)
+        if ref.mode.startswith("I;16"):
+            ref = Image.frombytes("L", ref.size, bytes(round(v / 257) for v in flat(ref)))
+        elif ref.mode == "F":
+            ref = Image.frombytes("L", ref.size, bytes(round(min(1, max(0, v)) * 255) for v in flat(ref)))
+        im = load(f"from-{p.stem}.png", "PNG", ref.size)
+        if not im:
+            continue
+        got, exp = flat(im.convert("RGBA")), flat(ref.convert("RGBA"))
+        if p.stem in ("tif-assoc", "tif-rgba"):
+            # To PNG through the canvas, which premultiplies: a clear pixel's colour is gone, a nearly clear one's rough.
+            alpha_ok = all(a[3] == b[3] for a, b in zip(got, exp))
+            off = worst(got, exp, lambda i: exp[i][3] > 50)
+            check(alpha_ok and off <= 5, f"convert: {p.name} (alpha) -> PNG (alpha exact: {alpha_ok}, colour off by {off} where alpha > 50)")
+            continue
+        tol = {"tif-jpeg": 4}.get(p.stem, 0)
+        off = worst(got, exp)
+        check(off <= tol, f"convert: {p.name} -> PNG matches Pillow's decode (off by {off} at most)")
+    for name, ref in (("opaque.tif", pattern(64, 48).convert("RGBA")), ("alpha-qoi.tif", alpha_pattern(40, 24)),
+                      ("tif-again.tif", pattern(64, 48).convert("RGBA"))):
+        if im := load(name, "TIFF", ref.size):
+            same = flat(im.convert("RGBA")) == flat(ref)
+            check(same and im.info.get("compression") == "tiff_lzw" and im.mode == ("RGBA" if "alpha" in name else "RGB"),
+                  f"convert: {name}: our LZW TIFF reads back exactly in Pillow ({im.mode}, {im.info.get('compression')})")
+    if im := load("alpha-bg.tif", "TIFF", (64, 48)):
+        check(im.mode == "RGB" and im.getpixel((8, 20)) == (0, 0, 128) and im.getpixel((50, 20)) == (200, 50, 50),
+              f"convert -b: TIFF laid over a colour has no alpha ({im.mode}, {im.getpixel((8, 20))})")
 
 
 def make_wasm(work: Path) -> None:

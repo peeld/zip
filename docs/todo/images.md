@@ -1,8 +1,8 @@
 # Image conversion: plan
 
-Status (2026-11-24): **phases 1, 2 and 3 done, and GIF writing from phase
-4**: `convert` turns one image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TGA,
-QOI, PNM, SVG / SVGZ) into PNG, JPEG, WebP, GIF, ICO, BMP, TGA, QOI or PPM,
+Status (2026-12-26): **phases 1, 2 and 3 done, and GIF writing and TIFF from phase
+4**: `convert` turns one image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA,
+QOI, PNM, SVG / SVGZ) into PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM,
 in the browser, with nothing uploaded, with a background colour (`-b`) if
 wanted
 ([../done/2026-11-20-image-convert.md](../done/2026-11-20-image-convert.md),
@@ -30,7 +30,7 @@ started from a `blob:` URL (the same way `lib/offload.js` starts workers):
 | ICO | yes: the largest size (48 of 16/32/48, tested) | not probed |
 | AVIF | expected (not probed) | **no**: silently returns a PNG |
 | JPEG XL | expected no | no (silently PNG) |
-| HEIC, TIFF | expected no (Safari decodes them) | not probed; expect no |
+| HEIC, TIFF | expected no (Safari decodes them); TIFF is ours now (`lib/tiff.js`) | not probed; expect no (TIFF: ours) |
 
 "Expected" is what browsers are known to do, not something checked here:
 probe it before relying on it.
@@ -120,7 +120,11 @@ only takes images while it's running. The original plan:
    Left: animated GIF out
    (all frames: the browser's decoder gives only the first, so it needs our
    own GIF reader, or `ImageDecoder` where there is one); interlaced output.
-   **TIFF reading** (medium; baseline + LZW / Deflate first).
+   ~~**TIFF reading**~~: done, and TIFF writing (LZW)
+   ([../done/2026-12-26-tiff.md](../done/2026-12-26-tiff.md)). Left: pages
+   other than the first (a `-p` option, or a zip of them all), ICC
+   profiles applied, CIELab, JPEG-in-TIFF with CMYK, TIFF output options
+   (Deflate, 16-bit, grey, CMYK).
 5. **AVIF / JPEG XL / HEIC:** would need WebAssembly codecs of ~1 MB+ each
    (Tier 3 in [new-ops.md](new-ops.md)). Skip unless asked. HEIC also has
    patent / licence questions.

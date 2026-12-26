@@ -1306,6 +1306,36 @@ async function run() {
     try { await convertImage(new Blob(['\x89PNG\r\n\x1a\n', 'x'.repeat(200)])); } catch (e) { msg = e.message; }
     check(msg.startsWith("can't decode this image"), `convertImage: a broken image fails clearly (${msg})`);
 
+    // TIFF (lib/tiff.js): header info read from the IFDs (Pillow's are at the end of the file).
+    const TIFS = ['raw', 'lzw', 'deflate', 'packbits', 'jpeg', 'lzma', 'zstd', 'rgba', 'g16', 'be16', 'palette', 'cmyk', 'float', 'big',
+      'orient6', 'pages', 'tiled', 'planar', 'grey4', 'assoc', 'meta'].map((n) => `tif-${n}.tif`).concat(['g3', 'g3-2d', 'g4', 'rle'].map((n) => `fax-${n}.tif`));
+    const tifs = {};
+    for (const n of TIFS) tifs[n] = await info(n);
+    const tifExpect = {
+      'tif-raw.tif': 'tif 64x48 d8 o1 []', 'tif-lzw.tif': 'tif 64x48 d8 o1 []', 'tif-jpeg.tif': 'tif 64x48 d8 o1 []',
+      'tif-rgba.tif': 'tif 40x24 alpha d8 o1 []', 'tif-g16.tif': 'tif 40x30 d16 o1 []', 'tif-orient6.tif': 'tif 48x64 d8 o6 []',
+      'tif-pages.tif': 'tif 64x48 d8 o1 [text,ICC profile]', 'tif-meta.tif': 'tif 50x37 d8 o1 [EXIF,GPS location,XMP]', 'fax-g4.tif': 'tif 203x61 d1 o1 []',
+      'tif-float.tif': 'tif 32x16 d32 o1 []', 'tif-tiled.tif': 'tif 50x37 d8 o1 []', 'tif-assoc.tif': 'tif 50x37 alpha d8 o1 []',
+    };
+    for (const [n, want] of Object.entries(tifExpect)) check(fmt(tifs[n]) === want, `imageInfo: ${n} (${fmt(tifs[n])})`);
+    check(['raw', 'lzw', 'deflate', 'packbits', 'jpeg', 'lzma', 'zstd'].map((n) => tifs[`tif-${n}.tif`].compression).join()
+      === 'uncompressed,LZW,Deflate,PackBits,JPEG,LZMA,zstd'
+      && ['g3', 'g3-2d', 'g4', 'rle'].map((n) => tifs[`fax-${n}.tif`].compression).join() === 'CCITT G3 fax,CCITT G3 fax,CCITT G4 fax,CCITT RLE',
+      'imageInfo: TIFF compressions');
+    check(tifs['tif-big.tif'].label === 'BigTIFF' && tifs['tif-raw.tif'].label === 'TIFF' && tifs['tif-pages.tif'].pages === 3
+      && tifs['tif-raw.tif'].pages === 1, `imageInfo: BigTIFF label, TIFF pages (${tifs['tif-big.tif'].label}, ${tifs['tif-pages.tif'].pages})`);
+    const tifNotes = imageNotes(tifs['tif-pages.tif'], 'png').join('; ');
+    check(tifNotes === '3 pages: only the first is kept; text dropped; ICC colour profile dropped (colours not converted); lossless',
+      `imageNotes: a 3-page TIFF (${tifNotes})`);
+    check(imageNotes(tifs['tif-orient6.tif'], 'png')[0] === 'turned upright from its Orientation tag'
+      && imageNotes(tifs['tif-float.tif'], 'png')[0] === '32-bit: written as 8-bit', 'imageNotes: TIFF orientation, float depth');
+    let jp2 = '';
+    try { await info('tif-jp2.tif'); } catch (e) { jp2 = e.message; }
+    check(jp2 === "TIFF, 50 × 37 (JPEG 2000): can't convert it: JPEG 2000 isn't read", `imageInfo: a TIFF it can't decode says why (${jp2})`);
+    jp2 = '';
+    try { await convertImage(await img('tif-jp2.tif')); } catch (e) { jp2 = e.message; }
+    check(jp2 === "can't decode this TIFF: JPEG 2000 isn't read", `convertImage: a TIFF it can't decode (${jp2})`);
+
     const jobs = offloadStats.jobs;
     const conversions = [
       ['opaque.png', 'bmp', 'opaque.bmp'], ['opaque.bmp', 'png', 'opaque-from-bmp.png'], ['photo.webp', 'png', 'photo.png'],
@@ -1324,6 +1354,10 @@ async function run() {
       ['opaque.png', 'gif', 'opaque-c16.gif', { colours: 16 }], ['opaque.png', 'gif', 'opaque-c16-plain.gif', { colours: 16, dither: false }],
       ['palette.tga', 'gif', 'palette-c16.gif', { colours: 16 }], ['palette.tga', 'gif', 'palette-c8.gif', { colours: 8 }],
       ['alpha.png', 'gif', 'alpha-c2.gif', { colours: 2 }],
+      // TIFF in (lib/tiff.js), and out.
+      ...TIFS.map((n) => [n, 'png', `from-${n.replace('.tif', '')}.png`]),
+      ['opaque.png', 'tiff', 'opaque.tif'], ['alpha.qoi', 'tiff', 'alpha-qoi.tif'], ['tif-lzw.tif', 'tiff', 'tif-again.tif'],
+      ['alpha.png', 'tiff', 'alpha-bg.tif', { background: '#000080' }],
     ];
     for (const [src, type, out, more] of conversions) {
       try {
@@ -1351,6 +1385,9 @@ async function run() {
     await showImg('alpha.qoi', await img('alpha.qoi'));
     check(v.mode === 'image' && v.image.naturalWidth === 40 && v.el.textContent.includes('QOI, 40 × 24') && first !== v.image.src,
       `viewer: a QOI is converted to show it (${v.el.textContent.slice(0, 80)})`);
+    await showImg('scan.tif', await img('tif-lzw.tif'));
+    check(v.mode === 'image' && v.image.naturalWidth === 64 && v.el.textContent.includes('TIFF, 64 × 48'),
+      `viewer: a TIFF is converted to show it (${v.el.textContent.slice(0, 80)})`);
     await showImg('icons.ico', await img('icons.ico'));
     check(v.mode === 'image' && v.image.classList.contains('tiny'), 'viewer: a 48 x 48 icon is shown bigger');
     const svg = new Blob(['<?xml version="1.0"?>\n<!-- c -->\n<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">'
@@ -1444,6 +1481,8 @@ async function run() {
       && id([f('a.ppm')]) === 'zip' && by('a.svg', 'svg', 'convert') === 'convert' && by('a.svg', 'svg') === 'zip'
       && by('x.dat', 'svgz', 'convert') === 'convert' && by('a.svgz', 'svgz') === 'gunzip' && id([f('b.svg')], 'convert') === 'convert',
       'pickOp: convert takes one image (SVG too) only while running; images still go to zip otherwise, .svgz to gunzip');
+    check(by('x.dat', 'tif', 'convert') === 'convert' && id([f('scan.TIFF')], 'convert') === 'convert' && id([f('a.tif')], 'convert') === 'convert'
+      && by('x.tif', 'tif') === 'zip', 'pickOp: convert takes a TIFF (by content or name) while running');
     check(id([jpg, zipF], 'hash') === 'hash' && id([f('SHA256SUMS'), jpg], 'hash') === 'hash' && id([f('SHA256SUMS')]) === 'zip',
       'pickOp: hash takes any files while running');
   }
@@ -1896,7 +1935,7 @@ async function optionsTests() {
     `parseArgs: positional alias, -q 80, --width=, -h400px (${JSON.stringify(a)})`);
   check(p('-q80 --quality 70').values.quality === 70 && p('WebP').values.to === 'webp', 'parseArgs: -q80, the last one wins, labels match');
   const bad = p('avif -q 0 -x --bogus -w 0 png -q');
-  check(bad.errors.join(' / ') === "to must be one of png, jpeg, webp, gif, ico, bmp, tga, qoi, ppm (not 'avif') / quality must be a whole number from 1 to 100 (not '0')"
+  check(bad.errors.join(' / ') === "to must be one of png, jpeg, webp, gif, ico, bmp, tiff, tga, qoi, ppm (not 'avif') / quality must be a whole number from 1 to 100 (not '0')"
     + " / unknown option -x / unknown option --bogus / width must be pixels or a percentage, like 800 or 50% (not '0') / -q needs a value",
     `parseArgs: errors (${bad.errors.join(' / ')})`);
   check(p('png jpeg').errors[0] === "'jpeg': to is already png", 'parseArgs: one positional');
@@ -1911,7 +1950,7 @@ async function optionsTests() {
   check(formatArgs(convert, v) === 'webp -q 75 -w 50%' && JSON.stringify(p(formatArgs(convert, v)).values) === '{"to":"webp","quality":75,"width":"50%"}'
     && formatArgs(convert, defaults(convert)) === '', 'formatArgs: positional first, only what differs, round trip');
   const help = optionHelp(convert);
-  check(help[0].startsWith('[png|jpeg|webp|gif|ico|bmp|tga|qoi|ppm]') && help.some((l) => /^-q, --quality <1-100> +JPEG \/ WebP quality \(default 90\)$/.test(l)),
+  check(help[0].startsWith('[png|jpeg|webp|gif|ico|bmp|tiff|tga|qoi|ppm]') && help.some((l) => /^-q, --quality <1-100> +JPEG \/ WebP quality \(default 90\)$/.test(l)),
     `optionHelp (${help.join(' | ')})`);
   check(completeArg(convert, [], 'w').join() === 'webp' && completeArg(convert, [], '--w').join() === '--width'
     && completeArg(convert, [], '-').length === 7 && completeArg(OPS.find((o) => o.id === 'encode'), [], 'base').join() === 'base32,base32hex',

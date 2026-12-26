@@ -629,6 +629,39 @@ doesn't check the CRC.
   (`TRUEVISION-XFILE.`) or a `.tga` name. TGA alpha: a 32-bit TGA (or one
   with 16-bit pixels and an alpha bit in the descriptor) has alpha unless
   every alpha byte is 0, which some writers leave.
+- **TIFF is ours (`lib/tiff.js`, `lib/ccitt.js`)**, loaded only when a
+  TIFF turns up (Firefox and Chrome don't decode TIFF; Safari does, but ours
+  is used everywhere so the result is the same). `readTiff(bytes, check)`
+  reads the first image (IFD0) of a TIFF or BigTIFF, either byte order:
+  strips or tiles, chunky or planar, 1-32 bits a sample (unsigned, signed;
+  32 / 64-bit float, clamped to 0-1), WhiteIsZero / BlackIsZero grey, RGB,
+  palette (16-bit entries `>> 8`), CMYK (naive `(255 - c)(255 - k)`), YCbCr
+  inside JPEG only, alpha from ExtraSamples (premultiplied undone; an
+  unspecified extra sample after grey or RGB counts as alpha), FillOrder 2,
+  and the Orientation tag (applied, like EXIF orientation). Compression:
+  none, LZW (MSB-first with early change; old-style pre-6.0 LZW refused),
+  Deflate (8 and 32946, native `DecompressionStream('deflate')`), PackBits,
+  JPEG (7: each strip or tile, with JPEGTables spliced in front, through
+  `createImageBitmap`, so the browser does YCbCr), LZMA (libtiff writes .xz
+  streams: `lib/xz.js`), zstd (`lib/zstd.js`), and CCITT RLE / G3 (1D, 2D,
+  EOLs with or without fill bits) / G4 in `lib/ccitt.js` (bits are 1 for a
+  black run, then Photometric says which is white, as libtiff does).
+  Predictors 2 (8 / 16 / 32-bit) and 3 (floating point: byte planes, most
+  significant first). Refused with the reason, before decoding (`imageInfo`
+  throws it, so the op rejects the file): JPEG 2000, WebP, JPEG XL, LERC,
+  old-style JPEG (6), CIELab / LogLuv / camera CFA data, mixed sample sizes.
+  A cut-off strip decodes as far as it goes; a missing one is black.
+  `tiffInfo(blob)` reads the IFDs with `Blob.slice` (libtiff writes them
+  after the image data, so the first 1 MB isn't enough): size after
+  orientation, alpha, depth, pages (IFDs chained, counted to 1000), EXIF /
+  GPS / XMP / IPTC / Photoshop / text tags / ICC. A camera raw (DNGVersion
+  or SubIFDs) is read as its IFD0 preview and `imageNotes` says so. ICC
+  profiles aren't applied: the note says colours aren't converted.
+  `writeTiff(rows, w, h)`: 8-bit RGB (RGBA with unassociated alpha if any
+  pixel isn't opaque), little-endian, LZW with predictor 2 in 256-row
+  strips, the IFD at the end. The LZW encoder follows libtiff: widen when the
+  next code passes `2^width - 1`, clear at 4094, and count the decoder's
+  extra entry before the end code. ~0.6 s each way for 12 megapixels in Node.
 - **`imageInfo(blob)`** reads the first 1 MB, without decoding: format,
   displayed size (JPEG: after EXIF orientation), whether it can hold alpha,
   animation (APNG `acTL`, a second GIF image, the WebP VP8X flag, AVIF
@@ -715,7 +748,7 @@ doesn't check the CRC.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`) for a gzip (or xz, zstd, bzip2) whose first decompressed
