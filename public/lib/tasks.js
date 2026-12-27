@@ -30,4 +30,10 @@ export const TASKS = {
     onBytes(blob.size); // decoding has no progress to report: all at once
     return out.stream();
   },
+  /** A small PNG of an image, for a contact sheet tile; args { size, maxPixels } for lib/image.js thumbnail. */
+  thumb: async (blob, args, onBytes) => {
+    const out = await (await import('./image.js')).thumbnail(blob, args || {});
+    onBytes(blob.size);
+    return out.stream();
+  },
 };

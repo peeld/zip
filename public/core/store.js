@@ -1,5 +1,5 @@
 // What the shell remembers between visits, in localStorage: each op's option
-// settings and the command history. Only this browser keeps it; nothing is
+// settings, the command history and a few view settings (loadPref). Only this browser keeps it; nothing is
 // sent anywhere. Storage can be missing or throw (private windows, blocked
 // site data, a full quota): then nothing is remembered and the page works
 // as before. `reset` (app.js) clears it.
@@ -53,7 +53,18 @@ export function saveHistory(lines) {
   return write({ ...read(), history: lines.slice(-MAX_HISTORY) });
 }
 
-/** Forget everything: settings and history. */
+/** A view setting that isn't an op option (the contact sheet's tile size), or `fallback`. */
+export function loadPref(name, fallback) {
+  const v = read().prefs?.[name];
+  return typeof v === 'string' ? v : fallback;
+}
+
+export function savePref(name, value) {
+  const r = read();
+  return write({ ...r, prefs: { ...(r.prefs && typeof r.prefs === 'object' ? r.prefs : {}), [name]: value } });
+}
+
+/** Forget everything: settings, history and view settings. */
 export function clearAll() {
   try {
     localStorage.removeItem(KEY);

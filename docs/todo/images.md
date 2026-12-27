@@ -10,7 +10,11 @@ wanted
 [../done/2026-11-23-svg-and-background.md](../done/2026-11-23-svg-and-background.md),
 [../done/2026-11-24-gif-writing.md](../done/2026-11-24-gif-writing.md);
 how it works: [../ref/formats.md](../ref/formats.md), "Images"). The later
-phases below are open.
+phases below are open. Under way: **phase 7, frames, layers and contact
+sheets**. Its first step, a thumbnail grid in every archive listing, is done
+([../done/2026-12-26-contact-sheet.md](../done/2026-12-26-contact-sheet.md));
+next are ORA / KRA / PSD merged images and the frame reader (animated GIF /
+APNG / WebP, TIFF pages). See below.
 
 The rule it relies on was relaxed for it: images (SVG included) may be
 decoded through `<img>` from a `blob:` URL or with `createImageBitmap`, never
@@ -117,12 +121,11 @@ only takes images while it's running. The original plan:
    ([../done/2026-11-24-gif-writing.md](../done/2026-11-24-gif-writing.md)).
    Options: `-c <2-256>` colours and `--no-dither`
    ([../done/2026-12-26-gif-options.md](../done/2026-12-26-gif-options.md)).
-   Left: animated GIF out
-   (all frames: the browser's decoder gives only the first, so it needs our
-   own GIF reader, or `ImageDecoder` where there is one); interlaced output.
+   Left: animated GIF out (planned in phase 7: frame reader, then
+   animated writers); interlaced output.
    ~~**TIFF reading**~~: done, and TIFF writing (LZW)
    ([../done/2026-12-26-tiff.md](../done/2026-12-26-tiff.md)). Left: pages
-   other than the first (a `-p` option, or a zip of them all), ICC
+   other than the first (folded into phase 7: `convert -f`, `frames`), ICC
    profiles applied, CIELab, JPEG-in-TIFF with CMYK, TIFF output options
    (Deflate, 16-bit, grey, CMYK).
 5. **AVIF / JPEG XL / HEIC:** would need WebAssembly codecs of ~1 MB+ each
@@ -132,8 +135,302 @@ only takes images while it's running. The original plan:
    ([../done/2026-11-20-image-preview.md](../done/2026-11-20-image-preview.md)).
    SVG preview works through `<img>` already, which phase 3 (SVG to PNG) can build on.
 
+## Phase 7: frames, layers and contact sheets (step 1 done, the rest planned)
+
+Planned 2026-12-26. Today `convert` keeps the first frame of an animated GIF /
+APNG / WebP (`imageInfo` already spots the animation: APNG `acTL`, a second
+GIF image, the WebP VP8X flag), and `file` names a PSD
+(`lib/fileinfo.js`, `8BPS`) that nothing reads. The idea: **a file with
+several pictures in it is an archive of them**. It gets listed, viewed,
+saved and extracted through `core/archive.js` like any other archive.
+Animations are built back up the way `zip` / `tar` pack through
+`core/pack.js`. Nothing below is built or probed yet unless it says so.
+
+### One reader interface
+
+`lib/frames.js` (name open), loaded only when needed:
+`readFrames(blob) -> { kind: 'animation' | 'layers' | 'pages', width,
+height, loop?, items }`, where each item is `{ name, w, h, x, y, delay?,
+opacity?, blend?, hidden?, decode() }`. `decode()` gives full-canvas
+RGBA rows, or an ImageBitmap; `{ trim: true }` gives just the item's
+own rectangle. It's an async iterator, so frames are combined and handed
+on one at a time. Users of it: `convert -f`, the `frames` op (an
+`archiveOp` reader whose entries are these items, each entry's data a PNG
+made on demand), the viewer's frame stepper, and the contact sheet.
+Formats, each its own small module:
+
+- **GIF, all frames:** split the file into one-frame GIFs (the header and
+  the global palette, or the frame's local one, its graphic control
+  extension with the transparent index, its image descriptor set to 0,0 with
+  the logical screen the frame's own size, then the frame's LZW data as it
+  is). The browser decodes each with `createImageBitmap`, so no LZW decoder
+  is needed. We combine them ourselves on a canvas or in RGBA: offset, and
+  disposal 0/1 (leave), 2 (clear the rectangle to transparent), 3 (put
+  back what was there before). Delay is in 1/100 s; browsers play 0 or 1
+  as 10 (100 ms): show and keep the stored value, and say so.
+- **APNG:** per `fcTL`, a standalone PNG: IHDR with the frame's width and
+  height, the other chunks before IDAT (PLTE, tRNS, …) copied, then the
+  frame's `fdAT` chunks renamed `IDAT` **with the 4-byte sequence number
+  taken off and the CRC recomputed** (`lib/crc32.js`; libpng rejects a bad
+  CRC on a critical chunk). Frame 0 is the IDAT itself when an `fcTL`
+  comes before it. Combine with `dispose_op` (none / background /
+  previous) and `blend_op` (source / over). The default image when it's
+  not part of the animation (no `fcTL` before IDAT) is skipped as a frame.
+- **Animated WebP:** each `ANMF` (offset ×2, w − 1, h − 1, 24-bit duration
+  in ms, blend and dispose bits) holds `VP8L`, or `VP8` with an optional
+  `ALPH` first. Wrap each as a standalone RIFF WEBP (`VP8L` alone; `VP8` +
+  `ALPH` needs a `VP8X` header with the alpha flag) for `createImageBitmap`.
+  `ANIM` gives the loop count and background colour (browsers ignore the
+  background; so do we, transparent).
+- **`ImageDecoder` (WebCodecs):** where the browser has it, it gives every
+  frame of GIF / APNG / WebP already combined, so it could replace all
+  three. Probe Firefox 159 (on the page and in a worker) before relying on
+  it. The demuxers above still work everywhere and in Node tests.
+- **TIFF pages:** `tiffInfo` already walks the IFD chain (counted to 1000);
+  `readTiff` gets an IFD index. Each page is its own size, so `trim` is the
+  natural default for pages.
+- **ICO / .icns / multi-image PNM:** every size or image as an item. `.icns`
+  is mostly PNG (and JPEG 2000, which we refuse) in typed chunks.
+- **OpenRaster (.ora):** a zip (`mimetype` first, `image/openraster`)
+  with `stack.xml` (layer names, x / y, opacity, `visibility`,
+  `composite-op`, nested `<stack>` = groups), the layer PNGs and
+  `mergedimage.png` (required since ORA 0.0.5). Read with `lib/zip.js`; the
+  merged image is what `convert` takes. Nearly free.
+- **Krita (.kra):** also a zip with `mergedimage.png` (and
+  `preview.png`), so `convert` is free. Its layers are in Krita's own tiled
+  format (`maindoc.xml` + `layers/*`): layers later, if anyone asks.
+- **PSD / PSB:** the image data section at the end is the flattened image
+  (raw or PackBits RLE, planar, 8/16/32-bit, RGB / grey / CMYK / indexed /
+  bitmap). It's real only when the file was saved with "maximize
+  compatibility" (Photoshop's default); without it the flattened image may
+  be blank or white. Check fixtures from real Photoshop, then detect it
+  and say so rather than show a blank. Layers: the layer and mask section
+  (name, bounds, opacity, blend key, hidden flag, channels raw / RLE /
+  ZIP / ZIP with prediction; ZIP via `DecompressionStream('deflate')`).
+  Groups come from `lsct` section dividers (layers are stored bottom to top,
+  a group's end marker before its contents). PSB: the same with 8-byte
+  lengths in places. **Don't combine layers ourselves** (dozens of blend
+  modes): `merged.png` is always the stored flattened image. Adjustment
+  layers, smart objects and text keep their raster preview if they have one,
+  otherwise get listed as `special`. Layer masks: apply, or save as their
+  own grey PNG (decide).
+- **GIMP (.xcf):** no flattened image is stored, so `convert` would have
+  to combine the layers ourselves. Layers out (tiles, RLE or zlib) are easy;
+  combining Normal mode is easy, the other modes a long list. Lowest
+  priority; maybe never.
+
+Memory: 200 frames of 1000 × 1000 are 800 MB of RGBA. Never hold every
+frame: decode, combine, hand on, drop. Combining needs the one canvas, plus
+a saved copy for "restore previous" disposal. Keep the existing size limits
+(32767 a side, 16384² pixels) per frame, and cap the frame count (10 000?)
+with a clear message.
+
+### `frames` op (unpacking; aliases `layers`, `pages`; name open)
+
+An `archiveOp`. Its entries are the items as PNG files. Groups are folders
+(entries are paths already), so Extract all writes the group structure:
+
+```
+> frames
+  dance.gif   48 frames · 320 × 240 · 4.8 s · loops forever
+
+  Path              Size     Delay
+  frame-01.png      18 KB    100 ms   [view] [save]
+  …
+
+  poster.psd   12 layers · 2480 × 3508
+
+  Path                    Size     Opacity  Mode
+  merged.png              1.2 MB                       [view] [save]
+  Background.png          800 KB   100%     normal     [view] [save]
+  Text/Title.png          40 KB    100%     normal     [view] [save]
+  Text/Subtitle.png       22 KB     80%     multiply   hidden  [view] [save]
+```
+
+- `archiveOp` needs optional extra `columns` (delay, opacity, blend,
+  hidden). "Size" is unknown until a PNG is made: show the w × h there
+  instead, or make the PNG lazily.
+- The merged / flattened image is the first entry (layered files) and the
+  one the viewer opens first.
+- Default: full canvas with transparency around (so layers stack back in
+  place). `--trim`: each item's own rectangle (and the default for TIFF
+  pages, ICO sizes). `--raw`: GIF / APNG / WebP frames as stored, not
+  combined.
+- Names: `frame-01.png` padded to the count; layers by their names,
+  made safe (`safePath`) and unique (`Title (2).png`).
+
+### `convert` with frames
+
+The line next to the file says what happens to them:
+
+```
+dance.gif → dance.webp   48 frames kept · 4.8 s
+dance.gif → dance.jpg    first frame only (-f 12 for another)
+poster.psd → poster.png  merged image · 12 layers not kept
+```
+
+- `-f <n>`: one frame / page / layer; `-f last`; `-f 10-20` keeps a
+  range of an animation; for PSD / ORA a layer name too. In the URL as
+  `f=` like the other options.
+- `--still`: first frame only even when the output can animate.
+- `--speed <x>` / `--delay <ms>`, `--loop <n>` (0 = forever).
+- `-w` / `-h` / `-b` apply to every frame; `-c` is one palette across
+  all frames for GIF.
+- Animated output, once the reader exists:
+  - **APNG:** `acTL`, then per frame `fcTL` + IDAT / `fdAT` (sequence
+    numbers), the data from native `CompressionStream('deflate')` (zlib
+    framing, which is what IDAT holds) over filtered rows (filter type
+    per row: try None / Sub / Up / Paeth, or just Paeth).
+  - **Animated WebP:** each frame through `convertToBlob('image/webp')`
+    (browser lossy or lossless per `-q`), its `VP8` / `VP8L` (+ `ALPH`)
+    taken out of the RIFF and wrapped in `ANMF`, with `VP8X` + `ANIM` in
+    front. Not Safari (can't encode WebP; `convert` already says so).
+  - **Animated GIF:** extend `lib/imagefmt.js`'s writer. Palette: one
+    global one from the histogram over all frames (needs a pass over every
+    frame first: decode twice, or keep only the histogram), or a local
+    palette per frame when that's better. Shrink each frame to the
+    rectangle that changed since the last one, with unchanged pixels as the
+    transparent index (most of the size win). NETSCAPE2.0 loop extension.
+  - A still output format (JPEG, PNG, BMP, …) keeps `-f`'s frame, default
+    the first, as now. PNG out could be APNG when the input animates: decide
+    (most tools that aren't browsers show only frame 1 of an APNG, which is
+    a reason to keep plain PNG the default and make APNG `apng`).
+- `inspect` / `imageNotes` grow: frame count, duration, loop count; layer
+  count; "merged image only" for PSD / ORA / KRA.
+
+### `animate` op (the reverse; name open)
+
+A `pack.js` op: drop images (or an archive's images: decide), ordered by
+name, out comes one GIF / APNG / WebP. Takes `--delay` (default 100 ms),
+`--loop`, and `convert`'s `-w` / `-h` / `-b` / `-c` / `-q`. Images of
+different sizes: centre on the first one's canvas, or on the largest
+(decide). `frames` then `animate` is a round trip: unpack, edit the frames
+elsewhere, pack them back.
+
+### Viewer
+
+- An `<img>` should already play GIF / APNG / WebP in Image mode (not
+  checked). For an animated file, add one row under the image: pause / step
+  back / step forward, "frame 12 / 48", with frames taken from the reader
+  rather than the `<img>`.
+- Layered: shows the merged image; clicking a layer row (or tile) shows
+  that layer on the checkerboard.
+
+### Contact sheet (grid view), for every archive
+
+**Done** (step 1), as planned below with these differences: images are picked
+by name only (no `peek`); the grid has no non-image tiles (they're only in
+List); thumbnails are always PNG blobs at 256 px, scaled by CSS for the tile
+size; labels are file names only (frame and layer labels come with step 4).
+See [../done/2026-12-26-contact-sheet.md](../done/2026-12-26-contact-sheet.md).
+The plan as written:
+
+A thumbnail grid that any `archiveOp` gets for free, when the entries are
+images: `frames`, and also `unzip` / `untar` / `un7z` / `uniso` /
+`unsquashfs` of a folder of photos. It's useful before any of the frame
+work exists, so **build it first**.
+
+```
+  dance.gif   48 frames · 320 × 240 · 4.8 s              [List] [Grid]
+
+  ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐
+  │      │ │      │ │      │ │      │ │      │ │      │
+  └──────┘ └──────┘ └──────┘ └──────┘ └──────┘ └──────┘
+   01 100ms  02 100ms  03 100ms  04 100ms  05 100ms  06 100ms
+```
+
+- A List / Grid toggle in the listing's row, shown only when some entries
+  are images (by name, then `previewType` on the first bytes via `peek`).
+  Grid is the default when most entries are images (`frames` always).
+  Mixed archives: the grid shows only the images, and List stays the default.
+- Click a tile: open it in the viewer below, as clicking "view" does now.
+  Save / Extract all unchanged.
+- Labels under each tile: frame number and delay; layer name, opacity, a
+  hidden mark; a photo's file name (cut short in the middle).
+- Thumbnails are made lazily: an `IntersectionObserver` on the tiles, a
+  few at a time (2 to 4 in flight), in the `image` worker task, decoded
+  straight to tile size (`createImageBitmap` `resizeWidth` /
+  `resizeHeight` / `resizeQuality`, falling back to our `scaled`). Give
+  the page back a small blob (a JPEG, or a PNG for alpha) or an ImageBitmap
+  for a `bitmaprenderer` canvas (decide). Cached per open file, dropped
+  (URLs revoked) when the next file opens. Each open bumps a counter, as the
+  viewer does, so a slow thumbnail can't land in a newer listing. Formats
+  the browser can't decode (TGA, QOI, PNM, TIFF, SVG) go through the
+  readers we have; SVG is drawn on the page, so SVG thumbnails cost more:
+  cap them.
+- An entry that's an archive or not an image is a plain tile with its
+  name and size; one that fails to decode gets a broken-image tile, and the
+  listing goes on.
+- Big entries: skip thumbnails over the viewer's limits (64 MB, 100
+  megapixels by the header) and show the size instead. Entries from a
+  `.tar.gz` (only readable from the start, `each()`) would need one pass
+  over the whole archive to make every thumbnail: do it only when the grid is
+  shown, and say "making thumbnails" with progress.
+- Tile size: small / medium / large (about 8 / 5 / 3 across at the usual
+  width), a setting kept like the others. Transparent images on the
+  checkerboard. Keyboard: arrow keys move between tiles, Enter views.
+
+**As a saved image** (`montage`): one PNG / JPEG of the grid with labels, for
+sharing frames or a proof sheet of photos.
+
+```
+> frames --sheet            # the open file's frames as one image
+> sheet -n 8 -w 160         # drop images or an archive: one sheet out
+```
+
+`-n` columns, `-w` tile width (height by aspect), `-b` background,
+`--no-labels`, `-q` / format as `convert` (the writers we have). Labels
+drawn with canvas `fillText` (check that an `OffscreenCanvas` in a worker
+has a usable font in Firefox and Chrome; else draw on the page). Past the
+16384² canvas limit, split into `sheet-1.png`, `sheet-2.png`, …. It's a
+`pack.js` op, the same shape as `animate`.
+
+### Order
+
+1. ~~Grid view in `archiveOp` with lazy thumbnails~~: done
+   ([../done/2026-12-26-contact-sheet.md](../done/2026-12-26-contact-sheet.md)).
+2. ORA / KRA merged image in `convert` (nearly free: `lib/zip.js`).
+3. PSD flattened image in `convert`, then PSD layers in `frames`.
+4. The frame reader for GIF / APNG / WebP (and TIFF pages, ICO sizes):
+   `frames`, `convert -f`, labels in the grid, the viewer's stepper.
+5. Animated output: APNG, then WebP, then GIF; `--speed` / `--loop`;
+   then `animate`.
+6. Saved contact sheet (`frames --sheet`, `sheet`).
+7. Not planned: combining XCF layers ourselves; video out (GIF to MP4 /
+   WebM through `VideoEncoder` / `MediaRecorder`); an editor (layer
+   visibility toggles that redraw, a timeline, reordering frames).
+   "`frames`, edit elsewhere, `animate`" covers those.
+
+### Tests
+
+- Pillow 9 (installed) writes animated GIF (with disposal and per-frame
+  durations), APNG and animated WebP (`webp_anim` is in): fixtures for
+  each, frames checked against Pillow's own `ImageSequence` reading (it
+  combines GIF frames; for APNG / WebP check what it does first). Edge
+  cases: GIF with local palettes, transparency + disposal 3, a frame
+  smaller than the screen, interlaced frames; APNG whose default image
+  isn't a frame; WebP lossy + alpha frames.
+- ORA / KRA: build them in the test script with `zipfile` (ORA by the spec;
+  KRA just needs `mimetype` + `mergedimage.png` for `convert`).
+- PSD: Pillow reads PSD (composite and layers) but can't write it.
+  Hand-build small PSDs in the test script (raw and RLE, a group, a hidden
+  layer, 16-bit, a PSB), and if possible add one or two real
+  Photoshop-saved files (with and without "maximize compatibility") as
+  checked-in fixtures, if their licence allows.
+- Grid: a zip of a few hundred small PNGs plus a few non-images; check
+  that thumbnails appear, stay bounded in flight (count the `image` tasks),
+  and that a newer open wins over a slow older one.
+- Output round trips: GIF to APNG / WebP / GIF keeps frame count,
+  delays and loop count (read back with Pillow); `frames` then `animate`
+  gives the same frames.
+
 ## Open questions
 
+- Phase 7 names: `frames` (aliases `layers`, `pages`) and `animate`, or
+  `un…`-style names to match the archive commands? `sheet` or `montage`?
+- Phase 7 `open` routing: layered files (PSD / ORA / KRA) to `frames`, since
+  their layers are why you'd drop one; animated files to `convert` (most
+  people want another format with the animation kept) or to `frames`?
 - Name: went with `convert`, with aliases `topng`, `tojpg`, `towebp`, `togif`, `toico`.
 - Several files at once (a folder of HEIC → JPEG is a common wish)?
   `transformOp` is one file in, one out; a batch would want a zip of the outputs.

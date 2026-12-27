@@ -179,3 +179,21 @@ td:first-child { word-break: break-all; width: 100%; }
 .viewer img { display: block; max-width: 100%; max-height: 24rem; height: auto; object-fit: contain;
   background: repeating-conic-gradient(#2a2f2a 0 25%, #1a1e1a 0 50%) 0 0 / 16px 16px; }
 .viewer img.tiny { width: 8rem; image-rendering: pixelated; }
+
+/* Contact sheet (core/grid.js): an archive's images as tiles, in place of the table. */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr)); gap: .75rem 1.5ch;
+  max-height: 32rem; overflow: auto; padding: 2px; --tile: 9rem; }
+.grid[hidden] { display: none; }
+.grid[data-size=s] { --tile: 6rem; }
+.grid[data-size=l] { --tile: 15rem; }
+.tile { display: flex; flex-direction: column; gap: .2rem; min-width: 0; text-align: left; }
+.tile::before, .tile::after { content: none; }
+.tile .thumb { aspect-ratio: 1; display: grid; place-items: center; overflow: hidden; border: 1px dashed var(--rule); }
+.tile .thumb img { max-width: 100%; max-height: 100%; object-fit: scale-down;
+  background: repeating-conic-gradient(#2a2f2a 0 25%, #1a1e1a 0 50%) 0 0 / 12px 12px; }
+.tile .thumb img.tiny { width: 50%; height: 50%; object-fit: contain; image-rendering: pixelated; }
+.tile .thumb .muted { font-size: .85em; }
+.tile .label { white-space: nowrap; overflow: hidden; font-size: .9em; }
+.tile[aria-current=true] .thumb { border: 1px solid var(--hi); }
+.tile:hover .thumb, .tile:focus-visible .thumb { border-color: var(--bg); }
+.actions[hidden], .row[hidden] { display: none; }

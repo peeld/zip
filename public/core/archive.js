@@ -19,16 +19,22 @@
 //   each()             optional: async iterator of { entry, stream } over all
 //                      entries in one pass (for formats that can only be read
 //                      from the start, like .tar.gz). Used by "Extract all".
+//   sequential         optional: reading one entry means reading every one
+//                      before it (a .tar.gz, a solid 7z), so the contact sheet
+//                      makes its thumbnails in one each() pass instead.
 //   note               optional text added to the status line.
 //   encrypted          optional: how many entries need a password. A password
 //                      field is shown, and open / peek get { password } as their
 //                      last argument. They throw an error with `password` set
 //                      ('needed' or 'wrong') when it's missing or wrong.
 // `sizeLabel` is the word after the total size in the status line ('uncompressed').
+// When some entries are images (by name), List / Grid buttons switch the table
+// for a contact sheet of them (core/grid.js); Grid is the default when most are.
 import { button, el, fmtBytes, table, task, isAbort } from './ui.js';
 import { viewer } from './viewer.js';
 import { download, pickDirectory, makeDirs, writeToDirectory, safePath } from './files.js';
 import { countBytes, readStart, streamToBlob } from './streams.js';
+import { grid, isImageName } from './grid.js';
 
 const PEEK_BYTES = 1000;
 
@@ -43,17 +49,29 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
     const list = table([{ label: 'Path' }, { label: 'Size', num: true }, { label: '' }]);
     const extractAll = button('Extract all…', extract, { primary: true, disabled: true });
     const view = viewer();
+    const sheet = grid({ onView: (entry) => viewOne(entry) });
+    const listWrap = el('div', {}, list.el);
+    const listBtn = button('List', () => setMode('list'), { link: true });
+    const gridBtn = button('Grid', () => setMode('grid'), { link: true });
+    const modes = el('span', { className: 'actions', hidden: true }, listBtn, gridBtn);
+    function setMode(mode) {
+      listWrap.hidden = mode === 'grid';
+      sheet.setVisible(mode === 'grid');
+      listBtn.setAttribute('aria-pressed', String(mode === 'list'));
+      gridBtn.setAttribute('aria-pressed', String(mode === 'grid'));
+    }
     let viewing = 0; // bumps on each view click, so a slow earlier read can't replace a later one
     // Kept in this field only (not an option): never in the URL, the history or storage.
     const pw = el('input', { type: 'password', autocomplete: 'off', spellcheck: false, size: 24 });
     const pwRow = el('p', { className: 'row', hidden: true }, el('label', {}, 'Password ', pw));
     let retry = null; // what failed for want of a password: Enter in the field runs it again
     pw.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' || !retry) return;
+      if (e.key !== 'Enter') return;
       e.preventDefault();
       const again = retry;
       retry = null;
-      again();
+      again?.();
+      sheet.retry();
     });
     const opts = () => ({ password: pw.value });
     /** After an error: if a password would fix it, point at the field. */
@@ -64,7 +82,7 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
       pw.select();
     };
 
-    root.append(t.el, el('p', { className: 'row' }, extractAll), pwRow, list.el, view.el);
+    root.append(t.el, el('p', { className: 'row' }, extractAll, modes, sheet.controls), pwRow, listWrap, sheet.el, view.el);
 
     t.status(`no ${noun} open yet`);
     return { addFiles: ([{ file }]) => openArchive(file) };
@@ -76,6 +94,9 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
       pwRow.hidden = true;
       extractAll.disabled = true;
       list.setRows([]);
+      sheet.close();
+      modes.hidden = true;
+      listWrap.hidden = false;
       viewing++;
       view.close();
       t.status(`Reading ${file.name}…`);
@@ -99,6 +120,15 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
           button('view', () => viewOne(entry), { link: true }),
           button('save', () => saveOne(entry), { link: true }))]));
       extractAll.disabled = files.length === 0;
+      const images = files.filter((e) => isImageName(e.name));
+      if (images.length) {
+        sheet.show(images, {
+          load: async (entry) => streamToBlob(await r.open(entry, opts())),
+          each: r.sequential && r.each ? () => r.each(opts()) : null,
+        });
+        modes.hidden = false;
+        setMode(images.length * 2 > files.length ? 'grid' : 'list');
+      }
       const parts = [`${files.length} files`, `${fmtBytes(files.reduce((n, e) => n + e.size, 0))} ${sizeLabel}`];
       if (links.length) parts.push(`${links.length} links (not extracted)`);
       if (specials.length) parts.push(`${specials.length} devices/FIFOs (not extracted)`);

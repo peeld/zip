@@ -17,7 +17,7 @@
 - [ ] Optional: `<link rel="modulepreload">` an op's files when Tab completion settles on its command.
 
 ## New ops
-- [ ] Image follow-ups: crop, GIF animation, TIFF pages past the first. `convert` (the browser's codecs, our own GIF (with `-c` colours and `--no-dither`) / ICO / TGA / QOI / PNM / TIFF (in and out, fax too), SVG in, resize, quality, a background colour) is done. See [images.md](images.md).
+- [ ] Image follow-ups: crop; phase 7 (the thumbnail grid in every archive listing is done): frames / layers / pages as archives (animated GIF / APNG / WebP, PSD / ORA / KRA, TIFF pages), `convert -f`, animated output, `animate`, a saved contact sheet. `convert` (the browser's codecs, our own GIF (with `-c` colours and `--no-dither`) / ICO / TGA / QOI / PNM / TIFF (in and out, fax too), SVG in, resize, quality, a background colour) is done. See [images.md](images.md).
 - [ ] More archive / compression / encoding commands (Tier 2 left: uncompress (.Z), unlzop, unxar, uncab, unlha, unrar for stored entries; then rar), in tiers by difficulty, plus follow-ups on gzip/brotli/xz/zstd/bzip2/lz4/lzip/7z/iso/squashfs/base64/tar/ar/cpio/uu/hex/hash/encode. `unlzip` and `unsquashfs` (AppImages too) are done. See [new-ops.md](new-ops.md).
 - [ ] `file` / `open` follow-ups: `file` names many more formats than any op reads (executables, fonts, databases, video, .Z, lzop, xar, CAB, …), from the first 4 KB; deeper looks (an ELF's PIE flag from its dynamic section, video codecs, zip contents past the names) aren't done. `open` with several files (a split 7z) isn't. See [../done/2026-12-26-file-and-open.md](../done/2026-12-26-file-and-open.md).
 

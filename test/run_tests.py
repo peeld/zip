@@ -1944,7 +1944,33 @@ def make_image_fixtures(work: Path) -> bool:
     checker.putdata([255 * ((x + y) % 2) for y in range(300) for x in range(300)])
     checker.convert("RGB").save(d / "checker.png")
     make_tiff_fixtures(d, icc, exif)
+    make_sheet_fixtures(work, d)
     return True
+
+
+def make_sheet_fixtures(work: Path, d: Path):
+    """sheet.zip / sheet.tar.gz for the contact sheet (core/grid.js): many small photos (more than fit in
+    view, to check the thumbnails are made lazily), an SVG, a QOI, a broken PNG and a text file."""
+    files = {}
+    for i in range(150):
+        im = Image.new("RGB", (64 + i % 5 * 8, 48), ((i * 37) % 256, (i * 91) % 256, (i * 53) % 256))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG" if i % 2 else "PNG")
+        files[f"photos/p{i:03}.{'jpg' if i % 2 else 'png'}"] = buf.getvalue()
+    files["photos/broken.png"] = b"\x89PNG\r\n\x1a\n" + b"\0" * 40
+    files["photos/logo.svg"] = b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#0a0"/></svg>'
+    files["photos/icon.qoi"] = (d / "alpha.qoi").read_bytes()
+    files["readme.txt"] = b"some photos\n"
+    with zipfile.ZipFile(work / "sheet.zip", "w") as z:
+        for n, b in files.items():
+            z.writestr(n, b)
+    # A .tar.gz (read only from the start: one pass makes every thumbnail): the first 10 photos and the rest.
+    small = {n: b for i, (n, b) in enumerate(files.items()) if i < 10 or not n.startswith("photos/p")}
+    with tarfile.open(work / "sheet.tar.gz", "w:gz") as t:
+        for n, b in small.items():
+            info = tarfile.TarInfo(n)
+            info.size = len(b)
+            t.addfile(info, io.BytesIO(b))
 
 
 def verify_images(work: Path, results: list):

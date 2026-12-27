@@ -76,7 +76,7 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
     so we never start one that way.
   - **What runs there:** only the jobs in `lib/tasks.js` (unxz, unzstd,
     bunzip2, unlz4, unlzip, lz4 compression, a zip entry for methods 12/14/93/95, a 7z folder,
-    one squashfs file, an image conversion). A message names
+    one squashfs file, an image conversion, a thumbnail). A message names
     a task; it never carries a module URL or code. `offload(task, blob, args)`
     returns a ReadableStream. The Blob is sent (cheap: no copy), chunks come
     back transferred, and the worker decodes one chunk ahead of the reader.

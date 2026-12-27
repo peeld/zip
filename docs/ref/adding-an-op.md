@@ -21,6 +21,7 @@ public/
     streams.js                    countBytes, readStart, streamToBlob
     transform.js                  transformOp: the whole UI for a one-file-in, one-file-out op
     archive.js                    archiveOp: the whole UI for opening an archive (list/view/save/extract all)
+    grid.js                       grid: the contact sheet archiveOp shows for images (lazy thumbnails), isImageName, cutMiddle
     pack.js                       packOp: the whole UI for packing files into one archive
     products.js                   products: the "made" list on the right (name = download link, [view] [x], [clear])
   lib/                            format/processing libraries shared by several ops
@@ -140,6 +141,11 @@ Rules:
    saved or extracted. A reader with `encrypted` (a count) gets a password
    field, and `open` / `peek` get `{ password }` (`ops/unzip/op.js`).
    `sizeLabel` changes the word after the total size (`uudecode`: 'decoded').
+   When some entries are images (by name), the listing gets List / Grid
+   buttons and a contact sheet of thumbnails (`core/grid.js`), with no work in
+   the op. A reader where reading one entry means reading everything before it
+   (a compressed tar, a solid 7z) sets `sequential: true`, so the thumbnails
+   are made in one `each()` pass instead of one `open()` each.
 
    **Packing files into one archive?** `core/pack.js` `packOp` is the whole
    zip/tar/ar UI (name box, an optional checkbox, create, the "made" list). It

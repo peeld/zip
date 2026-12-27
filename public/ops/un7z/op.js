@@ -16,6 +16,7 @@ export const mount = archiveOp({
       entries: a.entries,
       open: (entry) => open7zEntry(file, a, entry),
       each: () => sevenZipWalk(file, a),
+      sequential: a.solid,
       note,
     };
   },

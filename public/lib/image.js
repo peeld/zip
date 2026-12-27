@@ -263,6 +263,34 @@ export async function convertImage(blob, { type = 'png', quality = QUALITY, back
   }
 }
 
+/** Thumbnails (the contact sheet in core/grid.js) fit inside this many pixels a side. */
+export const THUMB_SIZE = 256;
+
+/**
+ * A PNG of the image fitted inside `size` × `size` (never made bigger), for a
+ * contact sheet tile. Works in a worker. EXIF orientation is applied. Throws for
+ * an image over `maxPixels` by its header (decoding it would take too long and
+ * too much memory for a thumbnail), and for SVG (drawn on the page: core/grid.js
+ * shows those through <img> as they are).
+ */
+export async function thumbnail(blob, { size = THUMB_SIZE, maxPixels = 100e6 } = {}) {
+  const info = await imageInfo(blob);
+  if (info.format === 'svg') throw new Error('an SVG is shown as it is, not made into a thumbnail');
+  if (info.width * info.height > maxPixels) throw new Error(`${info.width} × ${info.height}: too big for a thumbnail`);
+  needCanvas();
+  const src = await load(blob);
+  try {
+    checkSize(src.width, src.height);
+    const k = Math.min(1, size / Math.max(src.width, src.height));
+    const w = Math.max(1, Math.round(src.width * k)), h = Math.max(1, Math.round(src.height * k));
+    const out = await scaled(await bitmapOf(src), w, h).convertToBlob({ type: 'image/png' });
+    if (!out.size) throw new Error('the browser made an empty thumbnail');
+    return out;
+  } finally {
+    src.bitmap?.close();
+  }
+}
+
 /**
  * An OffscreenCanvas of `source` (an ImageBitmap or canvas) scaled to w × h.
  * Shrinks by halves first: one big drawImage step skips pixels and aliases.

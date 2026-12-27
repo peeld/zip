@@ -25,6 +25,7 @@ export const mount = archiveOp({
       entries,
       open: (entry) => openCpioEntry(file, entry, { parts }),
       each: () => cpioWalk(file, entries, { parts }),
+      sequential: parts.some((p) => p.compressed),
       note,
     };
   },

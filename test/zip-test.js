@@ -34,7 +34,8 @@ import { readStart, countBytes, streamToBlob } from '../public/core/streams.js';
 import { offload, offloadStats, setOffloadThreshold } from '../public/lib/offload.js';
 import { imageInfo, imageNotes, convertImage, canWrite, convertedName, tooBig, resizedSize, OUTPUTS, svgSize, sizedSvg, svgText, colourRgb, svgTooBig } from '../public/lib/image.js';
 import { tokenize, quote, parseArgs, formatArgs, defaults, sameValue, optionHelp, completeArg, optionsForm } from '../public/core/options.js';
-import { loadSettings, saveSettings, loadHistory, saveHistory, clearAll } from '../public/core/store.js';
+import { loadSettings, saveSettings, loadHistory, saveHistory, clearAll, loadPref } from '../public/core/store.js';
+import { gridStats, cutMiddle, isImageName } from '../public/core/grid.js';
 import { ALGOS, hasher, hashStream, toHex, formatSums, parseSums, sumsFileAlgo, parseExpected } from '../public/lib/hash.js';
 
 const log = [];
@@ -2264,6 +2265,60 @@ async function run() {
         check(root.querySelector('.viewer pre')?.textContent.startsWith('hello world'), 'unzip op: Enter in the password field retries the view');
         await api.addFiles([{ path: 'python.zip', file: new File([await fx2('python.zip')], 'python.zip') }]);
         check(pwRow().hidden, 'unzip op: the password field goes away for a plain zip');
+        check(btnIn(root, 'Grid').closest('.actions').hidden === false && btnIn(root, 'List').getAttribute('aria-pressed') === 'true'
+          && root.querySelector('.grid').hidden, 'contact sheet: a zip with one image of 7 opens as a list, Grid offered');
+        if (manifest.images) {
+          // The contact sheet (core/grid.js). On the page, with the site's CSS: IntersectionObserver only
+          // sees what's laid out, and only a grid that scrolls has tiles out of view.
+          const css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/public/style.css' });
+          await new Promise((r) => { css.onload = css.onerror = r; document.head.append(css); });
+          document.body.append(root);
+          const tiles = () => [...root.querySelectorAll('.grid .tile')];
+          const tile = (n) => tiles().find((t) => t.title.startsWith(`photos/${n}\n`));
+          const made = () => tiles().filter((t) => t.querySelector('img')).length;
+          const waitFor = async (f, ms = 10000) => { for (let i = 0; i < ms / 100 && !f(); i++) await sleep(100); return f(); };
+          const box = root.querySelector('.grid');
+          gridStats.maxInFlight = 0;
+          await api.addFiles([{ path: 'sheet.zip', file: new File([await fx2('sheet.zip')], 'sheet.zip') }]);
+          check(tiles().length === 153 && btnIn(root, 'Grid').getAttribute('aria-pressed') === 'true' && !box.hidden
+            && root.querySelector('table').parentElement.hidden, `contact sheet: a zip of photos opens as a grid of its images (${tiles().length} tiles)`);
+          await waitFor(() => made() >= 10 && gridStats.inFlight === 0);
+          await sleep(300);
+          const first = made();
+          check(first >= 10 && first < 150 && gridStats.maxInFlight <= 3 && gridStats.maxInFlight > 0,
+            `contact sheet: thumbnails only near the view, at most 3 at once (${first} made, ${gridStats.maxInFlight} at once)`);
+          box.scrollTop = box.scrollHeight;
+          await waitFor(() => tile('icon.qoi')?.querySelector('img') && tile('logo.svg')?.querySelector('img') && tile('broken.png')?.textContent.includes("can't show"));
+          check(tile('icon.qoi')?.querySelector('img.tiny') && tile('logo.svg')?.querySelector('img') && tile('broken.png')?.textContent.includes("can't show")
+            && made() > first, `contact sheet: scrolling makes more; QOI (ours) and SVG tiles; a broken image says so (${made()} made)`);
+          tile('p003.jpg').click();
+          await waitFor(() => root.querySelector('.viewer img')?.naturalWidth > 0);
+          check(root.querySelector('.viewer strong')?.textContent === 'photos/p003.jpg' && root.querySelector('.viewer img')?.naturalWidth === 88
+            && tile('p003.jpg').getAttribute('aria-current') === 'true', 'contact sheet: clicking a tile views it');
+          tile('p003.jpg').focus();
+          tile('p003.jpg').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+          const right = document.activeElement === tile('p004.png');
+          tile('p004.png').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+          check(right && document.activeElement === tile('p000.png') && tile('p000.png').tabIndex === 0 && tile('p004.png').tabIndex === -1,
+            'contact sheet: arrow keys and Home move between tiles');
+          btnIn(root, 'L').click();
+          check(box.dataset.size === 'l' && loadPref('tile') === 'l' && tile('p000.png').textContent === 'p000.png', 'contact sheet: tile size kept');
+          btnIn(root, 'M').click();
+          btnIn(root, 'List').click();
+          check(box.hidden && !root.querySelector('table').parentElement.hidden && root.querySelectorAll('tbody tr').length === 154,
+            'contact sheet: List shows the table again');
+          // A newer file wins over the thumbnails still coming for an older one.
+          const older = api.addFiles([{ path: 'sheet.zip', file: new File([await fx2('sheet.zip')], 'sheet.zip') }]);
+          await sleep(20);
+          await api.addFiles([{ path: 'python.zip', file: new File([await fx2('python.zip')], 'python.zip') }]);
+          await older;
+          await sleep(500);
+          check(tiles().length === 1 && root.textContent.includes('python.zip: 7 files'), `contact sheet: a newer file replaces the tiles (${tiles().length})`);
+          root.remove();
+          css.remove();
+        }
+        check(cutMiddle('IMG_20231224_183012.jpg', 17) === 'IMG_20…183012.jpg' && cutMiddle('a.png', 17) === 'a.png'
+          && isImageName('x/Y.JPEG') && isImageName('a.svg') && !isImageName('a.svgz') && !isImageName('a.txt'), 'grid: cutMiddle, isImageName');
       }
       if (op.id === 'untar') {
         await api.addFiles([{ path: 'pax.tar.gz', file: new File([await fx2('pax.tar.gz')], 'pax.tar.gz') }]);
@@ -2275,6 +2330,18 @@ async function run() {
         check(root.querySelector('.viewer pre')?.textContent.startsWith('hello world'), 'untar op: view one file of a .tar.gz');
         await api.addFiles([{ path: 'x.tar', file: new File(['nope'.repeat(200)], 'x.tar') }]);
         check(root.textContent.includes('not a tar file') && root.querySelector('button.primary').disabled, 'untar op: rejects non-tar');
+        if (manifest.images) {
+          // A .tar.gz can only be read from the start: the contact sheet makes every thumbnail in one pass.
+          document.body.append(root);
+          await api.addFiles([{ path: 'sheet.tar.gz', file: new File([await fx2('sheet.tar.gz')], 'sheet.tar.gz') }]);
+          const tiles = () => [...root.querySelectorAll('.grid .tile')];
+          const settled = () => tiles().every((t) => t.querySelector('img') || /can't|password/.test(t.textContent));
+          for (let i = 0; i < 100 && !(settled() && !root.textContent.includes('making thumbnails')); i++) await sleep(100);
+          const made = tiles().filter((t) => t.querySelector('img')).length;
+          check(tiles().length === 13 && made === 12 && tiles().find((t) => t.title.startsWith('photos/broken.png'))?.textContent.includes("can't show"),
+            `contact sheet: a .tar.gz's thumbnails, all in one pass (${made} of ${tiles().length})`);
+          root.remove();
+        }
       }
       if (op.id === 'tar') {
         api.setFiles([{ path: 'a.txt', file: new File(['x'], 'a.txt') }, { path: 'd/b.txt', file: new File(['yy'], 'b.txt') }]);

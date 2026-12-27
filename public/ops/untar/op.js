@@ -10,6 +10,7 @@ export const mount = archiveOp({
       entries,
       open: (entry) => openTarEntry(file, entry, { compressed }),
       each: () => tarWalk(file, { compressed }),
+      sequential: !!compressed,
       // A compressed tar (.tar.gz, .tar.bz2, …) can only be read from the start, so viewing or saving one file decompresses up to it.
       note: compressed ? `${compressed}-compressed` : '',
     };
