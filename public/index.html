@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- connect-src 'none': this page cannot send data anywhere. -->
+<!-- connect-src 'none': this page cannot send data anywhere. A URL typed at the prompt is fetched by
+     net/fetch.html, a sandboxed frame the page shows while it connects (core/net.js). -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Same as the Referrer-Policy header in .htaccess, for hosts that can't set headers (GitHub Pages). -->
 <meta name="referrer" content="no-referrer">
@@ -78,6 +79,8 @@
   <button type="button" id="choose-folder">choose folder</button>
   <div id="files" class="files" hidden></div>
 </div>
+<!-- Network frames (core/net.js): a URL typed at the prompt is fetched in one, in view. -->
+<div id="net"></div>
 <div id="file-view"></div>
 
 <div class="console">

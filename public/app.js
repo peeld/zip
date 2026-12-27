@@ -17,11 +17,16 @@
 // op makes is listed in its own panel on the right (core/products.js).
 // Option settings and the command history are kept for the next visit, in
 // this browser only (core/store.js); `reset` forgets them.
+// A URL is a source too: a line of URLs fetches each one (core/net.js, in a
+// network frame shown above the file list, since the page itself can't
+// connect) and opens it like a dropped file; `<cmd> <url>` hands it to that
+// command, `open <url>` to the command that reads it.
 import { OPS, GROUPS } from './ops/registry.js';
 import { chooseFiles, filesFromDrop, pickOp, openerFor } from './core/files.js';
 import { fmtBytes } from './core/ui.js';
 import { tokenize, quote, parseArgs, formatArgs, defaults, sameValue, optionHelp, completeArg, optionsForm } from './core/options.js';
 import { loadSettings, saveSettings, loadHistory, saveHistory, clearAll } from './core/store.js';
+import { isUrl, fetchUrl } from './core/net.js';
 
 const out = document.getElementById('out');
 const form = document.getElementById('prompt');
@@ -30,6 +35,7 @@ const hint = document.getElementById('hint');
 const drop = document.getElementById('drop');
 const fileList = document.getElementById('files');
 const fileView = document.getElementById('file-view');
+const net = document.getElementById('net');
 const uploaded = []; // { path, file }[] for this visit, in arrival order
 const loaded = new Map(); // op id -> { panel, api } (kept, so op state survives)
 let current = null; // id of the op on screen
@@ -155,6 +161,7 @@ function help(arg = '') {
     line(' '),
     line('help <command> or help <group> for more.', 'muted'),
     line('drop files on the page to open them with the right command.', 'muted'),
+    line('or paste a URL (https://…) at the prompt: it\'s fetched in a network frame, then opened the same way.', 'muted'),
     line('keys: tab completes, up/down recalls history', 'muted'),
     line('options you set and the history are kept in this browser for next time; reset forgets them.', 'muted'));
 }
@@ -281,20 +288,26 @@ function run(cmd) {
   }
   histPos = past.length;
   hidePopup();
-  let [name = '', ...args] = tokenize(cmd);
+  const words = tokenize(cmd);
+  if (words.length && words.every(isUrl)) return fetchLine(words, cmd);
+  let [name = '', ...args] = words;
   name = name.toLowerCase();
   name = ALIASES[name] || name;
 
   const found = lookup(name);
   if (found) {
     const { op, pre } = found;
-    const { values, errors } = parseArgs(op, [...pre, ...args]);
+    // URLs are sources, not options: `gunzip https://…/a.gz`.
+    const urls = args.filter(isUrl);
+    const { values, errors } = parseArgs(op, [...pre, ...args.filter((a) => !isUrl(a))]);
     if (errors.length) {
       setCurrent(null);
       return screen(cmd, ...errors.map((e) => line(`${op.id}: ${e}`, 'error')),
         line(`type 'help ${op.id}' for its options${op.options ? `, or '${op.id} ' and pick them` : ''}.`, 'muted'));
     }
+    if (op.id === 'open' && urls.length) return openUrls(urls, cmd, values.name);
     if (op.id === 'open' && values.name) return openNamed(values.name, cmd);
+    if (urls.length) return fetchInto(op, urls, cmd, values);
     return runOp(op, cmd, values);
   }
   setCurrent(null);
@@ -414,25 +427,25 @@ function closeView() {
   view?.close();
 }
 
-/** New files from a drop or a chooser: list them, then open them. */
-function openFiles(files) {
+/** New files from a drop, a chooser or a URL: list them, then open them. `cmd`: the line that brought them. */
+function openFiles(files, cmd) {
   if (!files.length) return;
   remember(files);
-  return route(files);
+  return route(files, cmd);
 }
 
-/** Hand files ({ path, file }[]) to the right op. */
-async function route(files) {
+/** Hand files ({ path, file }[]) to the right op. `cmd`: the line to echo if a new op comes up. */
+async function route(files, cmd) {
   if (!files.length) return;
   const types = await sniff(files);
   const op = pickOp(OPS, files, current, types);
-  if (op?.id === 'open') return openWith(files, types);
+  if (op?.id === 'open') return openWith(files, types, cmd);
   if (!op) {
-    screen(null, line(`no command takes ${files.length > 1 ? 'these files' : files[0].path}.`, 'error'));
+    screen(cmd, line(`no command takes ${files.length > 1 ? 'these files' : files[0].path}.`, 'error'));
     setCurrent(null);
     return;
   }
-  const api = op.id === current && loaded.get(op.id)?.api || await runOp(op, op.id);
+  const api = op.id === current && loaded.get(op.id)?.api || await runOp(op, cmd || op.id);
   if (!api?.setFiles) api?.addFiles?.(files); // setFiles ops already have the whole list
 }
 
@@ -479,6 +492,61 @@ async function openNamed(name, cmd) {
   return openWith([f], await sniff([f]), cmd);
 }
 
+// ---------------------------------------------------------------- URLs
+// The page can't connect: each URL is fetched in a network frame
+// (core/net.js) at the top of the left column, which shows the connection and
+// stays until its [x]. A fetched file goes on the list like a dropped one.
+
+/** Fetch each URL; `then(file)` gets each one that arrives. Says on `status` how it went. */
+function fetchAll(urls, status, then) {
+  let left = urls.length, failed = 0;
+  const host = (u) => new URL(u).host;
+  status.textContent = `fetching ${urls.length > 1 ? `${urls.length} files` : `from ${host(urls[0])}`}: the network frame on the left shows it.`;
+  for (const url of urls) {
+    fetchUrl(url, net).then(then, (e) => {
+      failed++;
+      if (e.name !== 'AbortError') status.after(line(e.message, 'error'));
+    }).finally(() => {
+      if (--left) return;
+      status.textContent = urls.length === 1 ? (failed ? 'not fetched.' : 'fetched.')
+        : failed ? `${urls.length - failed} of ${urls.length} fetched.` : `fetched ${urls.length} files.`;
+    });
+  }
+}
+
+/** A line of URLs: fetch them, then open each like a dropped file. The running op stays on screen meanwhile. */
+function fetchLine(urls, cmd) {
+  const status = line('', 'muted');
+  const cur = loaded.get(current);
+  screen(cmd, status, ...(cur && !cur.failed ? [cur.panel] : []));
+  fetchAll(urls, status, (f) => openFiles([f], cmd));
+}
+
+/** `<cmd> <url> …`: run the op, then hand it each file as it arrives (setFiles ops get the whole list). */
+async function fetchInto(op, urls, cmd, values) {
+  const status = line('', 'muted');
+  const api = await runOp(op, cmd, values, [status]);
+  fetchAll(urls, status, (f) => {
+    remember([f]);
+    if (!api?.setFiles) api?.addFiles?.([f]);
+  });
+}
+
+/** `open <url>`: fetch it, then open it in the op that reads it. */
+function openUrls(urls, cmd, name) {
+  if (name || urls.length > 1) {
+    setCurrent(null);
+    return screen(cmd, line('open: give one file or one URL', 'error'));
+  }
+  const status = line('', 'muted');
+  screen(cmd, status);
+  setCurrent(null);
+  fetchAll(urls, status, async (f) => {
+    remember([f]);
+    return openWith([f], await sniff([f]), cmd);
+  });
+}
+
 // ---------------------------------------------------------------- options popup
 // Typing a command that has options, then a space, opens a panel of its
 // options under the prompt, set to the op's current values plus what's typed.
@@ -501,8 +569,8 @@ function typedCmd() {
   return m ? lookup(m[1]) : null;
 }
 const typedOp = () => typedCmd()?.op;
-/** The words after the command, an alias's first. */
-const typedArgs = () => [...(typedCmd()?.pre || []), ...tokenize(input.value).slice(1)];
+/** The words after the command, an alias's first (URLs left out: they're sources, not options). */
+const typedArgs = () => [...(typedCmd()?.pre || []), ...tokenize(input.value).slice(1).filter((w) => !isUrl(w))];
 
 /** Show or update the popup from what's typed at the prompt. */
 function syncPopup() {
@@ -534,9 +602,10 @@ function fromPopup(vals) {
   const now = optionValues(op), dflt = defaults(op);
   // List what differs from the defaults (the whole setup), and anything changed back to a default.
   const base = Object.fromEntries(Object.keys(vals).map((k) => [k, sameValue(vals[k], dflt[k]) && sameValue(vals[k], now[k]) ? vals[k] : Symbol('show')]));
-  const args = formatArgs(op, vals, base);
-  input.value = `${op.id} ${args}${args ? ' ' : ''}`;
-  const { errors, bad } = parseArgs(op, tokenize(input.value).slice(1));
+  // URLs typed on the line stay, after the flags.
+  const rest = [formatArgs(op, vals, base), ...tokenize(input.value).slice(1).filter(isUrl).map(quote)].filter(Boolean).join(' ');
+  input.value = `${op.id} ${rest}${rest ? ' ' : ''}`;
+  const { errors, bad } = parseArgs(op, tokenize(input.value).slice(1).filter((w) => !isUrl(w)));
   popup.querySelector('.popup-errors').replaceChildren(...errors.map((e) => line(e)));
   popupForm.mark(bad);
 }

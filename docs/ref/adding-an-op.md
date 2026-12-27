@@ -220,7 +220,9 @@ Rules:
   Otherwise add a `<link rel="stylesheet">` from `mount()`, pointing at
   `new URL('./op.css', import.meta.url)`.
 - Network access is blocked by the page's CSP (`connect-src 'none'`). Ops must
-  work purely locally. Any data or `.wasm` an op needs must ship as files under
+  work purely locally. A URL typed at the prompt reaches an op as an ordinary
+  `{ path, file }` (the shell fetches it in the network frame, see
+  [command-line.md](command-line.md), "URLs"), so an op needs nothing to take one. Any data or `.wasm` an op needs must ship as files under
   `public/` and be loaded with `import`.
   - **WebAssembly:** `fetch('./x.wasm')` is blocked too. Convert it with
     `python3 tools/wasm2js.py x.wasm` (writes `x.wasm.js`, the bytes as

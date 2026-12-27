@@ -168,6 +168,49 @@ an op can have it, and in ops without one `-9` stays an unknown option. `what` n
   those (`#hash?check=<sha256>` from a download page). `help <cmd>` shows the
   link. **Keep `#<id>` URLs and option names stable** so links keep working.
 
+## URLs
+A URL is a source, like a dropped file (`core/net.js`, `net/fetch.html`,
+`fetchLine` / `fetchInto` / `openUrls` in `app.js`):
+- **A line of URLs** (every word `http://` or `https://`, `isUrl`) fetches
+  each one and opens it like a drop (`openFiles`: on the list, then `route`).
+  The line is echoed with a status line ("fetching from example.com: the
+  network frame on the left shows it.", then "fetched." / "not fetched." and
+  the error), and the running op's panel stays under it meanwhile, so a file
+  it takes lands there in view.
+- **`<cmd> <url> …`**: URL words are pulled out before `parseArgs`, so
+  they're never options (`zip mine https://…` names the zip `mine`). The op
+  runs, then each file goes on the list and to its `addFiles` (a `setFiles`
+  op gets the list). In the popup the URL stays on the line, after the flags.
+- **`open <url>`**: fetch it, then `openWith`, as for a file on the list.
+  `open` takes one URL and no name with it.
+- Only http(s). Not from a `#` link: a link can't make the page connect.
+  The line goes into the history like any other (a signed URL too).
+
+**The network frame.** The page has `connect-src 'none'` and keeps it, and
+so do its workers. A URL is fetched by `net/fetch.html#<url>`, in an
+`<iframe sandbox="allow-scripts">` (an opaque origin: it can't reach into the
+page, nor the page into it; requests carry `Origin: null`) put at the top of
+`#net`, between the drop zone and the viewer, at a readable size
+(11rem, scrolled to its newest line). It's meant to be seen: a head line (`network ⇄ host`, then
+`connecting …` / `downloading …` / `done · 342.9 KB · disconnected` /
+`failed`, with `[x]` to stop it or put it away) and, inside, the log: a note
+that this frame is the only part that can connect, `GET <url>`, redirects,
+the status / type / size, a text progress bar, and how it ended. It makes one
+GET with `credentials: 'omit'` and no referrer, reads the body without
+showing or running it, and posts `{ state: 'done', file }` (a File named by
+`Content-Disposition` if the server exposes it, else the URL's last part
+after redirects, else the host; `lastModified` from `Last-Modified`). Its own
+CSP: `default-src 'none'; script-src 'self'; style-src 'self'; connect-src
+https: http:` (http only matters off https, as mixed content is blocked).
+A classic script (`net/fetch.js`), since a module from an opaque origin would
+need CORS from our own server. Finished frames stay until `[x]`.
+
+Only servers that send `Access-Control-Allow-Origin` can be read (GitHub
+raw and release files, most CDNs); anything else fails with a sentence saying
+to download it and drop it instead. The browser can't tell that apart from an
+unreachable server, so the message names both. The whole file is in memory,
+as a product is.
+
 ## Routing dropped files
 `pickOp` in `core/files.js`: the running op gets the files if its `input`
 accepts them; otherwise the first op in the registry that does. So specific

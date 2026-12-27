@@ -15,6 +15,7 @@
 
 ## Shell / ops
 - [ ] Optional: `<link rel="modulepreload">` an op's files when Tab completion settles on its command.
+- [ ] URL follow-ups: a fetched file is held whole in memory (stream a big one straight to a save dialog?); servers without CORS can't be read at all (a proxy would see the files, so no). Done: [../done/2026-12-26-url-sources.md](../done/2026-12-26-url-sources.md).
 
 ## New ops
 - [ ] Image follow-ups: crop; phase 7 (the thumbnail grid in every archive listing is done): frames / layers / pages as archives (animated GIF / APNG / WebP, PSD / ORA / KRA, TIFF pages), `convert -f`, animated output, `animate`, a saved contact sheet. `convert` (the browser's codecs, our own GIF (with `-c` colours and `--no-dither`) / ICO / TGA / QOI / PNM / TIFF (in and out, fax too), SVG in, resize, quality, a background colour) is done. See [images.md](images.md).

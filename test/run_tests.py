@@ -2241,6 +2241,7 @@ def main():
     done = threading.Event()
     browser_result = {}
     requested = []
+    fetched = []  # requests the page's network frame made, with the headers that came with them
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         def do_GET(self):
@@ -2253,7 +2254,29 @@ def main():
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            if self.path.startswith("/cors/"):
+                return self.cors()
             super().do_GET()
+
+        def cors(self):
+            """/cors/<fixture>: a fixture another site may read (Access-Control-Allow-Origin), for URL sources.
+            ?cd=<name> adds a Content-Disposition naming it (exposed to the page). A missing one is a 404."""
+            path, _, query = self.path.partition("?")
+            fetched.append({"path": path, "origin": self.headers.get("Origin"), "referer": self.headers.get("Referer"),
+                            "cookie": self.headers.get("Cookie")})
+            f = work / unquote(path[len("/cors/"):])
+            body = f.read_bytes() if f.is_file() else b"not found"
+            self.send_response(200 if f.is_file() else 404)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Last-Modified", "Mon, 06 May 2024 12:53:20 GMT")
+            cd = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv).get("cd")
+            if cd:
+                self.send_header("Content-Disposition", f'attachment; filename="{unquote(cd)}"')
+                self.send_header("Access-Control-Expose-Headers", "Content-Disposition")
+            self.end_headers()
+            self.wfile.write(body)
 
         def translate_path(self, path):
             path = path.split("?")[0]
@@ -2295,6 +2318,10 @@ def main():
          "bare page loads no op code until a command is run"),
         ("/public/ops/unzip/op.js" in hashed, "#unzip runs the unzip op"),
         ("/public/ops/zip/op.js" not in hashed, "#unzip does not load the zip op"),
+        (not any(p.startswith("/public/net/") for p in bare + hashed), "the page loads no network frame until a URL is typed"),
+        (bool(fetched) and all(r["origin"] == "null" for r in fetched),
+         f"URL: the network frame is sandboxed (Origin: null on {len(fetched)} requests)"),
+        (bool(fetched) and not any(r["referer"] or r["cookie"] for r in fetched), "URL: no Referer or Cookie sent with a fetch"),
     ]
 
     results = list(browser_result.get("log", []))

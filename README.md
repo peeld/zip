@@ -24,7 +24,12 @@ work too: `sha256sum`, `md5sum`, `xxd`, `base32`, `unlzma`, `topng`. Settings an
 the command history are kept in the browser for the next visit (`reset`
 forgets them). A single file
 is matched by its content first (a gzipped tar called `backup.dat` still
-opens in `untar`), its name second. `help <command>` says what a command takes. `#unzip` in the
+opens in `untar`), its name second. A URL pasted at the prompt (`https://example.com/backup.tar.gz`) is
+fetched and opened the same way, `gunzip <url>` hands it to that command, and
+`open <url>` to the command that reads it. The page itself can't connect, so
+the fetch runs in a network frame shown above the file list, which says where
+it's connecting and how it's going. It only works for servers that let other
+sites read their files (CORS). `help <command>` says what a command takes. `#unzip` in the
 URL runs that command on load, with options if they follow
 (`#convert?to=webp&q=80`); the address keeps up with the settings, so it can
 be copied to share them.
@@ -35,9 +40,10 @@ be copied to share them.
 public/              deploy this folder as the web root
   index.html         shell page (terminal look)
   app.js             command prompt; loads an op's code the first time its command runs
+  net/fetch.html     the network frame: fetches a URL typed at the prompt (the only part that can connect)
   style.css
   .htaccess          security headers for Apache
-  core/              shared UI, file I/O and stream helpers (ui, files, viewer, streams, transform, archive, pack, options, store)
+  core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, pack, options, store)
   lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/registry.js    list of ops (id = command name), in help order
@@ -90,10 +96,13 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 
 - **Apache:** copy `public/` into the document root. `.htaccess` sets a strict
   CSP (`connect-src 'none'`, so the page cannot send data anywhere). It needs
-  `AllowOverride` and `mod_headers`.
+  `AllowOverride` and `mod_headers`. `net/fetch.html` gets its own CSP there
+  (`connect-src https: http:`, `frame-ancestors 'self'`).
 - **S3 + CloudFront:** upload `public/` to the bucket. Add the same headers as
-  `.htaccess` through a CloudFront Response Headers Policy. `index.html` also
-  has a `<meta>` CSP, so the page is protected even without that policy.
+  `.htaccess` through a CloudFront Response Headers Policy, with a second
+  policy for `net/fetch.html` (the page's CSP would stop it fetching and being
+  shown). `index.html` and `net/fetch.html` also have a `<meta>` CSP, so they
+  are protected even without that policy.
 
 ## Browser support
 

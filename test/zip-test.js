@@ -3345,6 +3345,81 @@ async function shellTests() {
   }
 }
 
+/** URLs at the prompt (core/net.js, net/fetch.html), against the test server's /cors/ fixtures. */
+async function urlTests() {
+  clearAll();
+  const f = document.createElement('iframe');
+  f.style.width = '1200px';
+  f.style.height = '800px';
+  const loadedPage = new Promise((r) => { f.onload = r; });
+  f.src = '/public/index.html';
+  document.body.append(f);
+  await loadedPage;
+  const w = f.contentWindow, d = f.contentDocument;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (test, ms = 8000) => { for (let t = 0; t < ms && !test(); t += 100) await sleep(100); return test(); };
+  for (let i = 0; i < 50 && !d.getElementById('opts'); i++) await sleep(100);
+  const cmd = d.getElementById('cmd');
+  const type = (text) => { cmd.value = text; cmd.dispatchEvent(new w.Event('input')); };
+  const run = async (text) => { type(text); d.getElementById('prompt').requestSubmit(); await sleep(100); };
+  const out = () => d.getElementById('out').textContent;
+  const listed = () => [...d.querySelectorAll('#files .file:not(.muted) .name')].map((b) => b.title);
+  const frames = () => [...d.querySelectorAll('#net .fetch')];
+  const state = (i = 0) => frames()[i]?.querySelector('.state').textContent || '';
+  const at = (p) => `${location.origin}${p}`;
+  try {
+    await run(at('/cors/python.zip'));
+    const fr = frames()[0]?.querySelector('iframe');
+    check(frames().length === 1 && fr?.getAttribute('sandbox') === 'allow-scripts' && fr.getAttribute('src').startsWith('net/fetch.html#')
+      && frames()[0].querySelector('.host').textContent === location.host,
+      `URL: a pasted URL opens a sandboxed network frame, in view (${fr?.getAttribute('sandbox')}, ${fr?.getAttribute('src')})`);
+    check(out().startsWith(`> ${at('/cors/python.zip')}`), `URL: the line is echoed (${out().slice(0, 120)})`);
+    await until(() => d.querySelector('#op-unzip') && out().includes('hello.txt'));
+    check(listed().includes('python.zip') && d.querySelector('#op-unzip') && out().includes('hello.txt') && /^done · .* · disconnected$/.test(state()),
+      `URL: the fetched zip goes on the list and opens in unzip (${listed()}, ${state()})`);
+    const got = (await import('/public/core/net.js')).isUrl;
+    check(got('https://example.com/a.zip') && got('HTTP://x.org') && !got('ftp://x.org/a') && !got('https://') && !got('example.com/a.zip'),
+      'URL: isUrl takes http(s) URLs only');
+
+    await run(at('/fixtures/python.zip')); // no Access-Control-Allow-Origin
+    await until(() => state() === 'failed');
+    check(state() === 'failed' && frames().length === 2 && out().includes("doesn't let other sites read its files")
+      && out().includes('not fetched.')
+      && listed().filter((p) => p === 'python.zip').length === 1,
+      `URL: a server without CORS fails, saying why, and adds nothing (${state()}: ${out().slice(0, 300)})`);
+    await run(at('/cors/nosuch.zip'));
+    await until(() => state() === 'failed');
+    check(out().includes(`${location.host} said 404`), `URL: a 404 says so (${out().slice(0, 200)})`);
+
+    frames()[0].querySelector('.actions button').click();
+    check(frames().length === 2, 'URL: [x] puts a network frame away');
+
+    await run(`open ${at('/cors/pax.tar.gz?cd=backup.dat')}`);
+    await until(() => d.querySelector('#op-untar') && out().includes('-> untar'));
+    check(listed().includes('backup.dat') && out().startsWith('> open ') && /backup\.dat: .*gzip.* -> untar/.test(out()),
+      `URL: open <url> names it from Content-Disposition and opens it in the command that reads it (${out().slice(0, 160)})`);
+
+    await run(`hash ${at('/cors/src/hello.txt')}`);
+    await until(() => listed().includes('hello.txt') && state() !== 'connecting …' && state() !== 'downloading …');
+    check(d.querySelector('#op-hash') && out().startsWith('> hash http') && listed().includes('hello.txt'),
+      `URL: <cmd> <url> runs the command with the fetched file (${listed()})`);
+
+    type(`zip ${at('/cors/src/hello.txt')} `);
+    const name = d.getElementById('opt-zip-name');
+    check(name && name.value === '', `URL: a URL on the line isn't taken as an option (${name?.value})`);
+    name.value = 'mine';
+    name.dispatchEvent(new w.Event('input'));
+    check(cmd.value === `zip mine ${at('/cors/src/hello.txt')} `, `URL: the popup keeps the URL on the line (${cmd.value})`);
+    type('');
+
+    await run('ftp://example.com/a.zip');
+    check(out().includes('command not found'), 'URL: only http(s) is fetched');
+  } finally {
+    f.remove();
+    clearAll();
+  }
+}
+
 setOffloadThreshold(0);
 // A stage fails (instead of hanging the runner, which gives up after 180 s in all) if it takes too long.
 const stage = (fn, name, ms = 30000) => () => Promise.race([fn(), new Promise((_, no) => setTimeout(() => no(new Error(`${name} timed out`)), ms))]);
@@ -3352,6 +3427,7 @@ run()
   .then(stage(optionsTests, 'optionsTests'))
   .then(stage(async () => storeTests(), 'storeTests'))
   .then(stage(shellTests, 'shellTests'))
+  .then(stage(urlTests, 'urlTests'))
   .then(stage(wasmTests, 'wasmTests'))
   .then(stage(workerTests, 'workerTests'))
   .catch((e) => { failed++; log.push(`FAIL exception: ${e && e.stack || e}`); })

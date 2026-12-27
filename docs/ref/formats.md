@@ -62,6 +62,14 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
   - Rejected: `connect-src 'self'` (normal `.wasm` files, but it weakens the
     "sends nothing" rule, even if only to our own origin), and importing
     `.wasm` as an ES module (not supported widely enough yet).
+- **URLs** (`net/fetch.html`, see [command-line.md](command-line.md), "URLs"):
+  the only network access is a sandboxed frame with its own CSP
+  (`connect-src https: http:`) that the page shows, in view, while it GETs a
+  URL typed at the prompt, and that hands back a File by `postMessage`. The
+  page and its workers keep `connect-src 'none'`. Rejected: `connect-src
+  https:` on the page (every op and worker could connect), and a hidden frame
+  (a connection should be seen). `.htaccess` gives `fetch.html` its own
+  header (`frame-ancestors 'self'`).
 - **Web Workers** (`lib/offload.js`, `lib/worker.js`, `lib/tasks.js`): a
   worker started from a URL takes its CSP from its own HTTP response, not from
   the page's `<meta>`. On GitHub Pages that response has no CSP, so such a

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The network frame: the one part of the site that can connect. The page
+     (index.html) keeps connect-src 'none' and shows this frame, sandboxed (an
+     opaque origin), when a URL is typed at its prompt. The URL is the hash:
+     net/fetch.html#https://example.com/a.zip. It makes one GET of it, without
+     cookies or a referrer, shows what happens, and hands the file to the page
+     with postMessage. Nothing is sent but the request itself. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https: http:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>network</title>
+<link rel="stylesheet" href="fetch.css">
+<!-- A classic script, not a module: the sandboxed frame has an opaque origin, and a module from it would need CORS. -->
+<script src="fetch.js" defer></script>
+</head>
+<body>
+<div id="log" role="log" aria-live="polite"></div>
+</body>
+</html>

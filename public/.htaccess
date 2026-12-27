@@ -7,6 +7,13 @@
   Header always set X-Content-Type-Options "nosniff"
   Header always set Referrer-Policy "no-referrer"
   Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+
+  # The network frame (net/fetch.html, shown in the page when a URL is typed) is
+  # the one part that can connect: it GETs that URL and nothing else. Only the
+  # site's own page may show it. Same as its <meta> CSP, plus frame-ancestors.
+  <Files "fetch.html">
+    Header always set Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src https: http:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+  </Files>
 </IfModule>
 
 # ES modules must be served as JavaScript.
