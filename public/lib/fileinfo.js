@@ -48,13 +48,13 @@ export async function describeFile(file, type) {
 
 const NAMES = {
   zip: 'Zip archive', gz: 'gzip compressed data', bz2: 'bzip2 compressed data', xz: 'xz compressed data',
-  '7z': '7-Zip archive', rar: 'RAR archive', zst: 'Zstandard compressed data', lz4: 'LZ4 compressed data',
+  '7z': '7-Zip archive', rar: 'RAR archive', zst: 'Zstandard compressed data', lz4: 'LZ4 compressed data', lz: 'lzip compressed data',
   tar: 'tar archive', rpm: 'RPM package', deb: 'Debian package', a: 'ar archive', cpio: 'cpio archive',
   wasm: 'WebAssembly module', mp3: 'MP3 audio', ogg: 'Ogg data', flac: 'FLAC audio', wav: 'WAVE audio',
   mp4: 'ISO media (MP4)', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
   zlib: 'zlib compressed data', uu: 'uuencoded text', hex: 'hex dump', svg: 'SVG image', svgz: 'SVG image, gzip-compressed',
 };
-const COMPRESSED = { gz: 'gzip', xz: 'xz', zst: 'zstd', bz2: 'bzip2', lz4: 'lz4' };
+const COMPRESSED = { gz: 'gzip', xz: 'xz', zst: 'zstd', bz2: 'bzip2', lz4: 'lz4', lz: 'lzip' };
 const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz']);
 
 async function byType(file, b, type) {
@@ -67,6 +67,11 @@ async function byType(file, b, type) {
     case 'bz2': return `bzip2 compressed data, block size ${b[3] - 48}00k`;
     case 'lz4': return le32(b, 0) === 0x184c2102 ? 'LZ4 compressed data (legacy format)' : null;
     case 'xz': case 'zst': return null;
+    case 'lz': {
+      const { lzipInfo } = await import('./lzip.js');
+      const i = await lzipInfo(file);
+      return `lzip compressed data${i.members > 1 ? `, ${i.members} members` : ''}${i.size != null ? `, ${i.size} bytes uncompressed` : ''}`;
+    }
     case '7z': return `7-Zip archive, version ${b[6]}.${b[7]}`;
     case 'rar': return b[6] === 1 ? 'RAR archive, version 5' : 'RAR archive, version 4';
     case 'tar': return !b ? 'tar archive' : latin1(b.subarray(257, 265)) === 'ustar  \0' ? 'tar archive (GNU)' : 'tar archive (POSIX)';
@@ -252,7 +257,7 @@ const SIGNATURES = [
   [ascii('RIFF'), riff],
   [[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1], () => 'Microsoft compound document (old Office .doc / .xls / .ppt, .msi)'],
   [ascii('MSCF'), (b) => `Microsoft Cabinet archive (.cab), ${le16(b, 28)} file${le16(b, 28) === 1 ? '' : 's'}`],
-  [ascii('LZIP'), () => 'lzip compressed data'],
+  [ascii('LZIP'), (b) => `lzip compressed data, version ${b[4]}`], // version 0; magic.js has version 1
   [[0x1f, 0x9d], () => 'compress\'d data (.Z)'],
   [[0x89, ...ascii('LZO\0\r\n\x1a\n')], () => 'lzop compressed data'],
   [ascii('hsqs'), squashfs], [ascii('sqsh'), squashfs],

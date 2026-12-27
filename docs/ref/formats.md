@@ -378,6 +378,37 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   Python module (and the legacy one block by block), every level round trips
   through sizes around the 12-byte end rules.
 
+## lzip (`lib/lzip.js`)
+- Our own, decode only (~120 lines), on `lib/lzma.js`: an lzip member is
+  a 6-byte header (`LZIP`, version 1, a coded dictionary size: 2^n less
+  0-7 sixteenths of it, 4 KB to 512 MB), LZMA1 with lc 3 / lp 0 / pb 2
+  that always ends with an end marker, and a 20-byte trailer (CRC-32 of the
+  data, data size, member size). `lzmaRaw` reads ahead of the data's end,
+  so it now tells the caller (`onEnd(used)`) how many bytes the LZMA data
+  took, and the trailer is read from there. All three trailer fields are
+  checked.
+- Several members end to end (`lzip -b`, `cat a.lz b.lz`). Bytes after the
+  last member that don't start another one are ignored, as lzip does.
+  Version 0 (lzip before 1.4, a 12-byte trailer) is refused by name; its
+  magic isn't routed (sniffType wants version 1), and `file` names it.
+- A cut-off file shows up as corrupt LZMA (the decoder reads zeros past the
+  end), so an LZMA error once the input has run out is reported as "cut off".
+- **Info without decompressing:** `lzipInfo(blob)` walks the trailers back
+  from the end, as `lzip -l` does: members, size, the largest dictionary.
+  With trailing data the walk fails and the size is unknown.
+- `.tar.lz` / `.cpio.lz` go through `lib/decompress.js` (`'lzip'`).
+  `.tlz` stays unxz's by name (tar.lzma, its older meaning); a `.tlz` that is
+  lzip goes by content. `.tlz` -> `.tar` either way.
+- Speed: the LZMA decoder's, ~15 MB/s of output in Firefox (2 MB of text in
+  ~135 ms). Runs in a Web Worker.
+- Tests: members built by hand with Python's `lzma` (raw LZMA1, which
+  writes the same bytes as lzip 1.23 and always an end marker): 1 MB and
+  4 KB dictionaries, random data, empty, a picture, three members (one
+  empty), trailing data, `.tar.lz`, `.cpio.lz`. With the `lzip` tool
+  installed (CI), `lzip -t` checks those, and it makes `-9`, `-0`, `-b`
+  (three members) and random fixtures. Damaged copies: a flipped byte, cut
+  off, a wrong CRC, a wrong member size, version 0.
+
 ## bzip2 (`lib/bzip2.js`)
 - Our own decoder, decode only (~400 lines). There's no spec: written from
   the format with bzip2 1.0.8's `decompress.c` / `huffman.c` as the
@@ -887,10 +918,10 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
-`tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`) for a gzip (or xz, zstd, bzip2, lz4) whose first decompressed
+`tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`) for a gzip (or xz, zstd, bzip2, lz4, lzip) whose first decompressed
 bytes are a tar / cpio header, `lzma` for a legacy .lzma header (see xz above), `uu`
 for text starting with a uuencode `begin` line, `iso` for an ISO 9660
 image (`CD001` at byte 32769), or `hex` for an xxd /

@@ -7,7 +7,7 @@ URL), `brotli` / `unbrotli` (native), `unxz` (.xz, .lzma; also .tar.xz /
 .cpio.xz in untar / uncpio) and `unzstd` (.zst; also .tar.zst / .cpio.zst
 and a .deb's `data.tar.zst`), `bunzip2` (.bz2; also .tar.bz2 / .cpio.bz2),
 `zlib` / `unzlib` (.zz, git objects), `lz4` / `unlz4` (.lz4 frames and the kernel's legacy format; also .tar.lz4 /
-.cpio.lz4 and an lz4 initramfs), `un7z` (.7z: LZMA, LZMA2, Deflate, Deflate64, BZip2, Copy, zstd, with BCJ x86 /
+.cpio.lz4 and an lz4 initramfs), `unlzip` (.lz; also .tar.lz / .cpio.lz), `un7z` (.7z: LZMA, LZMA2, Deflate, Deflate64, BZip2, Copy, zstd, with BCJ x86 /
 Delta). unzip also reads Deflate64 / bzip2 / LZMA / zstd / xz entries and encrypted
 zips (ZipCrypto, WinZip AES), and uncpio reads a whole initramfs and .rpm packages. Tier 1 is done. `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done. Tier 2 left:
 unrar (stored only). How the built ones behave, and the decisions they settled:
@@ -135,6 +135,7 @@ and add their content type to the registry `sniff` list (see
   source, like `inflateChunks`.
 - [ ] unzlib: a git object could also be saved without its `blob <size>\0`
   header (what `git cat-file -p` shows), or a tree object listed.
+- [ ] unlzip: lzip's own recovery tricks (`lziprecover`) aren't done; a damaged member is an error.
 - [ ] zlib: no level option (`CompressionStream` has none).
 - [ ] unbase64: skip PEM `-----BEGIN …` / `-----END …` lines instead of
   rejecting them.

@@ -30,6 +30,7 @@ const TYPES = [
   ['zst', 'application/zstd', 0, [0x50, 0x2a, 0x4d, 0x18]], // a skippable frame first (pzstd)
   ['lz4', 'application/x-lz4', 0, [0x04, 0x22, 0x4d, 0x18]],
   ['lz4', 'application/x-lz4', 0, [0x02, 0x21, 0x4c, 0x18]], // the legacy format (lz4 -l, the kernel's)
+  ['lz', 'application/x-lzip', 0, [...ascii('LZIP'), 1]], // version 1 (lzip 1.4 and later)
   ['tar', 'application/x-tar', 257, ascii('ustar')],
   ['rpm', 'application/x-rpm', 0, [0xed, 0xab, 0xee, 0xdb]],
   ['deb', 'application/vnd.debian.binary-package', 0, ascii('!<arch>\ndebian-binary')],
@@ -99,7 +100,7 @@ export function isSvg(b) {
  * 'iso' for an ISO 9660 image (read at byte 32769), 'uu' for text that starts with a uuencode `begin` line, 'hex' for an
  * xxd or hexdump -C dump, 'svg' for an SVG document (and 'svgz' gzipped), 'zlib' for zlib
  * data that inflates (a git object, a .zz),
- * 'tar.gz' / 'cpio.gz' (likewise .xz, .zst, .bz2, .lz4) for a compressed file whose content
+ * 'tar.gz' / 'cpio.gz' (likewise .xz, .zst, .bz2, .lz4, .lz) for a compressed file whose content
  * starts with a tar / cpio header, or null.
  * Reads the first 512 bytes (and, when compressed, decompresses the first 512 bytes inside).
  */
@@ -122,7 +123,7 @@ export async function sniffFile(file) {
     const text = String.fromCharCode.apply(null, head);
     return UU.test(text) ? 'uu' : HEX.test(text) ? 'hex' : null;
   }
-  if (!['gz', 'xz', 'zst', 'bz2', 'lz4'].includes(t.ext)) return t.ext;
+  if (!['gz', 'xz', 'zst', 'bz2', 'lz4', 'lz'].includes(t.ext)) return t.ext;
   // Look inside: a .tar.gz / .cpio.xz opens as an archive.
   const inner = new Uint8Array(HEAD);
   let n = 0;
@@ -131,6 +132,7 @@ export async function sniffFile(file) {
     : t.ext === 'xz' ? (await import('./xz.js')).unxz(file)
       : t.ext === 'zst' ? (await import('./zstd.js')).unzstd(file)
         : t.ext === 'lz4' ? (await import('./lz4.js')).unlz4(file)
+          : t.ext === 'lz' ? (await import('./lzip.js')).unlzip(file)
           : (await import('./bzip2.js')).bunzip2(file)).getReader();
   try {
     while (n < HEAD) {

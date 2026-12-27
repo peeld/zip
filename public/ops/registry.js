@@ -46,14 +46,14 @@ export const GROUPS = { general: 'any file', archive: 'archives', compress: 'com
 export const OPS = [
   { id: 'unzip', group: 'archive', title: 'Open a zip', description: 'View the files in a zip archive and extract them.',
     input: { accept: '.zip,application/zip', sniff: ['zip'] } },
-  // untar / uncpio before gunzip / unxz / unzstd / bunzip2 / unlz4, so a .tar.gz / .cpio.xz opens as an archive.
+  // untar / uncpio before gunzip / unxz / unzstd / bunzip2 / unlz4 / unlzip, so a .tar.gz / .cpio.xz opens as an archive.
   // The decompressors still take one while they're the running command.
-  { id: 'untar', group: 'archive', title: 'Open a tar', description: 'View the files in a .tar, .tar.gz, .tar.xz, .tar.zst, .tar.bz2 or .tar.lz4 and extract them.',
-    input: { accept: '.tar,.tgz,.tar.gz,.txz,.tar.xz,.tzst,.tar.zst,.tbz,.tbz2,.tb2,.tar.bz2,.tlz4,.tar.lz4,application/x-tar', sniff: ['tar', 'tar.gz', 'tar.xz', 'tar.zst', 'tar.bz2', 'tar.lz4'] } },
+  { id: 'untar', group: 'archive', title: 'Open a tar', description: 'View the files in a .tar, .tar.gz, .tar.xz, .tar.zst, .tar.bz2, .tar.lz4 or .tar.lz and extract them.',
+    input: { accept: '.tar,.tgz,.tar.gz,.txz,.tar.xz,.tzst,.tar.zst,.tbz,.tbz2,.tb2,.tar.bz2,.tlz4,.tar.lz4,.tar.lz,application/x-tar', sniff: ['tar', 'tar.gz', 'tar.xz', 'tar.zst', 'tar.bz2', 'tar.lz4', 'tar.lz'] } },
   { id: 'unar', group: 'archive', title: 'Open an ar archive', description: 'View the files in an ar archive (.a library, .deb package) and extract them.',
     input: { accept: '.a,.ar,.deb,application/x-archive,application/vnd.debian.binary-package', sniff: ['a', 'deb'] } },
-  { id: 'uncpio', group: 'archive', title: 'Open a cpio archive', description: 'View the files in a .cpio, .cpio.gz, .cpio.xz, .cpio.zst, .cpio.bz2 or .cpio.lz4 (initramfs) or an .rpm package and extract them.',
-    input: { accept: '.cpio,.cpio.gz,.cpgz,.cpio.xz,.cpio.zst,.cpio.bz2,.cpio.lz4,.rpm,application/x-cpio,application/x-rpm', sniff: ['cpio', 'cpio.gz', 'cpio.xz', 'cpio.zst', 'cpio.bz2', 'cpio.lz4', 'rpm'] } },
+  { id: 'uncpio', group: 'archive', title: 'Open a cpio archive', description: 'View the files in a .cpio, .cpio.gz, .cpio.xz, .cpio.zst, .cpio.bz2, .cpio.lz4 or .cpio.lz (initramfs) or an .rpm package and extract them.',
+    input: { accept: '.cpio,.cpio.gz,.cpgz,.cpio.xz,.cpio.zst,.cpio.bz2,.cpio.lz4,.cpio.lz,.rpm,application/x-cpio,application/x-rpm', sniff: ['cpio', 'cpio.gz', 'cpio.xz', 'cpio.zst', 'cpio.bz2', 'cpio.lz4', 'cpio.lz', 'rpm'] } },
   { id: 'un7z', group: 'archive', title: 'Open a 7z archive', description: 'View the files in a .7z archive and extract them.',
     input: { accept: '.7z,application/x-7z-compressed', sniff: ['7z'] } },
   { id: 'uniso', group: 'archive', title: 'Open an ISO image', description: 'View the files in a CD / DVD image (.iso: ISO 9660, Joliet, Rock Ridge) and extract them.',
@@ -68,6 +68,9 @@ export const OPS = [
     input: { accept: '.bz2,.bzip2,.tbz,.tbz2,.tb2,application/x-bzip2', sniff: ['bz2', 'tar.bz2', 'cpio.bz2'] } },
   { id: 'unlz4', group: 'compress', title: 'Decompress an lz4 file', description: 'Decompress a .lz4 file.', aliases: { lz4cat: '' },
     input: { accept: '.lz4,.tlz4,application/x-lz4', sniff: ['lz4', 'tar.lz4', 'cpio.lz4'] } },
+  // .tlz stays with unxz (tar.lzma, its older meaning): a .tlz that's lzip goes by content (tar.lz -> untar).
+  { id: 'unlzip', group: 'compress', title: 'Decompress an lzip file', description: 'Decompress a .lz (lzip) file.', aliases: { lunzip: '' },
+    input: { accept: '.lz,application/x-lzip', sniff: ['lz', 'tar.lz', 'cpio.lz'] } },
   // brotli has no magic number: by name only. Needs the browser's native decoder (lib/brotli.js).
   { id: 'unbrotli', group: 'compress', title: 'Decompress a brotli file', description: 'Decompress a .br file.',
     input: { accept: '.br' } },

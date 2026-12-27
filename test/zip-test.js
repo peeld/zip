@@ -22,6 +22,8 @@ import { unxz, xzInfo, crc64, unxzName, isXz, lzmaInfo } from '../public/lib/xz.
 import { isLzmaAlone } from '../public/lib/lzma.js';
 import { unzstd, zstdInfo, unzstdName, isZstd, xxh64 } from '../public/lib/zstd.js';
 import { unlz4, lz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block } from '../public/lib/lz4.js';
+import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/lib/lzip.js';
+import { compression } from '../public/lib/decompress.js';
 import { read7z, open7zEntry, sevenZipWalk, is7z } from '../public/lib/7z.js';
 import { readIso, openIsoEntry, isIso } from '../public/lib/iso.js';
 import { bunzip2, bunzip2Name, isBzip2 } from '../public/lib/bzip2.js';
@@ -653,6 +655,66 @@ async function run() {
     for (const n of ['text.lz4', 'legacy.lz4', 'python.tar.lz4', 'src/random.bin']) types.push(await sniffFile(await fx2(n)));
     if (manifest.cpios.length) types.push(await sniffFile(await fx2('newc.cpio.lz4')));
     check(types.join() === 'lz4,lz4,tar.lz4,' + (manifest.cpios.length ? ',cpio.lz4' : ''), `sniffFile: lz4, tar.lz4, cpio.lz4 (${types.join()})`);
+  }
+
+  // 6l2. lzip (lib/lzip.js): members built by hand with Python's lzma, and by the lzip tool when it's installed.
+  {
+    const read = async (s) => bytes(await streamToBlob(s));
+    const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+    if (!manifest.lzips.some((x) => x.file.startsWith('tool-'))) skip('lzip: the lzip tool is not installed (only the hand-built fixtures)');
+    for (const x of manifest.lzips) {
+      const blob = await fx2(x.file);
+      const want = await bytes(await fx2(x.want));
+      let got = null, msg = '';
+      const t = performance.now();
+      try { got = await read(unlzip(blob)); } catch (e) { msg = e.message; }
+      check(got && same(got, want), `unlzip: ${x.file} (${want.length} bytes, ${Math.round(performance.now() - t)} ms) ${msg}`);
+      const info = await lzipInfo(blob);
+      check(info.size === x.size && info.members === x.members, `lzipInfo: ${x.file} size ${info.size}, ${info.members} member(s), ${info.dictSize} dictionary`);
+    }
+    const tz = await fx2('text.lz');
+    let progress = 0;
+    await read(unlzip(tz, { onBytes: (n) => { progress += n; } }));
+    check(progress === tz.size, `unlzip: onBytes reaches the file size (${progress}/${tz.size})`);
+    const m = {};
+    for (const n of ['corrupt.lz', 'cut.lz', 'badcrc.lz', 'badsize.lz', 'v0.lz']) m[n] = await err(async () => read(unlzip(await fx2(n))));
+    check(/^corrupt/.test(m['corrupt.lz']), `unlzip: a flipped byte is caught (${m['corrupt.lz']})`);
+    check(m['cut.lz'] === 'lzip file is cut off', `unlzip: cut off (${m['cut.lz']})`);
+    check(m['badcrc.lz'] === 'corrupt lzip file: the CRC-32 does not match', `unlzip: wrong CRC (${m['badcrc.lz']})`);
+    check(m['badsize.lz'] === 'corrupt lzip file: the member size does not match', `unlzip: wrong member size (${m['badsize.lz']})`);
+    check(m['v0.lz'].startsWith('lzip version 0 file'), `unlzip: version 0 is named (${m['v0.lz']})`);
+    const notLz = await err(async () => read(unlzip(await fx2('src/random.bin'))));
+    check(notLz.startsWith('corrupt lzip file: no member header'), `unlzip: not lzip (${notLz})`);
+    const start = await readStart(unlzip(await fx2('picture.lz')), 512);
+    check(sniffType(start.bytes)?.ext === 'png' && !start.done, 'unlzip: readStart sees the PNG inside');
+    check(unlzipName('a.txt.lz') === 'a.txt' && unlzipName('x.tlz') === 'x.tar' && unlzipName('pic.lz', { ext: 'png' }) === 'pic.png'
+      && unlzipName('a.LZ') === 'a' && unlzipName('data') === 'data.out', 'unlzipName');
+    check(lzipDictSize(12) === 4096 && lzipDictSize(23) === 8 << 20 && lzipDictSize(0x96) === 3 << 20 && lzipDictSize(0x34) === 15 << 16 && lzipDictSize(11) === null
+      && lzipDictSize(30) === null && lzipDictSize(29) === 512 << 20, 'lzipDictSize: powers of 2, less sixteenths, 4 KB to 512 MB');
+    const head = async (n) => new Uint8Array(await (await fx2(n)).slice(0, 6).arrayBuffer());
+    check(isLzip(await head('text.lz')) && !isLzip(await head('v0.lz')) && !isLzip(await head('src/random.bin')), 'isLzip');
+    // Archives inside lzip: untar / uncpio read them through lib/decompress.js.
+    const tlz = await fx2('python.tar.lz');
+    const t = await readTar(tlz);
+    const hello = t.entries.find((e) => e.name === 'hello.txt');
+    check(await compression(tlz) === 'lzip' && t.compressed === 'lzip' && t.entries.filter((e) => e.kind === 'file').length === manifest.sources.length
+      && same(await read(openTarEntry(tlz, hello, { compressed: 'lzip' })), await bytes(await fx2('src/hello.txt'))),
+      'readTar: a .tar.lz (list, open one entry)');
+    if (manifest.cpios.length) {
+      const clz = await fx2('newc.cpio.lz');
+      const c2 = await readCpio(clz);
+      const h2 = c2.entries.find((e) => e.name === 'hello.txt');
+      check(c2.compressed === 'lzip' && same(await read(openCpioEntry(clz, h2, { compressed: 'lzip' })), await bytes(await fx2('src/hello.txt'))),
+        'readCpio: a .cpio.lz');
+    }
+    const types = [];
+    for (const n of ['text.lz', 'python.tar.lz', 'v0.lz', 'src/random.bin']) types.push(await sniffFile(await fx2(n)));
+    if (manifest.cpios.length) types.push(await sniffFile(await fx2('newc.cpio.lz')));
+    check(types.join() === 'lz,tar.lz,,' + (manifest.cpios.length ? ',cpio.lz' : ''), `sniffFile: lz, tar.lz, cpio.lz; not version 0 (${types.join()})`);
+    const what = async (n) => (await describeFile(await fx2(n))).text;
+    const d = [await what('multi.lz'), await what('python.tar.lz'), await what('v0.lz'), await what('trailing.lz')];
+    check(d[0] === 'lzip compressed data, 3 members, 18 bytes uncompressed' && d[1] === 'tar archive, lzip-compressed'
+      && d[2] === 'lzip compressed data, version 0' && d[3] === 'lzip compressed data', `describeFile: lzip (${d.join(' | ')})`);
   }
 
   // 6m. bzip2 (lib/bzip2.js): the bzip2 tool made the fixtures (none without it).
@@ -1722,6 +1784,10 @@ async function run() {
       && id([f('i.cpio.bz2')]) === 'uncpio' && by('a.dat', 'bz2') === 'bunzip2' && by('a.bz2', 'tar.bz2') === 'untar'
       && by('i.img', 'cpio.bz2') === 'uncpio' && by('a.tar.bz2', 'tar.bz2', 'bunzip2') === 'bunzip2',
       'pickOp: .bz2 -> bunzip2, .tar.bz2/.tbz2 or tar inside -> untar, cpio inside -> uncpio, bunzip2 keeps them while running');
+    check(id([f('a.lz')]) === 'unlzip' && id([f('a.tar.lz')]) === 'untar' && id([f('i.cpio.lz')]) === 'uncpio' && id([f('a.tlz')]) === 'unxz'
+      && by('a.dat', 'lz') === 'unlzip' && by('a.tlz', 'tar.lz') === 'untar' && by('a.tlz', 'lz') === 'unlzip' && by('i.img', 'cpio.lz') === 'uncpio'
+      && by('a.tar.lz', 'tar.lz', 'unlzip') === 'unlzip',
+      'pickOp: .lz -> unlzip, .tar.lz or tar inside -> untar, cpio inside -> uncpio, .tlz by name -> unxz (by content when it is lzip), unlzip keeps them while running');
     check(id([f('pkg.rpm')]) === 'uncpio' && by('x.dat', 'rpm') === 'uncpio', 'pickOp: .rpm or rpm content -> uncpio');
     check(id([f('a.7z')]) === 'un7z' && id([f('A.7Z')]) === 'un7z' && by('a.dat', '7z') === 'un7z', 'pickOp: .7z or 7z content -> un7z');
     check(id([f('a.zz')]) === 'unzlib' && by('3b18e512dba79e4c8300dd08aeb37f8e728b8d', 'zlib') === 'unzlib' && id([f('a.txt')], 'zlib') === 'zlib'
@@ -1912,6 +1978,21 @@ async function run() {
         check(root.textContent.includes('xz file is cut off') && root.querySelector('button.primary').disabled, 'unxz op: rejects a cut-off file');
         await api.addFiles([{ path: 'arm.xz', file: new File([await fx2('arm.xz')], 'arm.xz') }]);
         check(root.textContent.includes("ARM filter isn't supported") && root.querySelector('button.primary').disabled, 'unxz op: rejects an unsupported filter');
+      }
+      if (op.id === 'unlzip') {
+        const file = new File([await fx2('multi.lz')], 'notes.txt.lz');
+        await api.addFiles([{ path: file.name, file }]);
+        const name = root.querySelector('input').value;
+        check(name === 'notes.txt' && root.textContent.includes('lzip, 1.0 MB dictionary, 3 members') && root.textContent.includes('18 B uncompressed'),
+          `unlzip op: reads the trailers (${name}; ${root.querySelector('.muted')?.textContent})`);
+        const { row, text } = await make(root);
+        check(row.startsWith('notes.txt') && text.includes('part one'), `unlzip op: makes the output, view shows it (${row})`);
+        await api.addFiles([{ path: 'picture.lz', file: new File([await fx2('picture.lz')], 'picture.lz') }]);
+        check(root.querySelector('input').value === 'picture.png' && root.textContent.includes('looks like PNG'), 'unlzip op: names the output from the content');
+        await api.addFiles([{ path: 't.lz', file: new File([await fx2('trailing.lz')], 't.lz') }]);
+        check(root.textContent.includes('size unknown'), 'unlzip op: trailing data, size unknown');
+        await api.addFiles([{ path: 'cut.lz', file: new File([await fx2('cut.lz')], 'cut.lz') }]);
+        check(root.textContent.includes('lzip file is cut off') && root.querySelector('button.primary').disabled, 'unlzip op: rejects a cut-off file');
       }
       if (op.id === 'unlz4' && manifest.lz4s.length) {
         const file = new File([await fx2('small.lz4')], 'notes.txt.lz4');

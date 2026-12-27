@@ -357,13 +357,16 @@ export async function* lzmaAlone(src, { cutOff }) {
 /**
  * Decode raw LZMA1 data (no header: 7z gives the properties and size
  * separately). Ends at `size`, or at the end marker when size is null.
+ * Reads ahead of the data's end; `onEnd(used)` is told how many bytes of
+ * `src` the data took (lzip: its trailer follows).
  */
-export async function* lzmaRaw(src, { props, dictSize, size, cutOff }) {
+export async function* lzmaRaw(src, { props, dictSize, size, cutOff, onEnd = () => {} }) {
   const dec = new LzmaDecoder(size === null ? dictSize : Math.min(dictSize, size));
   dec.setProps(props);
   dec.resetState();
   let buf = await src.read(WINDOW);
   let eof = buf.length < WINDOW;
+  let bufStart = 0; // where buf starts in the data
   dec.rcInit(buf);
   const limit = size ?? Infinity;
   for (;;) {
@@ -373,15 +376,16 @@ export async function* lzmaRaw(src, { props, dictSize, size, cutOff }) {
     if (ended) {
       if (size !== null && dec.total !== size) throw corrupt();
       if (dec.code !== 0) throw corrupt();
-      return;
+      return onEnd(bufStart + dec.ipos);
     }
-    if (dec.total === limit && !dec.pending) return;
+    if (dec.total === limit && !dec.pending) return onEnd(bufStart + dec.ipos);
     if (dec.ipos > buf.length - MARGIN && !eof) {
       const more = await src.read(WINDOW);
       eof = more.length < WINDOW;
       const next = new Uint8Array(buf.length - dec.ipos + more.length);
       next.set(buf.subarray(dec.ipos));
       next.set(more, buf.length - dec.ipos);
+      bufStart += dec.ipos;
       buf = dec.buf = next;
       dec.ipos = 0;
     }

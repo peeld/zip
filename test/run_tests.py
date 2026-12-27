@@ -129,6 +129,7 @@ def make_fixtures(work: Path) -> dict:
     xzs = make_xz_fixtures(work, src, text, png)
     zstds = make_zstd_fixtures(work, src, text, png)
     lz4s = make_lz4_fixtures(work, src, text, png)
+    lzips = make_lzip_fixtures(work, src, text, png)
     bzip2s = make_bzip2_fixtures(work, src, text, png)
     inflates = make_inflate_fixtures(work, text)
     sevenzips = make_7z_fixtures(work, src)
@@ -136,7 +137,7 @@ def make_fixtures(work: Path) -> dict:
     images = make_image_fixtures(work)
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
-                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips,
+                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips,
                                                     "images": images, "isos": isos, "cryptZips": crypt_zips, "zlibs": zlibs}))
     return {"zips": zips}
 
@@ -943,6 +944,68 @@ def make_lz4_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
     desc = bytes([0x40 | 0x20 | 0x01, 0x40]) + (7).to_bytes(4, "little")
     (work / "dict.lz4").write_bytes(b"\x04\x22\x4d\x18" + desc + bytes([(xxh32(desc) >> 8) & 0xFF]) + bytes(4))
     return lz4s
+
+
+def lzip_member(data: bytes, dict_size=1 << 20, preset=6) -> bytes:
+    """One lzip member, built by hand: "LZIP", version 1, the coded dictionary size (a power of 2 here),
+    raw LZMA1 (lc 3, lp 0, pb 2, with an end marker, which liblzma's raw encoder always writes), then the
+    CRC-32 of the data, its size and the member's size. lzip 1.23 writes the same LZMA bytes."""
+    import lzma
+    assert dict_size & (dict_size - 1) == 0
+    lz = lzma.compress(data, format=lzma.FORMAT_RAW,
+                       filters=[{"id": lzma.FILTER_LZMA1, "preset": preset, "lc": 3, "lp": 0, "pb": 2, "dict_size": dict_size}])
+    head = b"LZIP\x01" + bytes([dict_size.bit_length() - 1])
+    return head + lz + struct.pack("<IQQ", zlib.crc32(data), len(data), 6 + len(lz) + 20)
+
+
+def make_lzip_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
+    """.lz files: built by hand with Python's lzma (always), and by the lzip tool when it's installed (checked
+    with `lzip -t` too). Each entry: { file, want (fixture with the expected output), size, members }."""
+    lzips = []
+    def add(name, data: bytes, want: str, raw: bytes, members=1, size=True):
+        (work / name).write_bytes(data)
+        if not (work / want).exists():
+            (work / want).write_bytes(raw)
+        lzips.append({"file": name, "want": want, "size": len(raw) if size else None, "members": members if size else None})
+    part = text[:2 << 20]
+    add("text.lz", lzip_member(part), "lzip-text.txt", part)
+    add("text-4k.lz", lzip_member(part[:300_000], dict_size=4096, preset=9), "lzip-small.txt", part[:300_000])  # the smallest window
+    add("random.bin.lz", lzip_member(SOURCES["random.bin"]), "src/random.bin", SOURCES["random.bin"])
+    add("empty.lz", lzip_member(b""), "src/empty.txt", b"")
+    add("picture.lz", lzip_member(png), "png.bin", png)
+    add("multi.lz", lzip_member(b"part one\n") + lzip_member(b"") + lzip_member(b"part two\n"), "lzip-multi.txt", b"part one\npart two\n", members=3)
+    add("trailing.lz", lzip_member(part[:300_000]) + b"not a member", "lzip-small.txt", part[:300_000], size=False)
+    tar = io.BytesIO()
+    with tarfile.open(fileobj=tar, mode="w") as t:
+        for n in SOURCES:
+            t.add(src / n, n)
+    (work / "python.tar.lz").write_bytes(lzip_member(tar.getvalue()))
+    if (work / "newc.cpio").exists():
+        (work / "newc.cpio.lz").write_bytes(lzip_member((work / "newc.cpio").read_bytes()))
+    # Damaged: a flipped byte in the data, cut off, a wrong CRC, a wrong member size; and version 0.
+    good = lzip_member(part[:300_000])
+    bad = bytearray(good)
+    bad[len(bad) // 2] ^= 0x55
+    (work / "corrupt.lz").write_bytes(bad)
+    (work / "cut.lz").write_bytes(good[: len(good) // 2])
+    badcrc = bytearray(good)
+    badcrc[-20] ^= 1
+    (work / "badcrc.lz").write_bytes(badcrc)
+    badsize = bytearray(good)
+    badsize[-8] ^= 1
+    (work / "badsize.lz").write_bytes(badsize)
+    (work / "v0.lz").write_bytes(b"LZIP\x00" + good[5:])
+    lzip = shutil.which("lzip")
+    if lzip:
+        for n in ["text.lz", "multi.lz", "empty.lz", "python.tar.lz"]:
+            subprocess.run([lzip, "-t", str(work / n)], check=True, capture_output=True)  # our hand-built members are real lzip
+        tool = lambda args, data: subprocess.run([lzip, "-c", *args], input=data, check=True, capture_output=True).stdout
+        add("tool-9.lz", tool(["-9"], part), "lzip-text.txt", part)
+        add("tool-0.lz", tool(["-0"], part), "lzip-text.txt", part)
+        # -b limits a member's compressed size: random data makes 3 members of 100 KiB.
+        add("tool-members.lz", tool(["-b", "100KiB"], SOURCES["random.bin"]), "src/random.bin", SOURCES["random.bin"], members=3)
+        add("tool-random.lz", tool([], SOURCES["random.bin"]), "src/random.bin", SOURCES["random.bin"])
+    return lzips
 
 
 def xxh32(data: bytes, seed=0) -> int:

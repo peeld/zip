@@ -1,6 +1,6 @@
 # ZipMedia
 
-File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert). Files are never uploaded: all the
+File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert). Files are never uploaded: all the
 work happens in the user's tab. The site is plain static files with no build
 step. Third-party code is allowed only when it's light and earns its place,
 and it's vendored under `public/vendor/` (see
@@ -10,8 +10,8 @@ and it's vendored under `public/vendor/` (see
 
 The page is a terminal-style prompt (`>`) under one drop zone. Type `help` to
 list commands, then a command such as `unzip` or `zip`. Or just drop files:
-a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 or an .rpm in `uncpio`, a .7z in `un7z`, an .iso in `uniso`, a .gz in
-`gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. Run `open` first and a dropped (or clicked) file goes to
+a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz or an .rpm in `uncpio`, a .7z in `un7z`, an .iso in `uniso`, a .gz in
+`gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .lz in `unlzip`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. Run `open` first and a dropped (or clicked) file goes to
 the command that reads it whatever is running, images to `convert` too; `open <name>` does that for a file on the list. `file`
 says what each file on the list is (`ELF 64-bit LSB pie executable, x86-64`, `PNG image, 640 × 480`, `Microsoft Word document (.docx)`) and which command opens it. To check a download, run `hash` and drop the file
 together with its `SHA256SUMS` (or paste the expected hash). To convert an
@@ -38,7 +38,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, viewer, streams, transform, archive, pack, options, store)
-  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, bzip2.js, inflate.js, 7z.js, iso.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js)
+  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, bzip2.js, inflate.js, 7z.js, iso.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -84,7 +84,7 @@ decoders' workers start from `blob:` URLs, which inherit it (see
 python3 test/run_tests.py
 ```
 
-Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, binutils `ar`, `dpkg-deb` and coreutils `sha256sum` / `md5sum` for fixtures and extra checks; the ar and .deb checks are skipped without them). `xz` adds a few xz fixtures; `zstd` and `bzip2` make the zstd and bzip2 fixtures (those tests are skipped without them); libarchive (`libarchive13`, used through ctypes) and the 7-Zip command line (`7zz`, or p7zip's `7z`) make the 7z fixtures; `genisoimage` (or `mkisofs`) and `mkzftree` (zisofs-tools) make the ISO fixtures (a hand-built image is always tested); Pillow (`pip install pillow`) makes the image fixtures and checks the converted images (skipped without it); the Python `lz4` module (`pip install lz4`) makes the lz4 fixtures and checks the .lz4 files the browser writes (skipped without it); the Python `brotli` module (`pip install brotli`) is needed for the brotli tests, which are also skipped (SKIP lines) when the browser has no native brotli. Snap Firefox works too.
+Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, binutils `ar`, `dpkg-deb` and coreutils `sha256sum` / `md5sum` for fixtures and extra checks; the ar and .deb checks are skipped without them). `xz` adds a few xz fixtures; `zstd` and `bzip2` make the zstd and bzip2 fixtures (those tests are skipped without them); libarchive (`libarchive13`, used through ctypes) and the 7-Zip command line (`7zz`, or p7zip's `7z`) make the 7z fixtures; `genisoimage` (or `mkisofs`) and `mkzftree` (zisofs-tools) make the ISO fixtures (a hand-built image is always tested); Pillow (`pip install pillow`) makes the image fixtures and checks the converted images (skipped without it); the Python `lz4` module (`pip install lz4`) makes the lz4 fixtures and checks the .lz4 files the browser writes (skipped without it); `lzip` adds lzip-made fixtures and checks the hand-built ones (those are always tested); the Python `brotli` module (`pip install brotli`) is needed for the brotli tests, which are also skipped (SKIP lines) when the browser has no native brotli. Snap Firefox works too.
 
 ## Deploy
 
@@ -115,7 +115,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 
 ## Limits of lib/tar.js
 
-- Reads ustar, pax and GNU tars, plain or compressed with gzip, xz, zstd or bzip2. Symlinks and hard links
+- Reads ustar, pax and GNU tars, plain or compressed with gzip, xz, zstd, bzip2, lz4 or lzip. Symlinks and hard links
   are listed but not extracted; device, fifo and sparse entries are skipped.
 - A compressed tar can only be read from the start: viewing or saving one file
   decompresses everything before it.
@@ -150,7 +150,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 ## Limits of lib/cpio.js
 
 - Reads newc (and newc+crc, checksum not checked), odc and old binary cpios,
-  plain or compressed (gzip, xz, zstd, bzip2, lz4), and several archives end to end.
+  plain or compressed (gzip, xz, zstd, bzip2, lz4, lzip), and several archives end to end.
 - An initramfs (an uncompressed microcode cpio, then the main one compressed
   with gzip, xz, lzma, zstd, bzip2 or lz4) is read in full. Only one
   compressed part is found: data after it is reported, not read.
