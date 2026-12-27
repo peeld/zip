@@ -59,6 +59,9 @@ gone on reload.
   as for the op. Editing the popup rewrites the line with the op's name.
   The `id` is the command name. `GROUPS` gives the `help` heading order;
   within a group, ops are listed in registry order.
+- `open` and `file` are ops (group `general`, "any file", listed first by
+  `help`), but the shell handles `open`'s files and `open <name>` itself
+  (below, "Routing dropped files").
 - Built-ins in `public/app.js`: `help` (aliases `?`, `ls`), `help <cmd>`
   (title, description, accepted files, options, what's set now, `#<id>` link), `help <group>`,
   `clear` (alias `cls`), and `reset` (forget the saved settings and
@@ -90,6 +93,7 @@ loading the op. The ops with options:
 | `gzip` | `-n` (no name or time in the header) / `-N` |
 | `lz4` | `-1` … `-12` (`--level`), `-l` / `--legacy` (the kernel's format) |
 | `uuencode` | `[name]`: the name on the `begin` line |
+| `open` | `[name]`: a file on the list (not kept) |
 
 Types (`core/options.js`): choice, set (several of a list: bare words add
 up, or a comma list after the flag; the popup shows checkboxes), int
@@ -173,6 +177,18 @@ get files while they're the running command. So does `convert`, which takes
 one image (by content: png, jpg, gif, webp, bmp, avif, qoi, svg, svgz; by name otherwise,
 .ico, .tga, .pbm / .pgm / .ppm / .pnm / .pam and .svg / .svgz included): a dropped image still goes to `zip` unless `convert` is running. `pickOp` tests in
 `test/zip-test.js` pin this down.
+
+**`open`** (`app.js` `openWith`, `core/files.js` `openerFor`) takes one file
+while it's running, like the encoders, but keeps none: the shell hands it on
+to the first op in the registry that reads it, by content or by name,
+leaving out the ops that take any file (zip, gzip, hash, …). Unlike `pickOp`
+that counts `convert`, so an image opens there. The screen shows `> open`,
+a line saying what the file is (`backup.dat: tar archive, gzip-compressed
+-> untar`, from `lib/fileinfo.js`), then that op's panel, which is the
+running op from then on. A file no op reads stays in open's panel, which
+says what it is. `open <name>` does the same for a file on the list, by
+path, or by name when only one file has it; Tab completes the names. The
+`file` op's "opens with" column runs `open <path>` (`ctx.open` in mount).
 
 Routing by content: when exactly one file is dropped, the shell runs
 `lib/magic.js` `sniffFile` on it (magic.js is imported on the first drop, not

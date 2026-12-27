@@ -1,6 +1,6 @@
 # ZipMedia
 
-File tools that run in the browser (currently: zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert). Files are never uploaded: all the
+File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert). Files are never uploaded: all the
 work happens in the user's tab. The site is plain static files with no build
 step. Third-party code is allowed only when it's light and earns its place,
 and it's vendored under `public/vendor/` (see
@@ -11,7 +11,9 @@ and it's vendored under `public/vendor/` (see
 The page is a terminal-style prompt (`>`) under one drop zone. Type `help` to
 list commands, then a command such as `unzip` or `zip`. Or just drop files:
 a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 or an .rpm in `uncpio`, a .7z in `un7z`, an .iso in `uniso`, a .gz in
-`gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. To check a download, run `hash` and drop the file
+`gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. Run `open` first and a dropped (or clicked) file goes to
+the command that reads it whatever is running, images to `convert` too; `open <name>` does that for a file on the list. `file`
+says what each file on the list is (`ELF 64-bit LSB pie executable, x86-64`, `PNG image, 640 × 480`, `Microsoft Word document (.docx)`) and which command opens it. To check a download, run `hash` and drop the file
 together with its `SHA256SUMS` (or paste the expected hash). To convert an
 image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PBM / PGM / PPM / PAM, SVG in;
 PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out), run
@@ -36,7 +38,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, viewer, streams, transform, archive, pack, options, store)
-  lib/               shared processing libraries (zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, bzip2.js, inflate.js, 7z.js, iso.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js)
+  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, bzip2.js, inflate.js, 7z.js, iso.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation

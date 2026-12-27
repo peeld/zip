@@ -4,7 +4,9 @@
 // An op's code is loaded only the first time it runs.
 // Files dropped anywhere (or chosen) go to the running op if it accepts them,
 // otherwise to the first op in the registry that does (see pickOp); a single
-// file is matched by its content first, its name second.
+// file is matched by its content first, its name second. While `open` runs,
+// a file goes on to the op that reads it (openerFor), and `open <name>` does
+// the same for a file on the list.
 // The URL hash names the running op (#zip, #unzip), so ops can be linked.
 // Source files on the left, results on the right: every file that arrives is
 // listed under the drop zone for the rest of the visit. Ops that take many
@@ -16,7 +18,7 @@
 // Option settings and the command history are kept for the next visit, in
 // this browser only (core/store.js); `reset` forgets them.
 import { OPS, GROUPS } from './ops/registry.js';
-import { chooseFiles, filesFromDrop, pickOp } from './core/files.js';
+import { chooseFiles, filesFromDrop, pickOp, openerFor } from './core/files.js';
 import { fmtBytes } from './core/ui.js';
 import { tokenize, quote, parseArgs, formatArgs, defaults, sameValue, optionHelp, completeArg, optionsForm } from './core/options.js';
 import { loadSettings, saveSettings, loadHistory, saveHistory, clearAll } from './core/store.js';
@@ -229,15 +231,18 @@ restore();
 addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persist(); });
 addEventListener('pagehide', persist);
 
-/** Show an op, loading its code on first use. `values`: options to set. Resolves to its API, or null if it failed to load. */
-async function runOp(op, cmd, values = {}) {
+/**
+ * Show an op, loading its code on first use. `values`: options to set. `before`: lines to show
+ * above its panel. Resolves to its API, or null if it failed to load.
+ */
+async function runOp(op, cmd, values = {}, before = []) {
   // Once the panel has the values: save them, and put them in the link.
   const settled = () => { if (op.options) persist(); updateLink(); };
   setCurrent(op.id);
   if (op.options) settings.set(op.id, { ...optionValues(op), ...values });
   const existing = loaded.get(op.id);
   if (existing && !existing.failed) {
-    screen(cmd, existing.panel);
+    screen(cmd, ...before, existing.panel);
     if (Object.keys(values).length) existing.api?.setOptions?.(values);
     settled();
     return existing.api;
@@ -248,11 +253,13 @@ async function runOp(op, cmd, values = {}) {
   const panel = el('section', { id: `op-${op.id}` }, el('p', { className: 'desc', textContent: op.description }), body);
   const entry = { panel, api: null, failed: false };
   loaded.set(op.id, entry);
-  screen(cmd, panel);
+  screen(cmd, ...before, panel);
   try {
     const mod = await import(`./ops/${op.id}/op.js`);
     body.replaceChildren();
-    entry.api = mod.mount(body, op.options ? { options: settings.get(op.id), openOptions: () => editOptions(op) } : {}) || {};
+    // `open(path)` lets an op open a file on the list (file's "opens with" column).
+    const ctx = { open: (path) => run(`open ${quote(path)}`), ...(op.options ? { options: settings.get(op.id), openOptions: () => editOptions(op) } : {}) };
+    entry.api = mod.mount(body, ctx) || {};
     entry.api.setFiles?.([...uploaded]);
   } catch (e) {
     body.textContent = `${op.id}: couldn't load: ${e.message}`;
@@ -287,6 +294,7 @@ function run(cmd) {
       return screen(cmd, ...errors.map((e) => line(`${op.id}: ${e}`, 'error')),
         line(`type 'help ${op.id}' for its options${op.options ? `, or '${op.id} ' and pick them` : ''}.`, 'muted'));
     }
+    if (op.id === 'open' && values.name) return openNamed(values.name, cmd);
     return runOp(op, cmd, values);
   }
   setCurrent(null);
@@ -416,7 +424,9 @@ function openFiles(files) {
 /** Hand files ({ path, file }[]) to the right op. */
 async function route(files) {
   if (!files.length) return;
-  const op = pickOp(OPS, files, current, await sniff(files));
+  const types = await sniff(files);
+  const op = pickOp(OPS, files, current, types);
+  if (op?.id === 'open') return openWith(files, types);
   if (!op) {
     screen(null, line(`no command takes ${files.length > 1 ? 'these files' : files[0].path}.`, 'error'));
     setCurrent(null);
@@ -424,6 +434,49 @@ async function route(files) {
   }
   const api = op.id === current && loaded.get(op.id)?.api || await runOp(op, op.id);
   if (!api?.setFiles) api?.addFiles?.(files); // setFiles ops already have the whole list
+}
+
+// ---------------------------------------------------------------- open
+// `open` keeps no files: one dropped or clicked while it runs, or named
+// (`open backup.dat`), goes to the op that reads it, with a line saying what
+// it is. Only a file no op reads stays in open's own panel.
+
+/** Open files in the op that reads them. `types`: from sniff. `cmd`: the line to echo. */
+async function openWith(files, types, cmd = 'open') {
+  const target = openerFor(OPS, files, types);
+  if (!target) {
+    const api = current === 'open' && loaded.get('open')?.api || await runOp(OPS.find((o) => o.id === 'open'), cmd);
+    return api?.addFiles?.(files);
+  }
+  let what = '';
+  try {
+    const { describeFile } = await import('./lib/fileinfo.js');
+    what = `${(await describeFile(files[0].file, types.length ? types[0] : undefined)).text} `;
+  } catch {
+    // Say only where it went.
+  }
+  const api = await runOp(target, cmd, {}, [line(`${files[0].path}: ${what}-> ${target.id}`, 'muted')]);
+  if (!api?.setFiles) api?.addFiles?.(files);
+}
+
+/** A file on the list by its path, or by its name if only one has it; else a string saying why not. */
+function findUploaded(name) {
+  const exact = uploaded.filter((u) => u.path === name);
+  if (exact.length) return exact[exact.length - 1]; // the newest, if one path was dropped twice
+  const named = uploaded.filter((u) => u.path.slice(u.path.lastIndexOf('/') + 1) === name);
+  if (named.length === 1) return named[0];
+  if (named.length) return `${named.length} files are called '${name}': give the path (${named.slice(0, 3).map((u) => u.path).join(', ')}${named.length > 3 ? ', …' : ''})`;
+  return `no file '${name}' on the list${uploaded.length ? '' : ': drop it on the page first'}`;
+}
+
+/** `open <name>`: open a file on the list. */
+async function openNamed(name, cmd) {
+  const f = findUploaded(name);
+  if (typeof f === 'string') {
+    setCurrent(null);
+    return screen(cmd, line(`open: ${f}`, 'error'));
+  }
+  return openWith([f], await sniff([f]), cmd);
 }
 
 // ---------------------------------------------------------------- options popup
@@ -533,7 +586,11 @@ input.addEventListener('keydown', (e) => {
     const op = typedOp();
     const words = typedArgs();
     const last = /\s$/.test(input.value) ? '' : words.pop() ?? '';
-    const matches = last ? completeArg(op, words, last) : [];
+    let matches = last ? completeArg(op, words, last) : [];
+    // `open <name>`: the files on the list.
+    if (op.id === 'open' && !words.length && !last.startsWith('-')) {
+      matches = [...new Set(uploaded.map((u) => u.path))].filter((p) => p.startsWith(last)).map(quote);
+    }
     e.preventDefault();
     if (matches.length === 1) {
       input.value = `${input.value.slice(0, input.value.length - last.length)}${matches[0]} `;

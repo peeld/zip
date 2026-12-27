@@ -2,7 +2,8 @@
 import { createZip, readZip, entryBlob, peekEntry } from '../public/lib/zip.js';
 import { aesEncryptBlock, aesCtr, aesKeys, pbkdf2Sha1 } from '../public/lib/zipcrypt.js';
 import { decodeText, hexDump, viewer } from '../public/core/viewer.js';
-import { safePath, acceptsFiles, pickOp } from '../public/core/files.js';
+import { safePath, acceptsFiles, pickOp, openerFor } from '../public/core/files.js';
+import { describeFile } from '../public/lib/fileinfo.js';
 import { OPS, GROUPS } from '../public/ops/registry.js';
 import { gzip, gunzip, parseHeader, gunzipName, isGzip } from '../public/lib/gzip.js';
 import { base64Encode, base64Decode, parseDataUrl, unbase64Name } from '../public/lib/base64.js';
@@ -1750,6 +1751,66 @@ async function run() {
       'pickOp: hash takes any files while running');
   }
 
+  // 7b. open: the op that reads a file (openerFor), and file: what it is (lib/fileinfo.js).
+  {
+    const f = (name, type = '') => ({ path: name, file: new File(['x'], name, { type }) });
+    const opener = (name, type) => openerFor(OPS, [f(name)], type === undefined ? [] : [type])?.id ?? null;
+    check(opener('a.zip') === 'unzip' && opener('a.dat', 'tar.gz') === 'untar' && opener('a.gz', 'gz') === 'gunzip'
+      && opener('x.b64', null) === 'unbase64' && opener('a.br') === 'unbrotli' && opener('a.b32') === 'decode',
+      'openerFor: the reader, by content or by name');
+    check(opener('p.dat', 'png') === 'convert' && opener('fav.ico', null) === 'convert' && opener('a.svgz', 'svgz') === 'gunzip',
+      'openerFor: an image goes to convert (which pickOp only gives it while running)');
+    check(opener('notes.txt', null) === null && opener('a.pdf', 'pdf') === null && opener('x.zip', 'png') === 'convert'
+      && openerFor(OPS, [f('a.zip'), f('b.zip')]) === null, 'openerFor: nothing for a file no op reads, or for several files; content beats the name');
+    check(pickOp(OPS, [f('a.txt')], 'open')?.id === 'open' && pickOp(OPS, [f('a.txt')])?.id === 'zip' && pickOp(OPS, [f('a.txt'), f('b')], 'file')?.id === 'file',
+      'pickOp: open and file take files only while running');
+
+    const what = async (blob, name = 'x') => (await describeFile(new File([blob], name))).text;
+    const u8 = (...parts) => new Uint8Array(parts.flatMap((p) => (typeof p === 'string' ? [...p].map((c) => c.charCodeAt(0)) : p)));
+    const got = [];
+    for (const n of ['pax.tar.gz', 'named.txt.gz', 'ustar.tar', 'python.zip', 'src/random.bin', 'random.xxd']) got.push(await what(await fx2(n), n));
+    check(got[0] === 'tar archive, gzip-compressed' && got[1].startsWith('gzip compressed data, was "hello.txt"')
+      && /^tar archive \((POSIX|GNU)\)$/.test(got[2]) && /^Zip archive, \d+ files$/.test(got[3]) && got[4] === 'data' && got[5] === 'hex dump (xxd)',
+      `describeFile: fixtures (${got.join(' | ')})`);
+    check(await what(new Blob([])) === 'empty' && await what('hello\r\nworld\r\n') === 'ASCII text, with CRLF line endings'
+      && await what('héllo\n') === 'UTF-8 text' && await what('#!/usr/bin/env python3\nprint(1)\n') === 'python3 script, ASCII text'
+      && await what('{"a": [1, 2]}') === 'JSON data, ASCII text' && await what('{"a": [1, 2') === 'ASCII text'
+      && await what(u8([0xff, 0xfe], 'h\0i\0\n\0')) === 'Unicode text, UTF-16 (little-endian), with BOM'
+      && await what('<!DOCTYPE html><title>x</title>') === 'HTML document, ASCII text'
+      && await what('-----BEGIN CERTIFICATE-----\nMIIB\n') === 'PEM certificate',
+      'describeFile: text, its kind and line endings');
+    // An ELF header with a PT_INTERP program header: a PIE executable.
+    const elf = new Uint8Array(256);
+    elf.set(u8([0x7f], 'ELF', [2, 1, 1]));
+    elf.set([3, 0, 62, 0], 16);   // ET_DYN, x86-64
+    elf.set([64], 32);            // e_phoff
+    elf.set([56, 0, 1, 0], 54);   // e_phentsize, e_phnum
+    elf.set([3], 64);             // PT_INTERP
+    const pe = new Uint8Array(512);
+    pe.set(u8('MZ'));
+    pe.set([0x80], 0x3c);
+    pe.set(u8('PE\0\0', [0x64, 0x86]), 0x80);
+    pe.set([0x22, 0x20], 0x80 + 22); // characteristics: DLL
+    pe.set([0x0b, 0x02], 0x80 + 24); // PE32+
+    pe.set([3], 0x80 + 92);          // console
+    const sqlite = u8('SQLite format 3\0', [0x10, 0]);
+    const png = u8([0x89], 'PNG\r\n\x1a\n', [0, 0, 0, 13], 'IHDR', [0, 0, 1, 64, 0, 0, 0, 200, 8, 6, 0, 0, 0], [0, 0, 0, 0]);
+    // ODF: "mimetype" first and stored, as LibreOffice writes it.
+    const odt = await createZip([['mimetype', 'application/vnd.oasis.opendocument.text'], ['content.xml', '<x/>']]
+      .map(([name, text]) => ({ name, file: new File([text], name) })), { compress: false });
+    const docx = await createZip(['[Content_Types].xml', 'word/document.xml'].map((name) => ({ name, file: new File(['<x/>'], name) })));
+    const results = [await what(elf), await what(pe), await what(sqlite), await what(png), await what(u8('\0asm', [1, 0, 0, 0])),
+      await what(u8([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 61])), await what(u8('%PDF-1.7\n')), await what(docx, 'a.docx'), await what(odt, 'a.odt')];
+    check(results[0] === 'ELF 64-bit LSB pie executable, x86-64, dynamically linked'
+      && results[1] === 'PE32+ DLL (console), x86-64, for Windows' && results[2] === 'SQLite 3 database, page size 4096'
+      && results[3] === 'PNG image, 320 × 200, with alpha' && results[4] === 'WebAssembly module, version 1'
+      && results[5] === 'Java class file, version 61 (Java 17)' && results[6] === 'PDF document, version 1.7'
+      && results[7] === 'Microsoft Word document (.docx), 2 files' && results[8] === 'OpenDocument text, 2 files',
+      `describeFile: by magic number (${results.join(' | ')})`);
+    check(await what(u8('PK\x03\x04 cut off')) === 'Zip archive, damaged or cut off (no central directory)' && await what(u8([0x1f, 0x8b, 8, 0x08])) === 'gzip compressed data',
+      'describeFile: a header that does not parse gives the plain name');
+  }
+
   // 7. Every registered op loads and mounts without throwing.
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const unz2 = async (blob) => bytes(await streamToBlob(unzlib(blob)));
@@ -1792,6 +1853,19 @@ async function run() {
         check(api.products.items.length === 1, 'zip op: Create zip again after clear');
         await make(root);
         check(api.products.items.length === 1, 'zip op: the same name replaces the older product');
+      }
+      if (op.id === 'file') {
+        const gz = new File([await fx2('named.txt.gz')], 'x.gz'), txt = new File(['plain text\n'], 'a.txt');
+        await api.setFiles([{ path: 'x.gz', file: gz }, { path: 'd/a.txt', file: txt }]);
+        const cells = [...root.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
+        check(cells.length === 2 && cells[0][2].startsWith('gzip compressed data, was "hello.txt"') && cells[0][3] === 'gunzip'
+          && cells[1][0] === 'd/a.txt' && cells[1][2] === 'ASCII text' && cells[1][3] === '-' && root.textContent.includes('2 files'),
+          `file op: describes the list, says what opens each (${cells.map((c) => c.join(' / ')).join(' | ')})`);
+      }
+      if (op.id === 'open') {
+        await api.addFiles([{ path: 'a.txt', file: new File(['plain text\n'], 'a.txt') }]);
+        check(root.textContent.includes('a.txt: ASCII text') && root.textContent.includes('No command here opens it'),
+          'open op: a file no command reads is described');
       }
       if (op.id === 'gunzip') {
         const file = new File([await fx2('named.txt.gz')], 'named.txt.gz');
@@ -2896,6 +2970,50 @@ async function shellTests() {
     for (let i = 0; i < 30 && !d.querySelector('#op-hex'); i++) await sleep(100);
     check(d.querySelector('#op-hex') && w.location.hash === '#hex?upper=1' && d.getElementById('out').textContent.startsWith('> xxd -u'),
       `shell: xxd -u runs hex -u, echoed as typed (${w.location.hash})`);
+    // open: a dropped file goes on to the op that reads it; `open <name>`; a file nothing reads stays.
+    const out2 = () => d.getElementById('out').textContent;
+    const dropFiles = async (...files) => {
+      const dt = new w.DataTransfer();
+      for (const x of files) dt.items.add(x);
+      w.dispatchEvent(new w.DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      await sleep(600);
+    };
+    const tgz = new w.File([await fx2('pax.tar.gz')], 'backup.dat');
+    type('open');
+    await submit();
+    check(d.querySelector('#op-open') && out2().includes('it opens in the command that reads it'), 'shell: open shows its panel');
+    await dropFiles(tgz);
+    check(d.querySelector('#out #op-untar') && out2().startsWith('> open') && out2().includes('backup.dat: tar archive, gzip-compressed -> untar')
+      && w.location.hash === '#untar', `shell: a file dropped while open runs opens in untar (${out2().slice(0, 80)})`);
+    await dropFiles(new w.File(['just some notes\n'], 'notes.txt'));
+    check(d.querySelector('#out #op-zip'), 'shell: after open hands a file on, drops route as usual (a text file to zip)');
+    type('open notes.txt');
+    await submit();
+    await sleep(300);
+    check(d.querySelector('#out #op-open') && out2().includes('notes.txt: ASCII text') && out2().includes('No command here opens it'),
+      `shell: open <name> of a file nothing reads stays in open's panel (${out2().slice(0, 80)})`);
+    type('open backup.dat');
+    await submit();
+    await sleep(300);
+    check(d.querySelector('#out #op-untar') && out2().startsWith('> open backup.dat'), 'shell: open <name> opens a file on the list');
+    type('open nosuch.zip');
+    await submit();
+    check(out2().includes("open: no file 'nosuch.zip' on the list"), 'shell: open <name> of a file not on the list is an error');
+    type('open back');
+    key('Tab');
+    check(cmd.value === 'open backup.dat ', `shell: Tab completes a file name after open (${cmd.value})`);
+    type('file');
+    await submit();
+    for (let i = 0; i < 30 && d.querySelectorAll('#op-file tbody tr').length < 2; i++) await sleep(100);
+    await sleep(300);
+    const frows = [...d.querySelectorAll('#op-file tbody tr')].map((r) => r.textContent);
+    check(frows.some((r) => r.includes('backup.dat') && r.includes('tar archive, gzip-compressed') && r.endsWith('untar'))
+      && frows.some((r) => r.includes('notes.txt') && r.includes('ASCII text') && r.endsWith('-')),
+      `shell: file describes every file on the list (${frows.join(' | ')})`);
+    [...d.querySelectorAll('#op-file button')].find((b) => b.textContent === 'untar')?.click();
+    await sleep(300);
+    check(d.querySelector('#out #op-untar') && out2().startsWith('> open backup.dat'), "shell: file's opens-with button runs open <path>");
+
     type('hash md5 sha1');
     await submit();
   } finally {

@@ -41,7 +41,7 @@ const gzipOption = (on, ext) => ({ name: 'gzip', short: 'z', type: 'bool', defau
 
 // `group` is the heading the op is listed under in `help` (GROUPS gives the
 // heading order); `help <group>` lists just that group.
-export const GROUPS = { archive: 'archives', compress: 'compression', encode: 'encoding', image: 'images', check: 'checksums' };
+export const GROUPS = { general: 'any file', archive: 'archives', compress: 'compression', encode: 'encoding', image: 'images', check: 'checksums' };
 
 export const OPS = [
   { id: 'unzip', group: 'archive', title: 'Open a zip', description: 'View the files in a zip archive and extract them.',
@@ -156,4 +156,13 @@ export const OPS = [
       aliases: { crc: 'crc32', sfv: 'crc32', sha: 'sha1' } },
     { name: 'check', type: 'text', what: 'hex', placeholder: 'a hash', remember: false, help: 'the hash to check each file against (its length picks the algorithm)' }],
     aliases: { md5sum: 'md5', sha1sum: 'sha1', sha256sum: 'sha256', sha384sum: 'sha384', sha512sum: 'sha512', crc32: 'crc32' } },
+  // open and file take any file, but only while running (they're after zip).
+  // open doesn't keep a file: the shell hands it on to the op that reads it
+  // (core/files.js openerFor), and the panel only shows a file nothing reads.
+  { id: 'open', group: 'general', title: 'Open any file', description: 'Open a file in the command that reads it (an archive, compressed or encoded file, an image).',
+    input: {},
+    options: [{ name: 'name', positional: true, type: 'text', what: 'file', placeholder: 'drop or click one', remember: false,
+      help: 'a file on the list on the left, by name or path' }] },
+  { id: 'file', group: 'general', title: 'Identify files', description: 'Say what each file on the list is, from its content, and which command opens it.',
+    input: { multiple: true, folders: true } },
 ];

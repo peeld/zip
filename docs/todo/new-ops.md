@@ -169,12 +169,13 @@ Done: all of it (zlib last).
 - gunzip of a `.tar.gz` gives a `.tar` to save (only when gunzip is running:
   drops go to untar). Should it also offer "open with untar"?
 - `unar` was kept (consistent `un<format>` naming) although it's also the
-  name of The Unarchiver's do-everything CLI. If a sniffing `open` command
-  arrives, `unar` could become an alias of it.
-- Should `untar` / `uudecode` / `unar` / `uncpio` / `un7z` stay separate commands, or should one
-  `open` (or `x`) command sniff the format and use the shared archive UI? The
-  separate commands could then be aliases. Leaning toward one `open` plus aliases
-  once there are three or more readers.
+  name of The Unarchiver's do-everything CLI. `open` exists now
+  and hands .a / .deb files to it; `unar` stays the ar reader.
+- ~~One `open` command?~~ Done
+  ([../done/2026-12-26-file-and-open.md](../done/2026-12-26-file-and-open.md)):
+  `open` hands a file to the command that reads it. The `un*` commands stay
+  as they are, not aliases: each keeps its own panel, and a decompressor
+  still gives a `.tar.gz` as a `.tar` when it's the running command.
 - Tier 3 path: hand-written Tier 2 decoders (small, no CSP change) vs one
   libarchive.wasm (huge coverage, ~1 MB). If RAR support
   matters, it's libarchive, and then most of Tier 2 isn't worth writing

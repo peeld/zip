@@ -14,7 +14,7 @@ public/
   index.html, app.js, style.css   shell: drop zone + command prompt + lazy loader (no op code)
   core/                           shared helpers every op can use
     ui.js                         el, button, row, table, task (text progress/status), textBar, fmtBytes, isAbort
-    files.js                      chooseFiles, filesFromDrop, acceptsFiles, pickOp, prepareSave, download,
+    files.js                      chooseFiles, filesFromDrop, acceptsFiles, pickOp, openerFor, prepareSave, download,
                                   pickDirectory, writeToDirectory, makeDirs, safePath
     viewer.js                     viewer (text / hex / image panel), decodeText, hexDump
     options.js                    registry options: tokenize, parseArgs, formatArgs, optionHelp, completeArg, optionsForm (the popup)
@@ -48,6 +48,7 @@ public/
     crc32.js                      CRC_INIT, crc32Update, crc32Final (slicing-by-8)
     hash.js                       ALGOS, hasher, hashStream, formatSums, parseSums, sumsFileAlgo, parseExpected
     magic.js                      sniffType (magic numbers -> { ext, mime }), extForMime, sniffFile (routing), decodedName, isSvg
+    fileinfo.js                   describeFile: what a file is, in words, like file(1) (the `file` and `open` commands)
     image.js                      convertImage, imageInfo, imageNotes, canWrite, OUTPUTS (the browser's codecs; ICO writer), svgSize, sizedSvg, svgText, colourRgb
     imagefmt.js                   READERS (QOI, PNM, TGA), WRITERS (GIF, BMP, TGA, QOI, PPM), medianCut: RGBA pixels, no canvas
     tiff.js                       readTiff, tiffInfo, writeTiff, isTiff (TIFF / BigTIFF; loaded by image.js only for a TIFF)
@@ -55,7 +56,7 @@ public/
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    unzip/ untar/ unar/ uncpio/ un7z/ uniso/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/   one op.js each
+    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/   one op.js each
 ```
 
 Rules:
@@ -178,8 +179,10 @@ Rules:
 
 ## The op contract
 
-- `mount(root)` is called once, the first time the command runs, with an
-  empty element. Build the UI inside it. If the op has `input`, return
+- `mount(root, ctx)` is called once, the first time the command runs, with an
+  empty element. `ctx.open(path)` runs `open <path>` for a file on the list
+  (the `file` op's "opens with" buttons); `ctx.options` / `ctx.openOptions`
+  are below. Build the UI inside it. If the op has `input`, return
   `{ addFiles(files) }`. It can be called many times (the user drops more
   files) and must be ready as soon as `mount` returns.
 - Settings (a format, a quality, a size) go in the registry as `options`,

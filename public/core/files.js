@@ -83,6 +83,19 @@ export function pickOp(ops, files, currentId, types = []) {
   return ops.find((o) => acceptsFiles(o.input, files, types)) || null;
 }
 
+/** An op that takes any file (no `accept`, no `sniff`): zip, gzip, hash, … */
+const takesAnything = (input) => !input.accept && !input.sniff;
+
+/**
+ * Which op reads these files (the `open` command): the first in the registry
+ * that takes them, by content or by name, leaving out the ops that take any
+ * file. Unlike pickOp, the running op doesn't count, and an op that only
+ * takes files while it's running (convert) does. Null if none reads them.
+ */
+export function openerFor(ops, files, types = []) {
+  return ops.find((o) => o.input && !takesAnything(o.input) && acceptsFiles(o.input, files, types)) || null;
+}
+
 // ---------------------------------------------------------------- output
 
 /** Save a Blob through a normal browser download. */
