@@ -58,6 +58,8 @@ export const OPS = [
     input: { accept: '.7z,application/x-7z-compressed', sniff: ['7z'] } },
   { id: 'uniso', group: 'archive', title: 'Open an ISO image', description: 'View the files in a CD / DVD image (.iso: ISO 9660, Joliet, Rock Ridge) and extract them.',
     input: { accept: '.iso,application/x-iso9660-image', sniff: ['iso'] } },
+  { id: 'unsquashfs', group: 'archive', title: 'Open a squashfs image', description: 'View the files in a squashfs image (.sqfs, a .snap, the inside of an AppImage) and extract them.',
+    input: { accept: '.sqfs,.squashfs,.sfs,.snap,.appimage,application/vnd.squashfs,application/vnd.appimage', sniff: ['squashfs', 'appimage'] } },
   { id: 'gunzip', group: 'compress', title: 'Decompress a gzip file', description: 'Decompress a .gz file.',
     input: { accept: '.gz,.tgz,application/gzip,application/x-gzip', sniff: ['gz', 'tar.gz', 'cpio.gz', 'svgz'] } },
   { id: 'unxz', group: 'compress', title: 'Decompress an xz file', description: 'Decompress a .xz or .lzma file.', aliases: { unlzma: '' },

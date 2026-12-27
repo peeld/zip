@@ -878,6 +878,50 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   shown at 8rem, pixelated; transparency gets a checkerboard. Each show bumps
   a counter, so a slow load never lands on a later file.
 
+## squashfs (`lib/squashfs.js`, `lib/lzo.js`)
+- Our own, decode only (~350 lines, and ~110 for LZO1X), written from the
+  squashfs 4 layout (squashfs-tools' `squashfs_fs.h`). A superblock, data
+  and fragment blocks, then the inode and directory tables as metadata
+  blocks (2-byte header, up to 8 KB unpacked, cached by position and read
+  through a cursor that crosses block ends), then the fragment / export /
+  id / xattr lookup tables. Inode references are (block start from the
+  table) << 16 | offset. Basic and extended inodes of every type are read;
+  extended folders' indexes are skipped (the listing is read in full).
+- Compressors, one per image: gzip (a zlib stream: native), xz (a whole
+  .xz stream per block: `unxz`, so x86 BCJ works and other BCJ filters are
+  refused by name), lzma (legacy .lzma with its 13-byte header:
+  `lzmaAlone`), lz4 (raw blocks: `unlz4Block`, exported from lib/lz4.js
+  for this), zstd (frames: `unzstd`), lzo (LZO1X: `lib/lzo.js`, after the
+  Linux kernel's `lzo1x_decompress_safe`, every bound checked, the end
+  marker required at the end of the input). Compressor options are
+  ignored: each stream carries what it needs.
+- A data block's size word: bit 24 set = stored, 0 = a hole (zeros). A
+  file's tail is in a fragment block (shared by many small files);
+  `squashfsFile(blob, data, cache)` keeps the last one unpacked. Each
+  entry's `data` is a plain object, so one file goes to a Web Worker
+  (`lib/tasks.js` `squashfs`) while listing stays on the page.
+- Safety: at most 2 million entries and 256 levels; a folder met twice,
+  names with `/`, `.` or `..`, wrong listing sizes and blocks that unpack
+  to the wrong size are refused as corrupt.
+- **AppImages:** a type 2 AppImage is an ELF with `AI` 2 at byte 8 and the
+  image right after the section headers (`e_shoff + e_shentsize *
+  e_shnum`, as the runtime's `--appimage-offset`); `sniffFile` says
+  `appimage` (sniffType checks the marker), and unsquashfs opens a slice
+  from there.
+- Not read: squashfs 1-3 (big-endian `sqsh`, or 3.x little-endian: refused
+  by version), xattrs, uid / gid (the id table).
+- Speed: listing 613 entries and reading every file of a 3.5 MB image takes
+  ~100 ms in Firefox for each compressor (4 KB blocks: ~280 ms).
+- Tests (mksquashfs 4.5; skipped without it): one tree (1 MB of random
+  data, text, a UTF-8 name, 600 files in a folder: several directory
+  headers and an extended folder inode, a sparse file, a symlink, a hard
+  link, empty files and folders) packed with each compressor, stored
+  metadata and data, no fragments with 4 KB blocks, xz + x86 BCJ, 1 MB zstd
+  blocks, device / fifo / socket nodes; every file compared. An AppImage
+  made from `true` and the gzip image. Damaged: cut off, version 3,
+  big-endian, an unknown compressor. LZO alone: a literal run and the end
+  marker, data after it, cut off.
+
 ## ISO 9660 (`lib/iso.js`)
 - Our own reader (ECMA-119, Joliet, SUSP / RRIP 1.12). Volume descriptors
   from sector 16: the primary, a Joliet supplementary one (escape `%/@`,
@@ -918,7 +962,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`) for a gzip (or xz, zstd, bzip2, lz4, lzip) whose first decompressed

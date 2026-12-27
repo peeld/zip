@@ -31,6 +31,9 @@ const TYPES = [
   ['lz4', 'application/x-lz4', 0, [0x04, 0x22, 0x4d, 0x18]],
   ['lz4', 'application/x-lz4', 0, [0x02, 0x21, 0x4c, 0x18]], // the legacy format (lz4 -l, the kernel's)
   ['lz', 'application/x-lzip', 0, [...ascii('LZIP'), 1]], // version 1 (lzip 1.4 and later)
+  ['squashfs', 'application/vnd.squashfs', 0, ascii('hsqs')],
+  ['squashfs', 'application/vnd.squashfs', 0, ascii('sqsh')], // big-endian (version 3 or older): unsquashfs says so
+  ['appimage', 'application/vnd.appimage', 0, [0x7f, ...ascii('ELF')]], // checked further below: "AI" 2 at byte 8
   ['tar', 'application/x-tar', 257, ascii('ustar')],
   ['rpm', 'application/x-rpm', 0, [0xed, 0xab, 0xee, 0xdb]],
   ['deb', 'application/vnd.debian.binary-package', 0, ascii('!<arch>\ndebian-binary')],
@@ -59,6 +62,7 @@ export function sniffType(b) {
         if (!ascii('RIFF').every((x, i) => b[i] === x)) continue;
       }
       if (ext === 'bmp' && !isBmp(b)) continue;
+      if (ext === 'appimage' && !(b.length >= 11 && b[8] === 0x41 && b[9] === 0x49 && b[10] === 2)) continue;
       return { ext, mime };
     }
   }

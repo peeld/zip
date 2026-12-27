@@ -52,7 +52,7 @@ const NAMES = {
   tar: 'tar archive', rpm: 'RPM package', deb: 'Debian package', a: 'ar archive', cpio: 'cpio archive',
   wasm: 'WebAssembly module', mp3: 'MP3 audio', ogg: 'Ogg data', flac: 'FLAC audio', wav: 'WAVE audio',
   mp4: 'ISO media (MP4)', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
-  zlib: 'zlib compressed data', uu: 'uuencoded text', hex: 'hex dump', svg: 'SVG image', svgz: 'SVG image, gzip-compressed',
+  zlib: 'zlib compressed data', squashfs: 'squashfs filesystem', appimage: 'AppImage', uu: 'uuencoded text', hex: 'hex dump', svg: 'SVG image', svgz: 'SVG image, gzip-compressed',
 };
 const COMPRESSED = { gz: 'gzip', xz: 'xz', zst: 'zstd', bz2: 'bzip2', lz4: 'lz4', lz: 'lzip' };
 const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz']);
@@ -78,6 +78,13 @@ async function byType(file, b, type) {
     case 'cpio': return b ? `cpio archive (${(await import('./cpio.js')).cpioFormat(b)})` : 'cpio archive';
     case 'rpm': return rpm(file);
     case 'deb': return 'Debian binary package';
+    case 'squashfs': return squashfs(b);
+    case 'appimage': {
+      const { appImageOffset } = await import('./squashfs.js');
+      const at = await appImageOffset(file);
+      const sq = new Uint8Array(await file.slice(at, at + 96).arrayBuffer());
+      return `AppImage (type 2), ${elf(b).replace(/^ELF /, '')}; holds a ${squashfs(sq)}`;
+    }
     case 'a': return arDescribe(b);
     case 'iso': return iso(file);
     case 'zlib': return zlibDescribe(file, b);
@@ -260,7 +267,6 @@ const SIGNATURES = [
   [ascii('LZIP'), (b) => `lzip compressed data, version ${b[4]}`], // version 0; magic.js has version 1
   [[0x1f, 0x9d], () => 'compress\'d data (.Z)'],
   [[0x89, ...ascii('LZO\0\r\n\x1a\n')], () => 'lzop compressed data'],
-  [ascii('hsqs'), squashfs], [ascii('sqsh'), squashfs],
   [ascii('xar!'), () => 'xar archive (macOS .pkg / .xip)'],
   [ascii('dex\n'), (b) => `Android Dalvik executable (dex), version ${latin1(b.subarray(4, 7))}`],
   [ascii('{\\rtf'), () => 'Rich Text Format document'],

@@ -26,6 +26,8 @@ import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/li
 import { compression } from '../public/lib/decompress.js';
 import { read7z, open7zEntry, sevenZipWalk, is7z } from '../public/lib/7z.js';
 import { readIso, openIsoEntry, isIso } from '../public/lib/iso.js';
+import { readSquashfs, squashfsFile, appImageOffset, isSquashfs, unpackBlock } from '../public/lib/squashfs.js';
+import { lzo1xDecode } from '../public/lib/lzo.js';
 import { bunzip2, bunzip2Name, isBzip2 } from '../public/lib/bzip2.js';
 import { inflate } from '../public/lib/inflate.js';
 import { readStart, countBytes, streamToBlob } from '../public/core/streams.js';
@@ -862,6 +864,73 @@ async function run() {
     check(hand.entries.find((e) => e.name === 'empty.txt')?.size === 0 && !hand.entries.find((e) => e.name === 'empty.txt').dir
       && hand.folders.length === 3 && hand.solid, 'read7z: an empty file, three folders, one of them solid');
     check(is7z(new Uint8Array(await (await fx2('hand.7z')).slice(0, 6).arrayBuffer())) && await sniffFile(await fx2('hand.7z')) === '7z', 'is7z, sniffFile');
+  }
+
+  // 6n2. squashfs (lib/squashfs.js): mksquashfs images of one tree, every compressor; a type 2 AppImage; damaged copies.
+  if (!manifest.squashfs.images) skip('squashfs: mksquashfs (squashfs-tools) is not installed, no fixtures');
+  else {
+    const read = async (s) => bytes(await streamToBlob(s));
+    const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+    const want = new Map();
+    for (const line of manifest.squashfs.entries) {
+      const [path, kind, size, target] = line.split('|');
+      want.set(path, { kind, size: +size, target, bytes: kind === 'file' ? await bytes(await fx2(`sqfs-tree/${path.split('/').map(encodeURIComponent).join('/')}`)) : null });
+    }
+    for (const x of manifest.squashfs.images) {
+      const blob = await fx2(x.file);
+      const t = performance.now();
+      let fs, msg = '';
+      try { fs = await readSquashfs(blob); } catch (e) { msg = e.message; }
+      if (!fs) { check(false, `readSquashfs: ${x.file}: ${msg}`); continue; }
+      const listed = fs.entries.map((e) => `${e.name}|${e.dir ? 'dir' : e.link ? 'link' : e.special ? 'special' : 'file'}|${e.size}|${e.link || ''}`).sort();
+      const expected = [...manifest.squashfs.entries, ...Object.keys(x.specials).map((n) => `${n}|special|0|`), ...(Object.keys(x.specials).length ? ['dev|dir|0|'] : [])].sort();
+      const specialsOk = Object.entries(x.specials).every(([n, kind]) => fs.entries.find((e) => e.name === n)?.special === kind);
+      check(fs.compressor === x.compressor && listed.join('\n') === expected.join('\n') && specialsOk,
+        `readSquashfs: ${x.file} lists ${fs.entries.length} entries (${listed.filter((l) => !expected.includes(l)).slice(0, 3).join(', ')} | ${expected.filter((l) => !listed.includes(l)).slice(0, 3).join(', ')})`);
+      let ok = 0;
+      const bad = [];
+      const cache = new Map();
+      for (const e of fs.entries.filter((e) => e.data)) {
+        const got = await read(squashfsFile(blob, e.data, cache));
+        if (same(got, want.get(e.name).bytes)) ok++; else bad.push(e.name);
+      }
+      check(!bad.length && ok === [...want.values()].filter((w) => w.kind === 'file').length,
+        `squashfsFile: ${x.file}: ${ok} files match (${Math.round(performance.now() - t)} ms) ${bad.slice(0, 3).join(', ')}`);
+    }
+    const gz = await fx2('gzip.sqfs');
+    const fs = await readSquashfs(gz);
+    const big = fs.entries.find((e) => e.name === 'a/b/text.txt');
+    const viaWorker = await read(offload('squashfs', gz, big.data, { size: big.size }));
+    check(same(viaWorker, want.get('a/b/text.txt').bytes) && fs.entries.find((e) => e.name === 'a/link').link === '../hello.txt'
+      && fs.entries.find((e) => e.name === 'a/sparse.bin').size === 2_000_005 && fs.blockSize === 131072
+      && fs.entries.find((e) => e.name === 'hello.txt').mtime.getTime() === 1700000000 * 1000,
+      'squashfs: a file through the worker task, a symlink, a sparse file, the block size, times');
+    if (manifest.squashfs.appimage) {
+      const ai = await fx2('tool.AppImage');
+      const at = await appImageOffset(ai);
+      const inside = await readSquashfs(ai.slice(at));
+      check(at > 0 && at === ai.size - gz.size && inside.entries.length === fs.entries.length && await appImageOffset(await fx2('gzip.sqfs')) === 0
+        && await sniffFile(ai) === 'appimage', `appImageOffset: a type 2 AppImage's image starts at ${at}`);
+    } else skip('squashfs: no ELF `true` to make an AppImage from');
+    const m = {};
+    for (const n of ['cut.sqfs', 'v3.sqfs', 'be.sqfs', 'badcomp.sqfs']) m[n] = await err(async () => readSquashfs(await fx2(n)));
+    check(m['cut.sqfs'] === 'squashfs image is cut off' && m['v3.sqfs'].startsWith('squashfs version 3.0: only version 4')
+      && m['be.sqfs'].startsWith('big-endian squashfs') && m['badcomp.sqfs'] === 'unknown squashfs compressor (id 9)',
+      `readSquashfs: cut off, version 3, big-endian, unknown compressor (${Object.values(m).join(' | ')})`);
+    check(await err(async () => readSquashfs(await fx2('src/random.bin'))) === 'not a squashfs image', 'readSquashfs: not squashfs');
+    const types = [];
+    for (const n of ['gzip.sqfs', 'xz.sqfs', 'be.sqfs', 'src/random.bin']) types.push(await sniffFile(await fx2(n)));
+    check(types.join() === 'squashfs,squashfs,squashfs,', `sniffFile: squashfs (${types.join()})`);
+    check(isSquashfs(new Uint8Array(await gz.slice(0, 4).arrayBuffer())), 'isSquashfs');
+    const d = (await describeFile(gz)).text;
+    check(d.startsWith('squashfs filesystem, version 4, gzip-compressed'), `describeFile: squashfs (${d})`);
+    // LZO by itself (the squashfs lzo image covers matches): a first byte of 17 + 18 literals, them, the end marker; and damage.
+    const lzo = new Uint8Array([17 + 18, ...new TextEncoder().encode('abcabcabcabcabcabc'), 0x11, 0, 0]);
+    const lzoMsg = await err(async () => lzo1xDecode(new Uint8Array([0x11, 0, 0, 0]), 10));
+    check(new TextDecoder().decode(lzo1xDecode(lzo, 100)) === 'abcabcabcabcabcabc' && lzoMsg === 'corrupt LZO data: data after the end marker'
+      && (await err(async () => lzo1xDecode(lzo.subarray(0, 10), 100))).startsWith('corrupt LZO data'),
+      `lzo1xDecode: literals and the end marker; damage is caught (${lzoMsg})`);
+    check(same(await unpackBlock('lz4', new Uint8Array([0x50, 104, 101, 108, 108, 111]), 10), new TextEncoder().encode('hello')), 'unpackBlock: a raw lz4 block');
   }
 
   // 6n. ISO 9660 (lib/iso.js): genisoimage (Rock Ridge, Joliet, plain, El Torito + UDF), mkzftree (zisofs), and by hand.
@@ -1789,6 +1858,9 @@ async function run() {
       && by('a.tar.lz', 'tar.lz', 'unlzip') === 'unlzip',
       'pickOp: .lz -> unlzip, .tar.lz or tar inside -> untar, cpio inside -> uncpio, .tlz by name -> unxz (by content when it is lzip), unlzip keeps them while running');
     check(id([f('pkg.rpm')]) === 'uncpio' && by('x.dat', 'rpm') === 'uncpio', 'pickOp: .rpm or rpm content -> uncpio');
+    check(id([f('root.sqfs')]) === 'unsquashfs' && id([f('core.snap')]) === 'unsquashfs' && by('x.img', 'squashfs') === 'unsquashfs'
+      && by('Tool-x86_64.AppImage', 'appimage') === 'unsquashfs' && by('tool', 'appimage') === 'unsquashfs' && by('x.sqfs', null) === 'unsquashfs',
+      'pickOp: .sqfs / .snap / squashfs content / an AppImage -> unsquashfs');
     check(id([f('a.7z')]) === 'un7z' && id([f('A.7Z')]) === 'un7z' && by('a.dat', '7z') === 'un7z', 'pickOp: .7z or 7z content -> un7z');
     check(id([f('a.zz')]) === 'unzlib' && by('3b18e512dba79e4c8300dd08aeb37f8e728b8d', 'zlib') === 'unzlib' && id([f('a.txt')], 'zlib') === 'zlib'
       && id([f('a.zz')], 'zlib') === 'zlib', 'pickOp: .zz or zlib content -> unzlib; zlib takes anything while running');
@@ -2077,6 +2149,19 @@ async function run() {
         for (let i = 0; i < 50 && !root.textContent.includes('zstd-compressed'); i++) await sleep(100);
         check(root.querySelectorAll('tbody tr').length >= manifest.sources.length && root.textContent.includes('zstd-compressed'),
           'untar op: lists a .tar.zst');
+      }
+      if (op.id === 'unsquashfs' && manifest.squashfs.images) {
+        const file = new File([await fx2('xz.sqfs')], 'root.sqfs');
+        await api.addFiles([{ path: file.name, file }]);
+        for (let i = 0; i < 80 && !root.querySelector('tbody tr'); i++) await sleep(100);
+        const text = root.textContent;
+        check(root.querySelectorAll('tbody tr').length >= 607 && text.includes('xz-compressed, 128 KB blocks') && text.includes('a/link')
+          && text.includes('made 2023-11-14'), `unsquashfs op: lists an image and says what it is (${text.slice(0, 160)})`);
+        if (manifest.squashfs.appimage) {
+          await api.addFiles([{ path: 'tool.AppImage', file: new File([await fx2('tool.AppImage')], 'tool.AppImage') }]);
+          for (let i = 0; i < 80 && !root.textContent.includes('an AppImage'); i++) await sleep(100);
+          check(root.textContent.includes('an AppImage: the image starts at byte'), 'unsquashfs op: opens the image inside an AppImage');
+        }
       }
       if (op.id === 'uniso') {
         const name = manifest.isos.some((x) => x.file === 'boot-udf.iso') ? 'boot-udf.iso' : 'hand.iso';

@@ -130,6 +130,13 @@ function decodeBlock(src, s, end, out, op, floor, limit) {
   }
 }
 
+/** Decode one raw LZ4 block (no frame: squashfs stores its blocks this way) of at most `max` bytes. */
+export function unlz4Block(src, max) {
+  const out = new Uint8Array(max);
+  if (!src.length) throw corrupt('empty block');
+  return out.subarray(0, decodeBlock(src, 0, src.length, out, 0, 0, max));
+}
+
 // ---------------------------------------------------------------- frames
 
 async function exact(src, n) {

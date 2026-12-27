@@ -134,10 +134,11 @@ def make_fixtures(work: Path) -> dict:
     inflates = make_inflate_fixtures(work, text)
     sevenzips = make_7z_fixtures(work, src)
     isos = make_iso_fixtures(work, src)
+    sqfs = make_squashfs_fixtures(work)
     images = make_image_fixtures(work)
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
-                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips,
+                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "squashfs": sqfs,
                                                     "images": images, "isos": isos, "cryptZips": crypt_zips, "zlibs": zlibs}))
     return {"zips": zips}
 
@@ -1319,6 +1320,76 @@ def hand_iso(files: list, loop=False) -> bytes:
     for at, chunk in data.items():
         img[at * B:at * B + len(chunk)] = chunk
     return bytes(img)
+
+
+def make_squashfs_fixtures(work: Path) -> dict:
+    """squashfs images of one tree (sqfs-tree/, also served, to compare with) made by mksquashfs (squashfs-tools;
+    none without it): every compressor, stored metadata and data, no fragments with 4 KB blocks, xz with the x86
+    BCJ filter, 1 MB zstd blocks, device / fifo / socket nodes from pseudo definitions, a type 2 AppImage (an ELF
+    with "AI" 2 at byte 8 and an image after it), and damaged copies. Returns { images: [{ file, compressor,
+    specials }], entries: ["path|kind|size|target"] } ({} without mksquashfs)."""
+    tool = shutil.which("mksquashfs")
+    if not tool:
+        return {}
+    tree = work / "sqfs-tree"
+    (tree / "a/b/c").mkdir(parents=True)
+    (tree / "empty-dir").mkdir()
+    (tree / "many").mkdir()
+    r = random.Random(23)
+    (tree / "hello.txt").write_bytes(b"hello\n")
+    (tree / "empty.txt").write_bytes(b"")
+    (tree / "a/random.bin").write_bytes(r.randbytes(1_000_000))
+    (tree / "a/b/text.txt").write_bytes(b"".join(b"line %d\n" % i for i in range(60_000)))
+    (tree / "a/b/c/\u00fcn\u00efcode name.txt").write_bytes("h\u00e9llo w\u00f6rld\n".encode())
+    for i in range(600):  # more than 256 entries (several directory headers) and a listing over 8 KB (an extended folder inode)
+        (tree / f"many/file-{i:03}.txt").write_bytes(b"file %d\n" % i)
+    with open(tree / "a/sparse.bin", "wb") as f:  # a hole of 15 blocks, then data
+        f.truncate(2_000_000)
+        f.seek(2_000_000)
+        f.write(b"tail\n")
+    os.symlink("../hello.txt", tree / "a/link")
+    os.link(tree / "hello.txt", tree / "a/hard.txt")
+    entries = []
+    for p in sorted(tree.rglob("*")):
+        rel = p.relative_to(tree).as_posix()
+        if p.is_symlink():
+            entries.append(f"{rel}|link|0|{os.readlink(p)}")
+        elif p.is_dir():
+            entries.append(f"{rel}|dir|0|")
+        else:
+            entries.append(f"{rel}|file|{p.stat().st_size}|")
+    images = []
+    def make(name, *args, compressor="gzip", specials=None):
+        subprocess.run([tool, str(tree), str(work / name), "-quiet", "-noappend", "-all-root", "-mkfs-time", "1700000000",
+                        "-all-time", "1700000000", *args], check=True, capture_output=True)
+        images.append({"file": name, "compressor": compressor, "specials": specials or {}})
+    for c in ["gzip", "xz", "lzma", "lzo", "lz4", "zstd"]:
+        make(f"{c}.sqfs", "-comp", c, compressor=c)
+    make("plain.sqfs", "-noI", "-noD", "-noF", "-noX")
+    make("nofrag-4k.sqfs", "-no-fragments", "-b", "4096")
+    make("bcj.sqfs", "-comp", "xz", "-Xbcj", "x86", compressor="xz")
+    make("big-zstd.sqfs", "-comp", "zstd", "-b", "1M", "-Xcompression-level", "19", compressor="zstd")
+    make("dev.sqfs", "-p", "dev d 755 root root", "-p", "dev/null c 666 root root 1 3", "-p", "dev/sda b 660 root root 8 0",
+         "-p", "dev/fifo i 644 root root f", "-p", "dev/sock i 644 root root s",
+         specials={"dev/null": "char device", "dev/sda": "block device", "dev/fifo": "fifo", "dev/sock": "socket"})
+    gz = (work / "gzip.sqfs").read_bytes()
+    elf = shutil.which("true")
+    if elf:
+        b = bytearray(Path(elf).read_bytes())
+        if b[:4] == b"\x7fELF" and b[4] == 2:
+            shoff, shentsize, shnum = struct.unpack_from("<Q", b, 40)[0], *struct.unpack_from("<HH", b, 58)
+            b = b[: shoff + shentsize * shnum]  # anything after the section headers isn't the program's
+            b[8:11] = b"AI\x02"
+            (work / "tool.AppImage").write_bytes(bytes(b) + gz)
+    (work / "cut.sqfs").write_bytes(gz[: len(gz) // 2])
+    v3 = bytearray(gz)
+    v3[28] = 3
+    (work / "v3.sqfs").write_bytes(v3)
+    (work / "be.sqfs").write_bytes(b"sqsh" + gz[4:])
+    badcomp = bytearray(gz)
+    badcomp[20] = 9
+    (work / "badcomp.sqfs").write_bytes(badcomp)
+    return {"images": images, "entries": entries, "appimage": (work / "tool.AppImage").exists()}
 
 
 def make_iso_fixtures(work: Path, src: Path) -> list:

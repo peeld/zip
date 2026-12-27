@@ -20,6 +20,8 @@ export const TASKS = {
   lz4: async (blob, args, onBytes) => (await import('./lz4.js')).lz4(blob, { ...args, onBytes }),
   /** A zip entry's compressed bytes; args { method, size, name } from the entry. */
   zip: async (blob, entry) => (await import('./zip.js')).decodeEntryData(blob, entry),
+  /** One file in a squashfs image; `blob` is the image, args the entry's `data` from readSquashfs. */
+  squashfs: async (blob, data) => (await import('./squashfs.js')).squashfsFile(blob, data),
   /** One 7z folder's whole output; `blob` is the .7z, args the folder from read7z. */
   '7z': async (blob, folder) => (await import('./7z.js')).folderStream(blob, folder),
   /** An image converted to another format; args { type, quality } for lib/image.js convertImage. */
