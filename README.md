@@ -112,6 +112,13 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | encode / decode (base32, ascii85, quoted-printable, URL) | yes | yes | yes |
 | hash (copy needs https or localhost) | yes | yes | yes |
 | convert (images) | yes | yes | 16.4+ (no WebP output) |
+| open / file | untested | yes | untested |
+| unxz / unzstd / bunzip2 / unlz4 / lz4 / unlzip | untested | yes | untested |
+| un7z / uniso / unsquashfs | untested | yes | untested |
+| brotli / unbrotli (the browser's own codec) | untested | yes | untested |
+| zlib / unzlib | untested | yes | untested |
+
+Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 
 ## Limits of lib/tar.js
 

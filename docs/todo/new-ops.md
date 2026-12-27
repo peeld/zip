@@ -150,6 +150,14 @@ Done: all of it (zlib last).
 | Command | Format | Work | Notes |
 |---|---|---|---|
 | `unrar` (stored only) | .rar v4/v5, store method | small–med | Parse headers to **list** any RAR and extract *stored* (uncompressed) entries. A useful stepping stone, but most real RARs are compressed. |
+| `uncompress` | .Z, .tar.Z (Unix compress) | small | LZW, ~100 lines; LSB-first codes and no early change, so not `lib/tiff.js`'s LZW. Old tarballs. Then `untar` / `uncpio` could read .tar.Z through `lib/decompress.js`. |
+| `unlzop` | .lzo (lzop) | small | The container (header, per-block sizes, Adler-32 / CRC-32 checks) around `lib/lzo.js`, which squashfs already uses. Some old kernels and initramfs. |
+| `unxar` | .xar, macOS .pkg | small–med | A zlib-compressed XML table of contents, then gzip / bzip2 / plain files: all the decoders exist. A .pkg's `Payload` is a gzip'd cpio (`uncpio`) or pbzx (xz chunks). |
+| `uncab` | .cab (Windows) | med | MSZIP is deflate per block (native); LZX (~600 lines) is the bigger part; Quantum is rare. |
+| `unlha` | .lzh / .lha | med | lh5 / lh6 / lh7 (~300 lines). Old (DOS, Amiga, Japanese) archives. |
+
+`file` already names .Z, lzop, xar and CAB, so the first four are the gaps
+it shows most often.
 
 ## Tier 3: WebAssembly / licensing
 
@@ -158,9 +166,10 @@ Done: all of it (zlib last).
   unRAR license allows extraction code but forbids using it to make a RAR
   *compressor*. **Creating RAR files: not doing it.** It's proprietary, and
   the only way is the paid `rar` tool.
-- **libarchive.wasm as a catch-all `open`:** one ~1 MB wasm that reads
-  rar, 7z (all codecs), cab, iso/udf, lha, xar, … A single `open` command
-  could replace many Tier 2 decoders. The CSP allows wasm now
+- **libarchive.wasm behind `open`:** one ~1 MB wasm that reads
+  rar, 7z (all codecs), cab, iso/udf, lha, xar, … `open` exists now (it
+  hands a file to the command that reads it), so libarchive could be the
+  reader it falls back to, in place of the Tier 2 decoders not yet written. The CSP allows wasm now
   (`core/wasm.js`). Still needs a library license check (libarchive is BSD; its bundled
   unrar code is under the unRAR license).
 - **Compressors:** xz, bzip2, 7z, zstd *encoding* all realistically

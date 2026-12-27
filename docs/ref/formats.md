@@ -75,8 +75,8 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
     allows a worker from one of our own URLs (which would get no CSP on Pages),
     so we never start one that way.
   - **What runs there:** only the jobs in `lib/tasks.js` (unxz, unzstd,
-    bunzip2, unlz4, lz4 compression, a zip entry for methods 12/14/93/95, a 7z folder, an image
-    conversion). A message names
+    bunzip2, unlz4, unlzip, lz4 compression, a zip entry for methods 12/14/93/95, a 7z folder,
+    one squashfs file, an image conversion). A message names
     a task; it never carries a module URL or code. `offload(task, blob, args)`
     returns a ReadableStream. The Blob is sent (cheap: no copy), chunks come
     back transferred, and the worker decodes one chunk ahead of the reader.
@@ -968,9 +968,27 @@ extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`) for a gzip (or xz, zstd, bzip2, lz4, lzip) whose first decompressed
 bytes are a tar / cpio header, `lzma` for a legacy .lzma header (see xz above), `uu`
 for text starting with a uuencode `begin` line, `iso` for an ISO 9660
-image (`CD001` at byte 32769), or `hex` for an xxd /
-hexdump -C dump. Used by
+image (`CD001` at byte 32769), `zlib` for zlib data that inflates, `svg` /
+`svgz`, or `hex` for an xxd / hexdump -C dump. Used by
 unbase64 for naming and by the shell for routing.
+
+## Describing files (`lib/fileinfo.js`)
+`describeFile(file, type?)` -> `{ type, text }`: what a file is in words,
+like file(1), for `file` and the line `open` prints. It starts from
+`sniffFile`, then reads the first 4 KB (plus what a format needs from
+elsewhere: a zip's central directory, an ISO's volume descriptor, an rpm's
+headers, an lzip's trailers, an AppImage's squashfs superblock) for details.
+Formats no op reads (ELF / PE / Mach-O, Java classes, fonts, SQLite, PSD,
+MIDI, video containers, OLE2, CAB, .Z, lzop, xar, PEM / PGP / SSH keys, …)
+are named from their own magic numbers there, not in `magic.js`: a new
+`sniffFile` type changes routing (an op with `sniff` stops taking a file by
+name once its type is known) and the names decoders give their output.
+Text is ASCII / UTF-8 / UTF-16 with a BOM, with its kind (a script's
+interpreter, HTML, XML, JSON that parses, a checksum list, mail, a diff)
+and CRLF line endings; anything else is `data`. A header that doesn't
+parse gives the format's plain name; it never throws for a readable file.
+How `file` and `open` use it:
+[../done/2026-12-26-file-and-open.md](../done/2026-12-26-file-and-open.md).
 
 ## Browser gotchas
 - Firefox's `new Response(stream).blob()` turns a stream error into a bare
