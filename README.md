@@ -15,7 +15,8 @@ a single .zip opens in `unzip` (type the password into its panel if the zip is e
 the command that reads it whatever is running, images to `convert` too; `open <name>` does that for a file on the list. `file`
 says what each file on the list is (`ELF 64-bit LSB pie executable, x86-64`, `PNG image, 640 × 480`, `Microsoft Word document (.docx)`) and which command opens it. To check a download, run `hash` and drop the file
 together with its `SHA256SUMS` (or paste the expected hash). To convert an
-image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PBM / PGM / PPM / PAM, SVG in;
+image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PBM / PGM / PPM / PAM, SVG, and
+OpenRaster / Krita for their merged image in;
 PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out), run
 `convert` first: a dropped image goes to `zip` otherwise. Commands with
 settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `lz4 -9`, `hash md5 sha1`), or type the

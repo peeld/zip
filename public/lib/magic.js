@@ -54,6 +54,25 @@ const BMP_HEADERS = [12, 16, 40, 52, 56, 64, 108, 124];
 const isBmp = (b) => b.length >= 18 && b[6] === 0 && b[7] === 0 && b[8] === 0 && b[9] === 0
   && b[16] === 0 && b[17] === 0 && BMP_HEADERS.includes(b[14] | (b[15] << 8));
 
+/**
+ * The media type a zip stores first, uncompressed, as an entry named
+ * "mimetype" (ODF, EPUB, OpenRaster, Krita), from its first bytes `b` (about
+ * 140 are enough); '' if it has none.
+ */
+export function zipMimetype(b) {
+  const u16 = (i) => b[i] | (b[i + 1] << 8);
+  if (b.length < 38 || u16(8) !== 0 || u16(26) !== 8 || String.fromCharCode(...b.subarray(30, 38)) !== 'mimetype') return '';
+  const at = 38 + u16(28);
+  const n = Math.min((b[18] | (b[19] << 8) | (b[20] << 16)) >>> 0, 100);
+  return String.fromCharCode(...b.subarray(at, at + n)).trim();
+}
+
+// Zips that are images: each holds its flattened picture as mergedimage.png (lib/image.js).
+const ZIP_IMAGES = { 'image/openraster': 'ora', 'application/x-krita': 'kra' };
+
+/** 'ora' (OpenRaster) or 'kra' (Krita) for the first bytes of a zip that is one, else null. */
+export const zipImageType = (b) => ZIP_IMAGES[zipMimetype(b)] || null;
+
 /** { ext, mime } for bytes that start with a known magic number, else null. Give it at least 262 bytes for tar. */
 export function sniffType(b) {
   for (const [ext, mime, at, sig] of TYPES) {
@@ -101,6 +120,7 @@ export function isSvg(b) {
 
 /**
  * Content type of a file for routing: sniffType's ext ('zip', 'gz', 'png', …),
+ * 'ora' / 'kra' for an OpenRaster / Krita image (a zip that says so first),
  * 'iso' for an ISO 9660 image (read at byte 32769), 'uu' for text that starts with a uuencode `begin` line, 'hex' for an
  * xxd or hexdump -C dump, 'svg' for an SVG document (and 'svgz' gzipped), 'zlib' for zlib
  * data that inflates (a git object, a .zz),
@@ -127,6 +147,7 @@ export async function sniffFile(file) {
     const text = String.fromCharCode.apply(null, head);
     return UU.test(text) ? 'uu' : HEX.test(text) ? 'hex' : null;
   }
+  if (t.ext === 'zip') return zipImageType(head) || 'zip';
   if (!['gz', 'xz', 'zst', 'bz2', 'lz4', 'lz'].includes(t.ext)) return t.ext;
   // Look inside: a .tar.gz / .cpio.xz opens as an archive.
   const inner = new Uint8Array(HEAD);

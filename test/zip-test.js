@@ -1726,6 +1726,29 @@ async function run() {
     try { await convertImage(await img('tif-jp2.tif')); } catch (e) { jp2 = e.message; }
     check(jp2 === "can't decode this TIFF: JPEG 2000 isn't read", `convertImage: a TIFF it can't decode (${jp2})`);
 
+    // OpenRaster / Krita: zips of layers, read for their mergedimage.png.
+    const ora = await info('layers.ora'), kra = await info('art.kra');
+    check(fmt(ora) === 'ora 40x24 alpha d8 o1 []' && ora.label === 'OpenRaster' && ora.layers === 3
+      && fmt(kra) === 'kra 64x48 d8 o1 []' && kra.label === 'Krita' && kra.layers === 2,
+      `imageInfo: OpenRaster and Krita, from the merged image; layers counted, not groups (${fmt(ora)} ${ora.layers}, ${fmt(kra)} ${kra.layers})`);
+    const oraNotes = imageNotes(ora, 'png').join('; ');
+    check(oraNotes === 'the merged image only: 3 layers not kept; lossless', `imageNotes: OpenRaster (${oraNotes})`);
+    let old = '';
+    try { await info('old.ora'); } catch (e) { old = e.message; }
+    check(old === "this OpenRaster file has no merged image (mergedimage.png, required since OpenRaster 0.0.5), and convert doesn't combine layers itself",
+      `imageInfo: an OpenRaster file without a merged image says why (${old})`);
+    old = '';
+    try { await convertImage(await img('old.ora')); } catch (e) { old = e.message; }
+    check(old.startsWith('this OpenRaster file has no merged image'), `convertImage: an OpenRaster file without a merged image (${old})`);
+    const layeredTypes = [];
+    for (const n of ['layers.ora', 'old.ora', 'art.kra']) layeredTypes.push(await sniffFile(await img(n)));
+    check(layeredTypes.join() === 'ora,ora,kra' && await sniffFile(await fx2('python.zip')) === 'zip',
+      `sniffFile: OpenRaster and Krita by their mimetype entry, other zips stay zip (${layeredTypes})`);
+    const layeredText = [];
+    for (const n of ['layers.ora', 'art.kra', 'old.ora']) layeredText.push((await describeFile(await img(n))).text);
+    check(layeredText[0] === 'OpenRaster image, 40 × 24, with alpha, 3 layers' && layeredText[1] === 'Krita image, 64 × 48, 2 layers'
+      && layeredText[2] === 'OpenRaster image', `describeFile: OpenRaster and Krita (${layeredText.join(' | ')})`);
+
     const jobs = offloadStats.jobs;
     const conversions = [
       ['opaque.png', 'bmp', 'opaque.bmp'], ['opaque.bmp', 'png', 'opaque-from-bmp.png'], ['photo.webp', 'png', 'photo.png'],
@@ -1748,6 +1771,8 @@ async function run() {
       ...TIFS.map((n) => [n, 'png', `from-${n.replace('.tif', '')}.png`]),
       ['opaque.png', 'tiff', 'opaque.tif'], ['alpha.qoi', 'tiff', 'alpha-qoi.tif'], ['tif-lzw.tif', 'tiff', 'tif-again.tif'],
       ['alpha.png', 'tiff', 'alpha-bg.tif', { background: '#000080' }],
+      // OpenRaster / Krita: the merged image.
+      ['layers.ora', 'png', 'from-ora.png'], ['art.kra', 'png', 'from-kra.png'], ['art.kra', 'jpeg', 'from-kra.jpg'],
     ];
     for (const [src, type, out, more] of conversions) {
       try {
@@ -1778,6 +1803,9 @@ async function run() {
     await showImg('scan.tif', await img('tif-lzw.tif'));
     check(v.mode === 'image' && v.image.naturalWidth === 64 && v.el.textContent.includes('TIFF, 64 × 48'),
       `viewer: a TIFF is converted to show it (${v.el.textContent.slice(0, 80)})`);
+    await showImg('layers.ora', await img('layers.ora'));
+    check(v.mode === 'image' && v.image.naturalWidth === 40 && v.el.textContent.includes('OpenRaster, 40 × 24'),
+      `viewer: an OpenRaster file shows its merged image (${v.el.textContent.slice(0, 80)})`);
     await showImg('icons.ico', await img('icons.ico'));
     check(v.mode === 'image' && v.image.classList.contains('tiny'), 'viewer: a 48 x 48 icon is shown bigger');
     const svg = new Blob(['<?xml version="1.0"?>\n<!-- c -->\n<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">'
@@ -1897,6 +1925,10 @@ async function run() {
     check(opener('a.zip') === 'unzip' && opener('a.dat', 'tar.gz') === 'untar' && opener('a.gz', 'gz') === 'gunzip'
       && opener('x.b64', null) === 'unbase64' && opener('a.br') === 'unbrotli' && opener('a.b32') === 'decode',
       'openerFor: the reader, by content or by name');
+    check(opener('art.kra', 'kra') === 'convert' && opener('x.ora', 'ora') === 'convert' && opener('x.ora', null) === 'convert'
+      && pickOp(OPS, [f('x.ora')], null, ['ora'])?.id === 'zip' && pickOp(OPS, [f('x.ora')], 'unzip', ['ora'])?.id === 'unzip'
+      && pickOp(OPS, [f('x.kra')], 'convert', ['kra'])?.id === 'convert' && pickOp(OPS, [f('x.png')], 'unzip', ['png'])?.id === 'zip',
+      'openerFor / pickOp: OpenRaster and Krita go to convert, or to unzip while it runs');
     check(opener('p.dat', 'png') === 'convert' && opener('fav.ico', null) === 'convert' && opener('a.svgz', 'svgz') === 'gunzip',
       'openerFor: an image goes to convert (which pickOp only gives it while running)');
     check(opener('notes.txt', null) === null && opener('a.pdf', 'pdf') === null && opener('x.zip', 'png') === 'convert'
@@ -2318,7 +2350,7 @@ async function run() {
           css.remove();
         }
         check(cutMiddle('IMG_20231224_183012.jpg', 17) === 'IMG_20…183012.jpg' && cutMiddle('a.png', 17) === 'a.png'
-          && isImageName('x/Y.JPEG') && isImageName('a.svg') && !isImageName('a.svgz') && !isImageName('a.txt'), 'grid: cutMiddle, isImageName');
+          && isImageName('x/Y.JPEG') && isImageName('a.svg') && isImageName('art.KRA') && !isImageName('a.svgz') && !isImageName('a.txt'), 'grid: cutMiddle, isImageName');
       }
       if (op.id === 'untar') {
         await api.addFiles([{ path: 'pax.tar.gz', file: new File([await fx2('pax.tar.gz')], 'pax.tar.gz') }]);

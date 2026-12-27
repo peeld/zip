@@ -840,6 +840,20 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   strips, the IFD at the end. The LZW encoder follows libtiff: widen when the
   next code passes `2^width - 1`, clear at 4094, and count the decoder's
   extra entry before the end code. ~0.6 s each way for 12 megapixels in Node.
+- **OpenRaster (.ora) and Krita (.kra)** are zips of layers that also hold
+  the flattened picture as `mergedimage.png` (required since OpenRaster
+  0.0.5; Krita writes one too). `sniffFile` and `sniffImage` know them by
+  their first entry, `mimetype`, stored (`image/openraster`,
+  `application/x-krita`: `zipMimetype` / `zipImageType` in `lib/magic.js`).
+  `layeredParts` (`lib/image.js`) reads the zip's directory with
+  `lib/zip.js` (in the worker too); `load` decodes the merged PNG and
+  `imageInfo` takes its size, alpha and depth from its header, plus `layers`:
+  the `<layer>` elements in `stack.xml` / `maindoc.xml`, not counting Krita
+  group layers. `imageNotes` says only the merged image is kept. No merged
+  image: refused with the reason, since combining layers (blend modes, Krita's
+  tiled layer format) isn't done. They route to `convert` (`open` too); a
+  running `unzip` still takes one (the registry's `input.running`), to list
+  its layers as files.
 - **`imageInfo(blob)`** reads the first 1 MB, without decoding: format,
   displayed size (JPEG: after EXIF orientation), whether it can hold alpha,
   animation (APNG `acTL`, a second GIF image, the WebP VP8X flag, AVIF
@@ -977,7 +991,8 @@ extension. `sniffFile(file)` is the routing type: sniffType's ext,
 bytes are a tar / cpio header, `lzma` for a legacy .lzma header (see xz above), `uu`
 for text starting with a uuencode `begin` line, `iso` for an ISO 9660
 image (`CD001` at byte 32769), `zlib` for zlib data that inflates, `svg` /
-`svgz`, or `hex` for an xxd / hexdump -C dump. Used by
+`svgz`, `ora` / `kra` for a zip that's an OpenRaster / Krita image (its
+`mimetype` entry), or `hex` for an xxd / hexdump -C dump. Used by
 unbase64 for naming and by the shell for routing.
 
 ## Describing files (`lib/fileinfo.js`)

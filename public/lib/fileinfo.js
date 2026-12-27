@@ -11,7 +11,7 @@
 // from elsewhere: a zip's central directory, an ISO's volume descriptor, an
 // rpm's headers, the start of a compressed stream.
 
-import { sniffFile, sniffType } from './magic.js';
+import { sniffFile, sniffType, zipMimetype } from './magic.js';
 
 const HEAD = 4096;
 
@@ -53,9 +53,10 @@ const NAMES = {
   wasm: 'WebAssembly module', mp3: 'MP3 audio', ogg: 'Ogg data', flac: 'FLAC audio', wav: 'WAVE audio',
   mp4: 'ISO media (MP4)', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
   zlib: 'zlib compressed data', squashfs: 'squashfs filesystem', appimage: 'AppImage', uu: 'uuencoded text', hex: 'hex dump', svg: 'SVG image', svgz: 'SVG image, gzip-compressed',
+  ora: 'OpenRaster image', kra: 'Krita image',
 };
 const COMPRESSED = { gz: 'gzip', xz: 'xz', zst: 'zstd', bz2: 'bzip2', lz4: 'lz4', lz: 'lzip' };
-const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz']);
+const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra']);
 
 async function byType(file, b, type) {
   const [inner, outer] = type.split('.');
@@ -116,6 +117,7 @@ async function image(file) {
   if (i.animated) parts.push('animated');
   if (i.pages > 1) parts.push(`${i.pages} pages`);
   if (i.sizes > 1) parts.push(`${i.sizes} sizes`);
+  if (i.layers != null) parts.push(`${i.layers} layer${i.layers === 1 ? '' : 's'}`);
   if (i.raw) parts.push('camera raw');
   if (i.script) parts.push('has scripts');
   if (i.meta?.length) parts.push(i.meta.join(', '));
@@ -126,9 +128,7 @@ async function image(file) {
 async function zip(file, b) {
   // ODF and EPUB store their media type first, uncompressed, as "mimetype".
   let kind = 'Zip archive';
-  const first = le16(b, 26), extra = le16(b, 28);
-  const mime = latin1(b.subarray(30, 38)) === 'mimetype' && le16(b, 8) === 0 && first === 8
-    ? latin1(b.subarray(38 + extra, 38 + extra + Math.min(le32(b, 18), 100))) : '';
+  const mime = zipMimetype(b);
   if (mime === 'application/epub+zip') kind = 'EPUB document';
   else if (mime.startsWith('application/vnd.oasis.opendocument.')) kind = `OpenDocument ${mime.slice(35).split('-')[0]}`;
   const { readZip } = await import('./zip.js');

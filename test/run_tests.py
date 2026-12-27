@@ -1944,8 +1944,44 @@ def make_image_fixtures(work: Path) -> bool:
     checker.putdata([255 * ((x + y) % 2) for y in range(300) for x in range(300)])
     checker.convert("RGB").save(d / "checker.png")
     make_tiff_fixtures(d, icc, exif)
+    make_layered_fixtures(d)
     make_sheet_fixtures(work, d)
     return True
+
+
+def make_layered_fixtures(d: Path):
+    """img/layers.ora, img/old.ora (no merged image) and img/art.kra: zips of layers with their flattened
+    picture as mergedimage.png (lib/image.js layeredParts). The layers are solid colours, so a conversion
+    that used one instead of the merged image shows."""
+    def png(im):
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def layered(path, mime, files):
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(zipfile.ZipInfo("mimetype"), mime, compress_type=zipfile.ZIP_STORED)  # first and stored, as the specs say
+            for n, b in files.items():
+                z.writestr(n, b)
+
+    solid = lambda c: png(Image.new("RGBA", (40, 24), c))
+    # OpenRaster by the spec: a group (nested <stack>) of two layers and one more, one of them hidden.
+    stack = ('<?xml version="1.0" encoding="UTF-8"?>\n<image version="0.0.5" w="40" h="24"><stack>'
+             '<stack name="Group"><layer name="Ink" src="data/ink.png" x="0" y="0"/>'
+             '<layer name="Wash" src="data/wash.png" opacity="0.5" visibility="hidden"/></stack>'
+             '<layer name="Paper" src="data/paper.png" composite-op="svg:src-over"/></stack></image>')
+    ora = {"stack.xml": stack, "data/ink.png": solid((255, 0, 0, 255)), "data/wash.png": solid((0, 255, 0, 128)),
+           "data/paper.png": solid((255, 255, 255, 255)), "Thumbnails/thumbnail.png": solid((0, 0, 255, 255))}
+    layered(d / "layers.ora", "image/openraster", {**ora, "mergedimage.png": png(alpha_pattern(40, 24))})
+    layered(d / "old.ora", "image/openraster", ora)
+    # Krita: maindoc.xml lists layers as <layer> elements; a group layer holds its own <layers>.
+    maindoc = ('<?xml version="1.0" encoding="UTF-8"?>\n<DOC><IMAGE width="64" height="48" mime="application/x-kra"><layers>'
+               '<layer name="Sketch" nodetype="paintlayer" filename="layer2"/>'
+               '<layer name="Group" nodetype="grouplayer" filename="layer3"><layers>'
+               '<layer name="Colour" nodetype="paintlayer" filename="layer4"/></layers></layer>'
+               '</layers></IMAGE></DOC>')
+    layered(d / "art.kra", "application/x-krita", {"maindoc.xml": maindoc, "layers/layer2": b"not a png", "layers/layer4": b"not a png",
+                                                    "preview.png": solid((0, 0, 255, 255)), "mergedimage.png": png(pattern(64, 48))})
 
 
 def make_sheet_fixtures(work: Path, d: Path):
@@ -2148,6 +2184,18 @@ def verify_images(work: Path, results: list):
               + (f" (pixel {bad[0]}: {got[bad[0]]} vs {exp[bad[0]]})" if bad else ""))
 
     verify_tiffs(out, src, load, check)
+    # OpenRaster and Krita: their merged image, not a layer.
+    if im := load("from-ora.png", "PNG", (40, 24)):
+        got, exp = list(im.convert("RGBA").getdata()), ap
+        alpha_ok = all(a[3] == b[3] for a, b in zip(got, exp))
+        off = max((abs(x - y) for p, q in zip(got, exp) if q[3] > 50 for x, y in zip(p, q)), default=0)
+        check(alpha_ok and off <= 5, f"convert: an OpenRaster file -> its merged image as PNG (alpha exact: {alpha_ok}, colour off by {off} where alpha > 50)")
+    if im := load("from-kra.png", "PNG", (64, 48)):
+        check(list(im.convert("RGB").getdata()) == list(pattern(64, 48).getdata()), "convert: a Krita file -> its merged image as PNG, exactly")
+    if im := load("from-kra.jpg", "JPEG", (64, 48)):
+        got, exp = list(im.getdata()), list(pattern(64, 48).getdata())
+        err = sum(abs(a - b) for p, q in zip(got, exp) for a, b in zip(p, q)) / len(exp) / 3
+        check(err < 4, f"convert: a Krita file -> JPEG (off by {err:.2f} a channel)")
 
 
 def verify_tiffs(out: Path, src: Path, load, check):

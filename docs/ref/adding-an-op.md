@@ -174,9 +174,11 @@ Rules:
    `title` is a longer name ("Uppercase text"), shown by `help <cmd>`. The
    registry test requires `title`, `description` and a known `group`.
 
-   `input` (`{ accept, sniff, multiple, folders }`, `accept` in `<input accept>`
+   `input` (`{ accept, sniff, running, multiple, folders }`, `accept` in `<input accept>`
    syntax) says which files the op takes. `sniff` lists content types from
-   `lib/magic.js` `sniffFile` (`['zip']`); a recognised type beats the name. Leave it out if the op takes no
+   `lib/magic.js` `sniffFile` (`['zip']`); a recognised type beats the name. `running` lists
+   more types it takes only while it's the running command (`unzip`: an
+   OpenRaster / Krita image, which otherwise goes to `convert`). Leave it out if the op takes no
    files. Dropped files go to the running op if it accepts them, otherwise to
    the first op in the registry that does. So list specific ops (`.zip` only)
    before catch-alls (`zip` takes anything). An op listed after a catch-all

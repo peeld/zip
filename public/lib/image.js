@@ -15,8 +15,12 @@
 // SVG (and gzipped .svgz) is read here for its size (svgSize) and resized
 // to the output size (sizedSvg), but drawn on the page by the op through <img>:
 // a worker has no <img>, and createImageBitmap won't take an SVG Blob everywhere.
+//
+// OpenRaster (.ora) and Krita (.kra) files are zips of layers that also hold
+// the flattened picture as mergedimage.png: that PNG is what's read
+// (layeredParts). The layers themselves are left alone.
 
-import { sniffType, isSvg } from './magic.js';
+import { sniffType, isSvg, zipImageType } from './magic.js';
 import { READERS, WRITERS, pnmHeader, tgaHeader } from './imagefmt.js';
 
 /**
@@ -139,11 +143,15 @@ async function decode(blob) {
  * The decoded image: { width, height, bitmap } from the browser, or
  * { width, height, pixels } (RGBA) from a reader in lib/imagefmt.js (QOI, PNM, TGA) or lib/tiff.js.
  */
-async function load(blob) {
+async function load(blob, inner = false) {
   // 64 KB: room for a PNM header with long comments.
   const head = new Uint8Array(await blob.slice(0, 1 << 16).arrayBuffer());
   if (isSvg(head) || isGzip(head)) throw new Error("an SVG has to be drawn on the page first (ops/convert does): it can't be decoded here");
   const format = await sniffImage(blob, head);
+  if (LAYERED.has(format)) {
+    if (inner) throw new Error("can't decode this image: its merged image is another layered file");
+    return load(await (await layeredParts(blob, format)).merged(), true);
+  }
   if (format === 'qoi' || format === 'pnm' || format === 'tga') {
     return READERS[format](new Uint8Array(await blob.arrayBuffer()), checkSize);
   }
@@ -495,7 +503,10 @@ function svgInfo(text, info) {
 
 const HEAD = 1 << 20; // header bytes read by imageInfo
 
-const LABELS = { png: 'PNG', jpg: 'JPEG', gif: 'GIF', webp: 'WebP', bmp: 'BMP', avif: 'AVIF', ico: 'ICO', tif: 'TIFF', qoi: 'QOI', pnm: 'PNM', tga: 'TGA', svg: 'SVG' };
+const LABELS = { png: 'PNG', jpg: 'JPEG', gif: 'GIF', webp: 'WebP', bmp: 'BMP', avif: 'AVIF', ico: 'ICO', tif: 'TIFF', qoi: 'QOI', pnm: 'PNM', tga: 'TGA', svg: 'SVG',
+  ora: 'OpenRaster', kra: 'Krita' };
+// Zips of layers with a flattened copy (mergedimage.png): see layeredParts.
+const LAYERED = new Set(['ora', 'kra']);
 
 const str = (b, at, n) => String.fromCharCode(...b.subarray(at, at + n));
 const be16 = (b, i) => (b[i] << 8) | b[i + 1];
@@ -512,13 +523,15 @@ function isIco(b) {
 }
 
 /**
- * Which image format a file is ('png', 'jpg', …, 'ico', 'qoi', 'pnm', 'tga'), from
+ * Which image format a file is ('png', 'jpg', …, 'ico', 'qoi', 'pnm', 'tga', 'ora', 'kra'), from
  * its first bytes `b`, or null. ICO, PNM and TGA have no real magic number,
  * so they're checked here rather than in sniffType; a TGA also needs its
- * TGA 2.0 footer or a .tga name.
+ * TGA 2.0 footer or a .tga name. OpenRaster and Krita are zips whose first
+ * entry says so (magic.js zipImageType).
  */
 export async function sniffImage(blob, b) {
   const t = sniffType(b)?.ext;
+  if (t === 'zip') return zipImageType(b);
   if (t) return LABELS[t] ? t : null;
   if (isIco(b)) return 'ico';
   try {
@@ -541,7 +554,7 @@ const SHOWN = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'im
 /**
  * Whether the viewer can show these first bytes of `name` as an image:
  * { format, label, mime (to give the blob: URL), convert (true: to PNG first,
- * for TGA / QOI / PNM) }, or null.
+ * for TGA / QOI / PNM / TIFF, and OpenRaster / Krita for their merged image) }, or null.
  */
 export async function previewType(b, name = '') {
   if (isSvg(b)) return { format: 'svg', label: 'SVG', mime: 'image/svg+xml', convert: false };
@@ -562,7 +575,10 @@ export async function previewType(b, name = '') {
  * A TIFF also has pages, compression ('LZW', …) and raw (a camera raw
  * file); its label is 'TIFF' or 'BigTIFF'. An SVG also has vector, sizeFrom (svgSize's `from`), script, external
  * (links to other files), gzipped (.svgz); its size is read from the first 1 MB.
- * Throws if it isn't an image format this reads (or a TIFF it can't decode).
+ * OpenRaster and Krita ('ora', 'kra') give their merged image's size, alpha and
+ * depth, and layers (how many; null if the layer list couldn't be read).
+ * Throws if it isn't an image format this reads (or a TIFF it can't decode,
+ * or a layered file without a merged image).
  */
 export async function imageInfo(blob) {
   const b = new Uint8Array(await blob.slice(0, HEAD).arrayBuffer());
@@ -576,6 +592,7 @@ export async function imageInfo(blob) {
   }
   const format = await sniffImage(blob, b);
   if (format === 'tif') return tiffImageInfo(blob, info(format));
+  if (LAYERED.has(format)) return layeredInfo(blob, info(format));
   const parse = PARSERS[format];
   if (!parse) throw new Error('not an image this can convert (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PNM or SVG)');
   const i = info(format);
@@ -622,6 +639,59 @@ function readExif(b, at, end, info) {
     // GPSVersionID alone isn't a location.
     if (t.tag === 0x8825 && ifd(t.long).some((g) => g.tag !== 0)) info.meta.push('GPS location');
   }
+}
+
+// ------------------------------------------------------------------ OpenRaster, Krita
+
+/** The most of a layer list (ORA stack.xml, Krita maindoc.xml) read to count its layers. */
+const LAYER_LIST_MAX = 8 << 20;
+
+/**
+ * An OpenRaster or Krita file's parts: { merged() (mergedimage.png as a Blob),
+ * peek(n) (its first n bytes), layers (how many; null if unknown) }. Throws
+ * if it's a zip that can't be read, or has no merged image. Works in a worker.
+ */
+async function layeredParts(blob, format) {
+  const { readZip, entryBlob, peekEntry } = await import('./zip.js');
+  const label = LABELS[format];
+  let entries;
+  try {
+    entries = await readZip(blob);
+  } catch {
+    throw new Error(`can't read this ${label} file: it's a damaged or cut-off zip`);
+  }
+  const merged = entries.find((e) => e.name === 'mergedimage.png');
+  if (!merged) {
+    throw new Error(`this ${label} file has no merged image (mergedimage.png${format === 'ora' ? ', required since OpenRaster 0.0.5' : ''}), `
+      + "and convert doesn't combine layers itself");
+  }
+  // Layers in ORA's stack.xml and Krita's maindoc.xml are <layer> elements (<stack>: an ORA group;
+  // a Krita group is a <layer nodetype="grouplayer">, not counted).
+  const list = entries.find((e) => e.name === (format === 'ora' ? 'stack.xml' : 'maindoc.xml'));
+  let layers = null;
+  if (list && list.size <= LAYER_LIST_MAX) {
+    try {
+      const xml = await (await entryBlob(blob, list)).text();
+      layers = [...xml.matchAll(/<layer[\s/>][^>]*/g)].filter((m) => !/nodetype\s*=\s*["']grouplayer["']/.test(m[0])).length;
+    } catch {
+      // An encrypted or damaged list: the merged image may still read.
+    }
+  }
+  return { merged: () => entryBlob(blob, merged), peek: (n) => peekEntry(blob, merged, n), layers };
+}
+
+/** imageInfo for an OpenRaster or Krita file: its merged image's PNG header, and how many layers. */
+async function layeredInfo(blob, i) {
+  const parts = await layeredParts(blob, i.format);
+  const png = await parts.peek(HEAD);
+  if (sniffType(png)?.ext !== 'png') throw new Error(`this ${i.label} file's mergedimage.png isn't a PNG`);
+  const m = { meta: [] };
+  try {
+    PARSERS.png(png, m);
+  } catch {
+    // A cut-off header: the decoder has the last word.
+  }
+  return Object.assign(i, { width: m.width ?? null, height: m.height ?? null, alpha: !!m.alpha, depth: m.depth || 8, layers: parts.layers });
 }
 
 const PARSERS = {
@@ -834,6 +904,10 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
     if (info.width !== info.height) notes.push('padded to a square');
   }
   if (info.animated) notes.push('only the first frame is kept');
+  if (LAYERED.has(info.format)) {
+    notes.push(info.layers == null ? 'the merged image only: layers not kept'
+      : `the merged image only: ${info.layers} layer${info.layers === 1 ? '' : 's'} not kept`);
+  }
   if (info.pages > 1) notes.push(`${info.pages >= 1000 ? '1000 or more' : info.pages} pages: only the first is kept`);
   if (info.raw) notes.push('a camera raw file: only its preview image (the first in the file) is read');
   if (info.sizes > 1) notes.push(out.id === 'ico' ? `made again from the largest of its ${info.sizes} sizes` : `${info.sizes} icon sizes: only one is kept`);

@@ -11,10 +11,12 @@ wanted
 [../done/2026-11-24-gif-writing.md](../done/2026-11-24-gif-writing.md);
 how it works: [../ref/formats.md](../ref/formats.md), "Images"). The later
 phases below are open. Under way: **phase 7, frames, layers and contact
-sheets**. Its first step, a thumbnail grid in every archive listing, is done
-([../done/2026-12-26-contact-sheet.md](../done/2026-12-26-contact-sheet.md));
-next are ORA / KRA / PSD merged images and the frame reader (animated GIF /
-APNG / WebP, TIFF pages). See below.
+sheets**. Its first steps are done: a thumbnail grid in every archive listing
+([../done/2026-12-26-contact-sheet.md](../done/2026-12-26-contact-sheet.md)),
+and OpenRaster / Krita merged images in `convert`
+([../done/2026-12-27-ora-kra.md](../done/2026-12-27-ora-kra.md)); next are
+the PSD flattened image and the frame reader (animated GIF / APNG / WebP,
+TIFF pages). See below.
 
 The rule it relies on was relaxed for it: images (SVG included) may be
 decoded through `<img>` from a `blob:` URL or with `createImageBitmap`, never
@@ -195,9 +197,9 @@ Formats, each its own small module:
   with `stack.xml` (layer names, x / y, opacity, `visibility`,
   `composite-op`, nested `<stack>` = groups), the layer PNGs and
   `mergedimage.png` (required since ORA 0.0.5). Read with `lib/zip.js`; the
-  merged image is what `convert` takes. Nearly free.
+  merged image is what `convert` takes (done). Left: the layers in `frames`.
 - **Krita (.kra):** also a zip with `mergedimage.png` (and
-  `preview.png`), so `convert` is free. Its layers are in Krita's own tiled
+  `preview.png`); `convert` takes the merged image (done). Its layers are in Krita's own tiled
   format (`maindoc.xml` + `layers/*`): layers later, if anyone asks.
 - **PSD / PSB:** the image data section at the end is the flattened image
   (raw or PackBits RLE, planar, 8/16/32-bit, RGB / grey / CMYK / indexed /
@@ -389,7 +391,8 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
 
 1. ~~Grid view in `archiveOp` with lazy thumbnails~~: done
    ([../done/2026-12-26-contact-sheet.md](../done/2026-12-26-contact-sheet.md)).
-2. ORA / KRA merged image in `convert` (nearly free: `lib/zip.js`).
+2. ~~ORA / KRA merged image in `convert`~~: done
+   ([../done/2026-12-27-ora-kra.md](../done/2026-12-27-ora-kra.md)).
 3. PSD flattened image in `convert`, then PSD layers in `frames`.
 4. The frame reader for GIF / APNG / WebP (and TIFF pages, ICO sizes):
    `frames`, `convert -f`, labels in the grid, the viewer's stepper.

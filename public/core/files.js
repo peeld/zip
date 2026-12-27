@@ -62,13 +62,14 @@ export function dropZone(zone, handler) {
  * `types` (optional, one per file) is each file's content type from sniffFile ('zip', 'tar.gz', …)
  * or null. When an op has `sniff` and a file's type is known, the type decides; `accept`
  * (the name) is only the fallback for content no magic number identifies.
+ * `running`: the op is the one running, so its `input.running` types count too.
  */
-export function acceptsFiles(input, files, types = []) {
+export function acceptsFiles(input, files, types = [], running = false) {
   if (!input || !files.length) return false;
   if (files.length > 1 && !input.multiple) return false;
   const tokens = (input.accept || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
   return files.every(({ file }, i) => {
-    if (input.sniff && types[i]) return input.sniff.includes(types[i]);
+    if (input.sniff && types[i]) return input.sniff.includes(types[i]) || (running && !!input.running?.includes(types[i]));
     return !tokens.length || tokens.some((t) =>
       t.startsWith('.') ? file.name.toLowerCase().endsWith(t)
         : t.endsWith('/*') ? (file.type || '').startsWith(t.slice(0, -1))
@@ -79,7 +80,7 @@ export function acceptsFiles(input, files, types = []) {
 /** Which op gets dropped files: the running one if it takes them, else the first in the registry that does. */
 export function pickOp(ops, files, currentId, types = []) {
   const cur = ops.find((o) => o.id === currentId);
-  if (cur && acceptsFiles(cur.input, files, types)) return cur;
+  if (cur && acceptsFiles(cur.input, files, types, true)) return cur;
   return ops.find((o) => acceptsFiles(o.input, files, types)) || null;
 }
 

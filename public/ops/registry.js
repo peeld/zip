@@ -6,10 +6,11 @@
 // command is run.
 //
 // `input` says which files the op takes from the drop zone at the top of the
-// page ({ accept, sniff, multiple, folders }; accept uses <input accept> syntax).
+// page ({ accept, sniff, running, multiple, folders }; accept uses <input accept> syntax).
 // `sniff` lists content types (lib/magic.js sniffFile: 'zip', 'gz', 'tar.gz', …)
 // the op takes: a dropped file whose content is recognised goes by that, and
-// `accept` (the file name) is the fallback when it isn't.
+// `accept` (the file name) is the fallback when it isn't. `running` (optional)
+// lists more content types the op takes only while it's the one running.
 // Dropped files go to the running op if it takes them, otherwise to the first
 // op in this list that does, so put specific ops (unzip: .zip only) before
 // catch-alls (zip: anything).
@@ -45,7 +46,8 @@ export const GROUPS = { general: 'any file', archive: 'archives', compress: 'com
 
 export const OPS = [
   { id: 'unzip', group: 'archive', title: 'Open a zip', description: 'View the files in a zip archive and extract them.',
-    input: { accept: '.zip,application/zip', sniff: ['zip'] } },
+    // An OpenRaster / Krita image is a zip too: convert reads it, unzip only while running.
+    input: { accept: '.zip,application/zip', sniff: ['zip'], running: ['ora', 'kra'] } },
   // untar / uncpio before gunzip / unxz / unzstd / bunzip2 / unlz4 / unlzip, so a .tar.gz / .cpio.xz opens as an archive.
   // The decompressors still take one while they're the running command.
   { id: 'untar', group: 'archive', title: 'Open a tar', description: 'View the files in a .tar, .tar.gz, .tar.xz, .tar.zst, .tar.bz2, .tar.lz4 or .tar.lz and extract them.',
@@ -134,11 +136,12 @@ export const OPS = [
   { id: 'encode', group: 'encode', title: 'Encode as text', description: 'Encode one file as base32, ascii85, quoted-printable or URL-encoded text.',
     input: {}, options: [textFormat('the text format')], aliases: { base32: 'base32', base32hex: 'base32hex', ascii85: 'ascii85' } },
   // Takes images, but only while it's the running command: a dropped image still goes to zip.
-  { id: 'convert', group: 'image', title: 'Convert an image', description: 'Convert an image (SVG, TIFF too) to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM.',
-    input: { accept: '.png,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.avif,.qoi,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.svg,.svgz,.tif,.tiff,'
+  { id: 'convert', group: 'image', title: 'Convert an image', description: 'Convert an image (SVG, TIFF, OpenRaster, Krita too) to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM.',
+    input: { accept: '.png,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.avif,.qoi,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.svg,.svgz,.tif,.tiff,.ora,.kra,'
       + 'image/png,image/jpeg,image/gif,image/webp,image/bmp,image/x-icon,image/vnd.microsoft.icon,image/avif,image/qoi,image/x-tga,'
-      + 'image/x-portable-bitmap,image/x-portable-graymap,image/x-portable-pixmap,image/x-portable-anymap,image/svg+xml,image/tiff',
-      sniff: ['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz'] },
+      + 'image/x-portable-bitmap,image/x-portable-graymap,image/x-portable-pixmap,image/x-portable-anymap,image/svg+xml,image/tiff,'
+      + 'image/openraster,application/x-krita',
+      sniff: ['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra'] },
     options: [
       { name: 'to', positional: true, type: 'choice', default: 'png', help: 'the format to write',
         values: [['png', 'PNG'], ['jpeg', 'JPEG'], ['webp', 'WebP'], ['gif', 'GIF'], ['ico', 'ICO'], ['bmp', 'BMP'], ['tiff', 'TIFF'], ['tga', 'TGA'], ['qoi', 'QOI'], ['ppm', 'PPM']],
