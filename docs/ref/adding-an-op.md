@@ -57,10 +57,12 @@ public/
     imagefmt.js                   READERS (QOI, PNM, TGA), WRITERS (GIF, BMP, TGA, QOI, PPM), medianCut: RGBA pixels, no canvas
     tiff.js                       readTiff, tiffInfo, writeTiff, isTiff (TIFF / BigTIFF; loaded by image.js only for a TIFF)
     ccitt.js                      ccitt (fax G3 / G4 / RLE decoding, for tiff.js)
+    psd.js                        readPsd, psdInfo (a Photoshop file's merged image; loaded by image.js only for one)
+    frames.js                     readFrames, framePngs, duration, loopText (the frames of a GIF / APNG / WebP, combined on a canvas)
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/   one op.js each
+    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ frames/   one op.js each
 ```
 
 Rules:
@@ -146,6 +148,13 @@ Rules:
    the op. A reader where reading one entry means reading everything before it
    (a compressed tar, a solid 7z) sets `sequential: true`, so the thumbnails
    are made in one `each()` pass instead of one `open()` each.
+   A reader whose entries are made when they're read (`frames`: a PNG per
+   frame) gives `size: null`; the viewer then makes the entry whole, and
+   "Extract all" counts entries for its progress. `columns` (`[{ label, num }]`)
+   with `cells` on each entry replaces the Size column, `summary` replaces
+   "N files, X uncompressed", and an entry's `label` is its tile's label in
+   the contact sheet. Registry options reach `open(file, options)`, and a
+   change opens the file again (`frames --raw`). See `ops/frames/op.js`.
 
    **Packing files into one archive?** `core/pack.js` `packOp` is the whole
    zip/tar/ar UI (name box, an optional checkbox, create, the "made" list). It

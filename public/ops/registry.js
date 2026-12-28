@@ -154,6 +154,10 @@ export const OPS = [
       { name: 'dither', type: 'bool', default: true, help: 'GIF: dither when colours are reduced (--no-dither: nearest colour)' },
     ],
     aliases: { topng: 'png', tojpg: 'jpeg', towebp: 'webp', togif: 'gif', toico: 'ico', totiff: 'tiff' } },
+  // Like convert, takes images only while it's the running command.
+  { id: 'frames', group: 'image', title: 'Frames of an animation', description: 'List the frames of an animated GIF, APNG or WebP, and save them as PNGs.',
+    input: { accept: '.gif,.png,.apng,.webp,image/gif,image/png,image/apng,image/webp', sniff: ['gif', 'png', 'webp'] },
+    options: [{ name: 'raw', type: 'bool', default: false, help: "each frame as stored (its own rectangle), not combined with the ones before" }] },
   // Takes any files while running. A checksum list dropped with them
   // (SHA256SUMS, *.md5, *.sfv, …) is read as the list to check against.
   { id: 'hash', group: 'check', title: 'Checksums', description: 'Hash files (SHA-256, MD5, …) and check them against a hash or a SHA256SUMS list.',

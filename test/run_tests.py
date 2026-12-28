@@ -1693,7 +1693,7 @@ ADD_WASM = bytes.fromhex(
 
 
 try:
-    from PIL import Image, ImageCms, ImageOps, PngImagePlugin
+    from PIL import Image, ImageCms, ImageOps, ImageSequence, PngImagePlugin
 except ImportError:
     Image = None
 
@@ -1895,6 +1895,7 @@ def make_image_fixtures(work: Path) -> bool:
     d = work / "img"
     d.mkdir()
     (work / "img-out").mkdir()
+    (work / "frames-out").mkdir()
     opaque = pattern(64, 48)
     opaque.save(d / "opaque.png")
     opaque.save(d / "opaque.bmp")
@@ -1947,6 +1948,7 @@ def make_image_fixtures(work: Path) -> bool:
     make_layered_fixtures(d)
     make_psd_fixtures(d)
     make_sheet_fixtures(work, d)
+    make_frame_fixtures(d)
     return True
 
 
@@ -2159,6 +2161,80 @@ def make_sheet_fixtures(work: Path, d: Path):
             info = tarfile.TarInfo(n)
             info.size = len(b)
             t.addfile(info, io.BytesIO(b))
+
+
+def frame_pattern(w: int, h: int, k: int):
+    im = Image.new("RGB", (w, h))
+    im.putdata([((x * 4 + k * 40) % 256, (y * 5 + k * 20) % 256, (x + y + k * 60) % 256) for y in range(h) for x in range(w)])
+    return im
+
+
+# The animations lib/frames.js reads, and how many frames Pillow should find in each (the "default.png"
+# APNG's first image isn't a frame: Pillow lists it first, the browser and lib/frames.js don't).
+FRAME_FIXTURES = ["frames.gif", "interlaced.gif", "frames.png", "default.png", "frames.webp", "lossy.webp"]
+
+
+def make_frame_fixtures(d: Path):
+    """img/frames.* and friends: animations whose frames are a pattern with a patch moving over it, one with
+    a transparent hole. Pillow writes each frame as the rectangle that changed, so offsets, local palettes,
+    every disposal and blend, and alpha all come up; Pillow's own reading (it combines frames) is the reference."""
+    base = frame_pattern(64, 48, 0)
+    frames = []
+    for k in range(5):
+        f = base.copy().convert("RGBA")
+        f.paste(frame_pattern(20, 16, k + 1).convert("RGBA"), (8 + k * 6, 6 + k * 4))
+        if k == 2:
+            f.paste((0, 0, 0, 0), (30, 20, 50, 40))
+        frames.append(f)
+    first, rest = frames[0], frames[1:]
+    # GIF: disposal none / background / previous; a 0 delay (browsers play it as 100 ms).
+    first.save(d / "frames.gif", save_all=True, append_images=rest, duration=[100, 50, 0, 200, 70], loop=0, disposal=[1, 2, 3, 1, 0])
+    # Interlaced, no loop extension (plays once), three frames.
+    first.save(d / "interlaced.gif", save_all=True, append_images=rest[:2], duration=120, interlace=True, disposal=2)
+    # APNG: every dispose_op and blend_op; and one whose first image is shown only by viewers that don't animate.
+    first.save(d / "frames.png", save_all=True, append_images=rest, duration=[100, 50, 30, 200, 70],
+               disposal=[0, 1, 2, 0, 1], blend=[0, 1, 0, 1, 0], default_image=False)
+    Image.new("RGBA", (64, 48), (255, 0, 255, 255)).save(d / "default.png", save_all=True, append_images=frames[:3], duration=90, default_image=True)
+    # WebP: lossless, plays twice; lossy, with alpha in one frame (ALPH + VP8).
+    first.save(d / "frames.webp", save_all=True, append_images=rest, duration=[100, 50, 30, 200, 70], lossless=True, loop=2)
+    first.save(d / "lossy.webp", save_all=True, append_images=rest, duration=80, quality=80)
+
+
+def verify_frames(work: Path, results: list):
+    """The frames the browser drew (frames-out/<fixture>-<n>.png), against Pillow's own combined frames."""
+    def check(ok, msg):
+        results.append(f"{'PASS' if ok else 'FAIL'} {msg}")
+
+    if Image is None:
+        return
+    out, src = work / "frames-out", work / "img"
+    for name in FRAME_FIXTURES:
+        ref = [f.convert("RGBA") for f in ImageSequence.Iterator(Image.open(src / name))]
+        if name == "default.png":
+            ref = ref[1:]
+        got = sorted(out.glob(f"{name}-*.png"), key=lambda p: int(p.stem.rsplit("-", 1)[1]))
+        if len(got) != len(ref):
+            check(False, f"frames: {name}: {len(got)} frames drawn, Pillow reads {len(ref)}")
+            continue
+        worst, alpha_ok, sizes = 0, True, True
+        for p, want in zip(got, ref):
+            im = Image.open(p)
+            sizes &= im.format == "PNG" and im.size == want.size
+            a, b = list(im.convert("RGBA").getdata()), list(want.getdata())
+            alpha_ok &= all(abs(x[3] - y[3]) <= 1 for x, y in zip(a, b))
+            worst = max(worst, max((abs(u - v) for x, y in zip(a, b) if y[3] > 50 for u, v in zip(x[:3], y[:3])), default=0))
+        tol = 3 if name == "lossy.webp" else 0
+        check(sizes and alpha_ok and worst <= tol,
+              f"frames: {name}: {len(got)} frames as Pillow combines them (PNGs of the canvas: {sizes}, alpha: {alpha_ok}, colour off by {worst})")
+    # --raw: each frame as stored, its own rectangle.
+    raw = sorted(out.glob("raw-frames.gif-*.png"), key=lambda p: int(p.stem.rsplit("-", 1)[1]))
+    gif = Image.open(src / "frames.gif")
+    tiles = []
+    for i in range(gif.n_frames):
+        gif.seek(i)
+        tiles.append(gif.tile[0][1] if gif.tile else None)  # (x0, y0, x1, y1) of the stored frame
+    ok = len(raw) == len(tiles) and all(Image.open(p).size == (t[2] - t[0], t[3] - t[1]) for p, t in zip(raw, tiles) if t)
+    check(ok, f"frames --raw: frames.gif's {len(raw)} frames at their stored sizes ({[Image.open(p).size for p in raw]})")
 
 
 def verify_images(work: Path, results: list):
@@ -2557,6 +2633,7 @@ def main():
     verify_zlib(work, results)
     verify_lz4(work, results)
     verify_images(work, results)
+    verify_frames(work, results)
 
     print("\n".join(results))
     fails = sum(r.startswith("FAIL") for r in results)

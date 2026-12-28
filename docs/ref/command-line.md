@@ -82,6 +82,7 @@ loading the op. The ops with options:
 | op | options |
 |---|---|
 | `convert` | `[to]`, `-q <1-100>`, `-w` / `-h <px\|%>`, `-b <colour>`, `-c <2-256>`, `--no-dither` |
+| `frames` | `--raw` (each frame as stored, not combined) |
 | `encode` / `decode` | `[format]` |
 | `zip` | `[name]`, `--compress` / `-0` (store) |
 | `tar` | `[name]`, `-z` / `--no-gzip`, `-H` / `--format pax\|ustar\|gnu` |
@@ -218,7 +219,7 @@ ops (`.zip`, `.tar`, `.a`/`.deb`, `.gz`, `.b64`, `.uu`, `.hex`, `.b32`/`.a85`/`.
 single-file encoders (`gzip`, `base64`, `uuencode`, `hex`, `encode`, `input: {}`) come after it: they only
 get files while they're the running command. So does `convert`, which takes
 one image (by content: png, jpg, gif, webp, bmp, avif, qoi, svg, svgz; by name otherwise,
-.ico, .tga, .pbm / .pgm / .ppm / .pnm / .pam and .svg / .svgz included): a dropped image still goes to `zip` unless `convert` is running. `pickOp` tests in
+.ico, .tga, .pbm / .pgm / .ppm / .pnm / .pam and .svg / .svgz included): a dropped image still goes to `zip` unless `convert` is running. `frames` (GIF / PNG / WebP) is the same. `pickOp` tests in
 `test/zip-test.js` pin this down.
 
 **`open`** (`app.js` `openWith`, `core/files.js` `openerFor`) takes one file

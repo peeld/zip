@@ -918,6 +918,57 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   shown at 8rem, pixelated; transparency gets a checkerboard. Each show bumps
   a counter, so a slow load never lands on a later file.
 
+## Frames of animations (`lib/frames.js`)
+- **Split, then let the browser decode.** `readFrames(blob)` reads the
+  whole file once and makes, per frame, a one-frame file the browser's own
+  decoder takes: no LZW, deflate or VP8 code here. Each is a Blob of a few
+  new header bytes and slices of the original file, so nothing big is
+  copied.
+  - GIF: the header (always `GIF89a`, which a graphic control extension
+    needs) with the logical screen set to the frame's size, the global
+    palette, the frame's graphic control extension (only the transparency
+    flag kept), its image descriptor moved to 0,0, then the local palette and
+    LZW data as they are, and the trailer. Interlaced frames keep their flag.
+    The loop count comes from `NETSCAPE2.0` (or `ANIMEXTS1.0`); without one
+    the GIF plays once. A 0 × 0 screen takes the frames' extent.
+  - APNG: per `fcTL`, the signature, IHDR with the frame's size, every chunk
+    before the first IDAT (PLTE, tRNS, gAMA, iCCP, …), the frame's data and
+    IEND. The first frame's data is the IDAT itself when an `fcTL` comes before
+    it; when none does, that image is only for viewers that don't animate,
+    and isn't listed (with a note). `fdAT` becomes IDAT: the sequence number
+    taken off and the CRC recomputed (`lib/crc32.js`). A delay denominator of
+    0 means 100. A first frame disposed to "previous" is disposed to the
+    background, as the spec says. A PNG without `acTL` is one frame.
+  - WebP: per `ANMF`, a RIFF WEBP of its `VP8L`, or of its `VP8` behind a
+    `VP8X` (alpha flag, the frame's size) and the `ALPH` when there is one.
+    Offsets are stored halved; blend bit 1 means don't blend, dispose bit 0
+    means clear to the background. The `ANIM` background colour is ignored
+    (browsers and libwebp's own decoder ignore it).
+- **Combining** (`framePngs`): one `OffscreenCanvas` the size of the
+  animation. Per frame: save the frame's rectangle (`getImageData`) if it's
+  disposed to "previous", clear it if it blends by replacing ("source"),
+  `drawImage` the decoded frame at its offset (that's "over"), make the PNG,
+  then dispose: clear the rectangle, or put the saved one back. The
+  rectangle is clipped to the canvas. Background disposal clears to
+  transparent, as browsers do. `png(i)` takes calls one at a time on one
+  shared canvas and goes forward from the last frame asked for (back means
+  from the start); `all()` has a canvas of its own, so the contact sheet's
+  pass doesn't disturb a frame being viewed. `raw` gives each frame as
+  stored, its own rectangle, with no canvas kept.
+- **Where:** on the page, not in a worker. The decoding is the browser's and
+  async. The canvas work is a few `drawImage` and `getImageData` calls per
+  frame. A job per frame in a worker would have to draw every frame before
+  it again.
+- **Memory:** the file is read whole once, to find the frames. After that,
+  one canvas, the saved rectangle, and the PNG being handed on. At most
+  `MAX_FRAMES` (10 000) frames; the canvas within `tooBig` (lib/image.js).
+- **Tests:** Pillow writes each animation from full frames (a pattern, a
+  patch moving over it, one frame with a transparent hole). It stores each
+  frame as the rectangle that changed, so offsets, local palettes, every
+  disposal and blend, and alpha all come up. The PNGs the browser draws are
+  compared with Pillow's own combined frames (`ImageSequence`): exact for GIF,
+  APNG and lossless WebP, within 3 for lossy WebP.
+
 ## squashfs (`lib/squashfs.js`, `lib/lzo.js`)
 - Our own, decode only (~350 lines, and ~110 for LZO1X), written from the
   squashfs 4 layout (squashfs-tools' `squashfs_fs.h`). A superblock, data
@@ -1032,6 +1083,11 @@ How `file` and `open` use it:
 [../done/2026-12-26-file-and-open.md](../done/2026-12-26-file-and-open.md).
 
 ## Browser gotchas
+- Firefox's `createImageBitmap(blob)` won't decode a WebP Blob made of parts
+  whose first is the 4 bytes `RIFF` ("The image could not be decoded"). The
+  same bytes in one piece decode, and so does the multi-part Blob through
+  `<img>`. It looks as if the format is sniffed from the first part alone.
+  `lib/frames.js` `joined` puts neighbouring byte arrays into one part.
 - Firefox's `new Response(stream).blob()` turns a stream error into a bare
   AbortError. Use `streamToBlob` from `core/streams.js`.
 - `Object.assign(obj, { get x() {} })` copies the getter's value once, not

@@ -1881,6 +1881,55 @@ async function run() {
     v.el.remove();
   }
 
+  // 6i, frames. Frames of animations (lib/frames.js): drawn here, checked against Pillow's by run_tests.py.
+  if (manifest.images) {
+    const { readFrames, framePngs, duration, loopText, MAX_FRAMES } = await import('../public/lib/frames.js');
+    const img = (n) => fx2(`img/${n}`);
+    const desc = (a) => `${a.label} ${a.width}x${a.height} ${a.frames.length}f ${duration(a)}ms ${loopText(a) || '-'}`;
+    const anims = {};
+    for (const n of ['frames.gif', 'interlaced.gif', 'frames.png', 'default.png', 'frames.webp', 'lossy.webp', 'opaque.png', 'photo.webp']) {
+      try { anims[n] = await readFrames(await img(n)); } catch (e) { check(false, `readFrames ${n}: ${e.message}`); }
+    }
+    const got = Object.entries(anims).map(([n, a]) => `${n}: ${desc(a)}`).join(' | ');
+    check(desc(anims['frames.gif']) === 'GIF 64x48 5f 420ms loops forever' && desc(anims['interlaced.gif']) === 'GIF 64x48 3f 360ms plays once'
+      && desc(anims['frames.png']) === 'APNG 64x48 5f 450ms loops forever' && desc(anims['default.png']) === 'APNG 64x48 3f 270ms loops forever'
+      && desc(anims['frames.webp']) === 'WebP 64x48 5f 450ms plays 2 times' && desc(anims['lossy.webp']) === 'WebP 64x48 5f 400ms loops forever'
+      && desc(anims['opaque.png']) === 'PNG 64x48 1f 0ms -' && desc(anims['photo.webp']) === 'WebP 64x48 1f 0ms -', `readFrames: ${got}`);
+    const fg = anims['frames.gif'].frames;
+    check(fg.map((f) => f.dispose).join() === 'none,background,previous,none,none' && fg.map((f) => f.delay).join() === '100,50,0,200,70'
+      && fg.some((f) => f.x || f.y) && anims['frames.gif'].notes.join() === 'browsers play a delay of 0 or 10 ms as 100 ms',
+      `readFrames: a GIF's disposal, delays, offsets (${fg.map((f) => `${f.dispose} ${f.delay} ${f.w}x${f.h}@${f.x},${f.y}`).join(' | ')})`);
+    const fp = anims['frames.png'].frames;
+    check(fp.map((f) => f.blend).join() === 'source,over,source,over,source' && fp.map((f) => f.dispose).join() === 'none,background,previous,none,background'
+      && anims['default.png'].notes.includes("the first image isn't part of the animation: not listed"),
+      `readFrames: an APNG's blend and dispose (${fp.map((f) => `${f.blend}/${f.dispose}`).join(' ')})`);
+    for (const n of ['frames.gif', 'interlaced.gif', 'frames.png', 'default.png', 'frames.webp', 'lossy.webp']) {
+      try {
+        for await (const { index, blob } of framePngs(anims[n]).all()) await post(`/upload/frames-out/${n}-${index}.png`, blob);
+      } catch (e) {
+        check(false, `framePngs ${n}: ${e.message}`);
+      }
+    }
+    for await (const { index, blob } of framePngs(anims['frames.gif'], { raw: true }).all()) await post(`/upload/frames-out/raw-frames.gif-${index}.png`, blob);
+    // One at a time, out of order: the same PNGs as the one pass.
+    const all = [];
+    for await (const { blob } of framePngs(anims['frames.png']).all()) all.push(await bytes(blob));
+    const maker = framePngs(anims['frames.png']);
+    const order = [3, 1, 4, 4, 0];
+    const picked = await Promise.all(order.map((i) => maker.png(i).then(bytes)));
+    check(order.every((i, k) => same(picked[k], all[i])), 'framePngs: png(i) in any order gives the frames all() gives');
+    // A GIF cut off in its last frame: the frames before it, and a note.
+    const whole = await img('frames.gif');
+    const cut = await readFrames(whole.slice(0, whole.size - 200));
+    check(cut.frames.length === 4 && cut.notes.includes('the file is cut off: the last frame is missing'), `readFrames: a cut-off GIF (${cut.frames.length}, ${cut.notes})`);
+    const refused = [];
+    for (const b of [await img('opaque.bmp'), new Blob(['GIF89a\x40\x00\x30\x00\x00\x00\x00;'])]) {
+      try { await readFrames(b); refused.push('read'); } catch (e) { refused.push(e.message); }
+    }
+    check(refused[0] === 'not an animation this reads (GIF, APNG or WebP)' && refused[1] === 'this GIF has no frames' && MAX_FRAMES === 10000,
+      `readFrames: refuses what it can't read (${refused.join(' | ')})`);
+  }
+
   // 7a. Routing dropped files to an op.
   {
     const f = (name, type = '') => ({ path: name, file: new File(['x'], name, { type }) });
@@ -2394,6 +2443,35 @@ async function run() {
         }
         check(cutMiddle('IMG_20231224_183012.jpg', 17) === 'IMG_20…183012.jpg' && cutMiddle('a.png', 17) === 'a.png'
           && isImageName('x/Y.JPEG') && isImageName('a.svg') && isImageName('art.KRA') && isImageName('a.psd') && isImageName('big.psb') && !isImageName('a.svgz') && !isImageName('a.txt'), 'grid: cutMiddle, isImageName');
+      }
+      if (op.id === 'frames' && manifest.images) {
+        document.body.append(root);
+        const rows = () => [...root.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
+        const status = () => root.querySelector('[role=status]')?.textContent ?? '';
+        const tiles = () => [...root.querySelectorAll('.grid .tile')];
+        await api.addFiles([{ path: 'frames.gif', file: new File([await fx2('img/frames.gif')], 'frames.gif') }]);
+        const r1 = rows();
+        check(r1.length === 5 && r1[0][0] === 'frame-01.png' && r1[0][1] === '64 × 48' && r1[1][1].includes(' at ') && r1[2][2] === '0 ms'
+          && root.querySelector('thead').textContent.startsWith('PathStoredDelay')
+          && status().startsWith('frames.gif: GIF, 5 frames · 64 × 48 · 0.4 s · loops forever. Browsers play a delay of 0 or 10 ms as 100 ms'),
+          `frames op: lists the frames with their delays (${status()} | ${r1.map((r) => r.slice(0, 3).join(' ')).join(' | ')})`);
+        for (let i = 0; i < 100 && !(tiles().length && tiles().every((t) => t.querySelector('img'))); i++) await sleep(100);
+        check(tiles().length === 5 && tiles().every((t) => t.querySelector('img')) && tiles()[1].textContent === '02 · 50 ms'
+          && btnIn(root, 'Grid').getAttribute('aria-pressed') === 'true', `frames op: a contact sheet of the frames, labelled (${tiles().map((t) => t.textContent).join(', ')})`);
+        tiles()[3].click();
+        for (let i = 0; i < 50 && !(root.querySelector('.viewer img')?.naturalWidth > 0); i++) await sleep(100);
+        check(root.querySelector('.viewer strong')?.textContent === 'frame-04.png' && root.querySelector('.viewer img')?.naturalWidth === 64
+          && /PNG, 64 × 48/.test(root.querySelector('.viewer')?.textContent), 'frames op: a frame opens in the viewer');
+        await api.setOptions({ raw: true });
+        const r2 = rows();
+        check(api.getOptions().raw === true && r2.length === 5 && status().includes('As stored, not combined') && r2[1][1] === r1[1][1],
+          `frames op: --raw lists the frames as stored (${status()})`);
+        await api.setOptions({ raw: false });
+        await api.addFiles([{ path: 'opaque.png', file: new File([await fx2('img/opaque.png')], 'opaque.png') }]);
+        check(rows().length === 1 && status().startsWith('opaque.png: PNG, 1 frame · 64 × 48. A still PNG'), `frames op: a still image is one frame (${status()})`);
+        await api.addFiles([{ path: 'a.bmp', file: new File([await fx2('img/opaque.bmp')], 'a.bmp') }]);
+        check(status() === 'a.bmp: not an animation this reads (GIF, APNG or WebP)' && !rows().length, `frames op: says what it can't read (${status()})`);
+        root.remove();
       }
       if (op.id === 'untar') {
         await api.addFiles([{ path: 'pax.tar.gz', file: new File([await fx2('pax.tar.gz')], 'pax.tar.gz') }]);

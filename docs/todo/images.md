@@ -139,9 +139,9 @@ only takes images while it's running. The original plan:
    ([../done/2026-11-20-image-preview.md](../done/2026-11-20-image-preview.md)).
    SVG preview works through `<img>` already, which phase 3 (SVG to PNG) can build on.
 
-## Phase 7: frames, layers and contact sheets (step 1 done, the rest planned)
+## Phase 7: frames, layers and contact sheets (steps 1-3 and `frames` done, the rest planned)
 
-Planned 2026-12-26. Today `convert` keeps the first frame of an animated GIF /
+Planned 2026-12-26. Then, `convert` kept the first frame of an animated GIF /
 APNG / WebP (`imageInfo` already spots the animation: APNG `acTL`, a second
 GIF image, the WebP VP8X flag), and `file` names a PSD
 (`lib/fileinfo.js`, `8BPS`) that nothing reads. The idea: **a file with
@@ -151,6 +151,16 @@ Animations are built back up the way `zip` / `tar` pack through
 `core/pack.js`. Nothing below is built or probed yet unless it says so.
 
 ### One reader interface
+
+**Built for GIF / APNG / WebP** ([../done/2026-12-27-frames.md](../done/2026-12-27-frames.md)),
+not quite as below. `readFrames(blob)` gives `{ format, label, width, height,
+loop, frames, notes }`, where each frame is `{ x, y, w, h, delay, dispose,
+blend, data }` and `data` is the one-frame file. `framePngs(anim, { raw })`
+gives PNGs: `png(i)` for one, `all()` for every frame in one pass. There's no
+`decode()` per item, and no `{ trim }`: `raw` gives each frame's own
+rectangle. It runs on the page, not in a worker. The GIF / APNG / WebP notes
+below are what was built. The rest of the list (TIFF pages, ICO, ORA, KRA,
+PSD, XCF) is still to do.
 
 `lib/frames.js` (name open), loaded only when needed:
 `readFrames(blob) -> { kind: 'animation' | 'layers' | 'pages', width,
@@ -232,6 +242,12 @@ a saved copy for "restore previous" disposal. Keep the existing size limits
 with a clear message.
 
 ### `frames` op (unpacking; aliases `layers`, `pages`; name open)
+
+**Built for animations**, with `frames` as the name. The aliases wait for
+layers and pages. Differences from the plan below: the columns are Stored (the
+frame's rectangle in the file, "32 × 22 at 8,4") and Delay. Size isn't shown,
+since the PNG is made on demand. Only `--raw` is there (no `--trim`). The
+status line is "GIF, 5 frames · 64 × 48 · 0.4 s · loops forever".
 
 An `archiveOp`. Its entries are the items as PNG files. Groups are folders
 (entries are paths already), so Extract all writes the group structure:
@@ -400,8 +416,9 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
 3. ~~PSD flattened image in `convert`~~: done
    ([../done/2026-12-27-psd.md](../done/2026-12-27-psd.md)). PSD layers
    move to step 4, with `frames`.
-4. The frame reader for GIF / APNG / WebP (and TIFF pages, ICO sizes):
-   `frames`, `convert -f`, labels in the grid, the viewer's stepper. Then
+4. The frame reader for GIF / APNG / WebP, `frames` and labels in the grid:
+   done ([../done/2026-12-27-frames.md](../done/2026-12-27-frames.md)).
+   Left: `convert -f`, the viewer's stepper, TIFF pages and ICO sizes, then
    PSD and ORA layers in `frames`.
 5. Animated output: APNG, then WebP, then GIF; `--speed` / `--loop`;
    then `animate`.

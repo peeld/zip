@@ -115,11 +115,13 @@ export function grid({ onView }) {
   }
 
   function makeTile(entry) {
-    const base = entry.name.split('/').filter(Boolean).pop() || entry.name;
+    // A frame's label ('12 · 100 ms') from the reader, else the file name.
+    const base = entry.label || entry.name.split('/').filter(Boolean).pop() || entry.name;
     const thumb = el('span', { className: 'thumb' });
     const label = el('span', { className: 'label' });
-    const b = el('button', { type: 'button', className: 'tile', tabIndex: -1, title: `${entry.name}\n${fmtBytes(entry.size)}` }, thumb, label);
-    const t = { entry, base, el: b, thumb, label, state: 'new', visible: false };
+    const about = entry.size == null ? entry.label || '' : fmtBytes(entry.size);
+    const b = el('button', { type: 'button', className: 'tile', tabIndex: -1, title: `${entry.name}\n${about}` }, thumb, label);
+    const t = { entry, base, el: b, thumb, label, about: b.title, state: 'new', visible: false };
     b.onclick = () => { mark(t); onView(entry); };
     if (entry.size > PREVIEW_BYTES || (isSvgName(entry.name) && entry.size > SVG_BYTES)) {
       t.state = 'skip';
@@ -160,7 +162,7 @@ export function grid({ onView }) {
       gridStats.failed++;
       t.state = e?.password ? 'locked' : 'failed';
       setThumb(t, el('span', { className: 'muted' }, e?.password ? 'password' : "can't show"));
-      t.el.title = `${t.entry.name}\n${fmtBytes(t.entry.size)}\n${e?.name === 'EncodingError' || !e?.message ? "the browser couldn't decode it" : e.message}`;
+      t.el.title = `${t.about}\n${e?.name === 'EncodingError' || !e?.message ? "the browser couldn't decode it" : e.message}`;
     } finally {
       if (url) URL.revokeObjectURL(url);
       gridStats.inFlight--;

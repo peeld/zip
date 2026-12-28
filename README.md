@@ -1,6 +1,6 @@
 # ZipMedia
 
-File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert). Files are never uploaded: all the
+File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, frames). Files are never uploaded: all the
 work happens in the user's tab. The site is plain static files with no build
 step. Third-party code is allowed only when it's light and earns its place,
 and it's vendored under `public/vendor/` (see
@@ -18,7 +18,9 @@ together with its `SHA256SUMS` (or paste the expected hash). To convert an
 image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PBM / PGM / PPM / PAM, SVG, and
 Photoshop / OpenRaster / Krita for their merged image in;
 PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out), run
-`convert` first: a dropped image goes to `zip` otherwise. Commands with
+`convert` first: a dropped image goes to `zip` otherwise. `frames` lists the
+frames of an animated GIF, APNG or WebP, each as a PNG of the whole picture at
+that moment (`--raw`: as stored), to view, save or extract. Commands with
 settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `lz4 -9`, `hash md5 sha1`), or type the
 command and a space to pick them in a popup under the prompt. The usual names
 work too: `sha256sum`, `md5sum`, `xxd`, `base32`, `unlzma`, `topng`. Settings and
@@ -44,8 +46,8 @@ public/              deploy this folder as the web root
   net/fetch.html     the network frame: fetches a URL typed at the prompt (the only part that can connect)
   style.css
   .htaccess          security headers for Apache
-  core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, pack, options, store)
-  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js)
+  core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, wasm)
+  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, psd.js, frames.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -122,6 +124,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | encode / decode (base32, ascii85, quoted-printable, URL) | yes | yes | yes |
 | hash (copy needs https or localhost) | yes | yes | yes |
 | convert (images) | yes | yes | 16.4+ (no WebP output) |
+| frames (GIF / APNG / WebP) | untested | yes | untested |
 | open / file | untested | yes | untested |
 | unxz / unzstd / bunzip2 / unlz4 / lz4 / unlzip | untested | yes | untested |
 | un7z / uniso / unsquashfs | untested | yes | untested |
@@ -160,6 +163,23 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
   merged image is white), multichannel, a ZIP-compressed merged image.
 - Tested only with hand-built files (by the spec, read back by Pillow), not
   ones saved by Photoshop, GIMP or Krita.
+
+## Limits of lib/frames.js (`frames`)
+
+- Reads the frames of a GIF, an APNG and an animated WebP; a still PNG,
+  GIF or WebP is one frame. The browser decodes each frame (split out as a
+  one-frame file), and `lib/frames.js` combines them by the formats' rules:
+  offsets, disposal (none / background / previous) and blending. A cleared
+  area is transparent, as browsers show it, not the GIF's or WebP's
+  background colour.
+- Frames are drawn on a canvas, which keeps alpha premultiplied: a
+  half-transparent pixel can move by a level or two. GIF frames (alpha on or
+  off) come out exact.
+- Delays are shown as stored. Browsers play a GIF delay of 0 or 10 ms as
+  100 ms, and the listing says so.
+- At most 10 000 frames, and a canvas within the `convert` limits. A file
+  cut off part-way gives the frames before the cut, with a note.
+- Not read yet: TIFF pages, ICO sizes, layers of PSD / ORA / KRA files.
 
 ## Limits of lib/squashfs.js
 

@@ -11,9 +11,12 @@
 //   });
 //
 // `open(file)` resolves to a reader (throw to reject the file):
-//   entries   [{ name, size, dir, link, special }]: `link` (a link target) or
-//             `special` (a word like 'fifo', 'char device') means the entry is
-//             listed but can't be saved or extracted.
+//   entries   [{ name, size, dir, link, special, cells, label }]: `link` (a link
+//             target) or `special` (a word like 'fifo', 'char device') means the
+//             entry is listed but can't be saved or extracted. `size` null: not
+//             known until the entry is read (a frame drawn as a PNG). `cells`: the
+//             entry's values for the reader's `columns`; `label`: its contact
+//             sheet label (default: the file name).
 //   open(entry)        ReadableStream (or a promise of one) of the entry's data.
 //   peek(entry, n)     optional: first n bytes, if the reader can do it faster than open().
 //   each()             optional: async iterator of { entry, stream } over all
@@ -23,11 +26,15 @@
 //                      before it (a .tar.gz, a solid 7z), so the contact sheet
 //                      makes its thumbnails in one each() pass instead.
 //   note               optional text added to the status line.
+//   summary            optional: says what's in the file, in place of "N files, X uncompressed".
+//   columns            optional [{ label, num }]: the table's columns in place of
+//                      Size, filled from each entry's `cells`.
 //   encrypted          optional: how many entries need a password. A password
 //                      field is shown, and open / peek get { password } as their
 //                      last argument. They throw an error with `password` set
 //                      ('needed' or 'wrong') when it's missing or wrong.
 // `sizeLabel` is the word after the total size in the status line ('uncompressed').
+// Registry options reach `open(file, options)`; a change opens the file again.
 // When some entries are images (by name), List / Grid buttons switch the table
 // for a contact sheet of them (core/grid.js); Grid is the default when most are.
 import { button, el, fmtBytes, table, task, isAbort } from './ui.js';
@@ -42,11 +49,15 @@ const PEEK_BYTES = 1000;
 const isFile = (e) => !e.dir && !e.link && !e.special;
 
 export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) {
-  return function mount(root) {
+  return function mount(root, { options: given = {} } = {}) {
     let reader = null;
+    let current = null; // the open file, opened again when the options change
+    let opts = { ...given };
     let opened = 0; // bumps per file, so a slow open of an older file is ignored
     const t = task();
-    const list = table([{ label: 'Path' }, { label: 'Size', num: true }, { label: '' }]);
+    const SIZE = [{ label: 'Size', num: true }];
+    let columns = SIZE;
+    let list = table([{ label: 'Path' }, ...columns, { label: '' }]);
     const extractAll = button('Extract all…', extract, { primary: true, disabled: true });
     const view = viewer();
     const sheet = grid({ onView: (entry) => viewOne(entry) });
@@ -73,7 +84,7 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
       again?.();
       sheet.retry();
     });
-    const opts = () => ({ password: pw.value });
+    const pwOpts = () => ({ password: pw.value });
     /** After an error: if a password would fix it, point at the field. */
     const askPassword = (e, again) => {
       if (!e?.password) return;
@@ -85,10 +96,19 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
     root.append(t.el, el('p', { className: 'row' }, extractAll, modes, sheet.controls), pwRow, listWrap, sheet.el, view.el);
 
     t.status(`no ${noun} open yet`);
-    return { addFiles: ([{ file }]) => openArchive(file) };
+    return {
+      addFiles: ([{ file }]) => openArchive(file),
+      getOptions: () => ({ ...opts }),
+      setOptions(values) {
+        const changed = Object.keys(values).some((k) => values[k] !== opts[k]);
+        opts = { ...opts, ...values };
+        if (changed && current) return openArchive(current);
+      },
+    };
 
     async function openArchive(file) {
       const id = ++opened;
+      current = file;
       reader = null;
       retry = null;
       pwRow.hidden = true;
@@ -102,7 +122,7 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
       t.status(`Reading ${file.name}…`);
       let r;
       try {
-        r = await openFile(file);
+        r = await openFile(file, { ...opts });
       } catch (e) {
         if (id === opened) t.status(`${file.name}: ${e.message}`, true);
         return;
@@ -113,23 +133,32 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
       const files = r.entries.filter(isFile);
       const links = r.entries.filter((e) => e.link);
       const specials = r.entries.filter((e) => e.special && !e.link);
+      const cols = r.columns || SIZE;
+      if (cols !== columns) {
+        columns = cols;
+        const next = table([{ label: 'Path' }, ...columns, { label: '' }]);
+        list.el.replaceWith(next.el);
+        list = next;
+      }
+      const blank = columns.map(() => '');
+      const cells = (entry) => (r.columns ? entry.cells : [entry.size == null ? '' : fmtBytes(entry.size)]);
       list.setRows(r.entries.filter((e) => !e.dir).map((entry) => entry.link
-        ? [`${entry.name} -> ${entry.link}`, '', el('span', { className: 'muted' }, 'link')]
-        : entry.special ? [entry.name, '', el('span', { className: 'muted' }, entry.special)]
-        : [entry.name, fmtBytes(entry.size), el('span', { className: 'actions' },
+        ? [`${entry.name} -> ${entry.link}`, ...blank, el('span', { className: 'muted' }, 'link')]
+        : entry.special ? [entry.name, ...blank, el('span', { className: 'muted' }, entry.special)]
+        : [entry.name, ...cells(entry), el('span', { className: 'actions' },
           button('view', () => viewOne(entry), { link: true }),
           button('save', () => saveOne(entry), { link: true }))]));
       extractAll.disabled = files.length === 0;
       const images = files.filter((e) => isImageName(e.name));
       if (images.length) {
         sheet.show(images, {
-          load: async (entry) => streamToBlob(await r.open(entry, opts())),
-          each: r.sequential && r.each ? () => r.each(opts()) : null,
+          load: async (entry) => streamToBlob(await r.open(entry, pwOpts())),
+          each: r.sequential && r.each ? () => r.each(pwOpts()) : null,
         });
         modes.hidden = false;
         setMode(images.length * 2 > files.length ? 'grid' : 'list');
       }
-      const parts = [`${files.length} files`, `${fmtBytes(files.reduce((n, e) => n + e.size, 0))} ${sizeLabel}`];
+      const parts = r.summary ? [r.summary] : [`${files.length} files`, `${fmtBytes(files.reduce((n, e) => n + e.size, 0))} ${sizeLabel}`];
       if (links.length) parts.push(`${links.length} links (not extracted)`);
       if (specials.length) parts.push(`${specials.length} devices/FIFOs (not extracted)`);
       t.status(`${file.name}: ${parts.join(', ')}${r.note ? `. ${r.note}` : ''}`);
@@ -140,9 +169,16 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
       const id = ++viewing;
       const r = reader;
       try {
-        const o = opts();
-        const bytes = r.peek ? await r.peek(entry, PEEK_BYTES, o) : (await readStart(await r.open(entry, o), PEEK_BYTES)).bytes;
-        if (id === viewing) await view.show(entry.name, bytes, entry.size, { blob: async () => streamToBlob(await r.open(entry, o)) });
+        const o = pwOpts();
+        if (entry.size == null) {
+          // Made on demand (a frame drawn as a PNG): make it once, then its size is known.
+          const blob = await streamToBlob(await r.open(entry, o));
+          const bytes = new Uint8Array(await blob.slice(0, PEEK_BYTES).arrayBuffer());
+          if (id === viewing) await view.show(entry.name, bytes, blob.size, { blob });
+        } else {
+          const bytes = r.peek ? await r.peek(entry, PEEK_BYTES, o) : (await readStart(await r.open(entry, o), PEEK_BYTES)).bytes;
+          if (id === viewing) await view.show(entry.name, bytes, entry.size, { blob: async () => streamToBlob(await r.open(entry, o)) });
+        }
       } catch (e) {
         if (id === viewing) { view.error(entry.name, e.message); askPassword(e, () => viewOne(entry)); }
       }
@@ -151,7 +187,7 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
 
     async function saveOne(entry) {
       try {
-        download(await streamToBlob(await reader.open(entry, opts())), safePath(entry.name).pop() || 'file');
+        download(await streamToBlob(await reader.open(entry, pwOpts())), safePath(entry.name).pop() || 'file');
       } catch (e) {
         t.fail(e);
         askPassword(e, () => saveOne(entry));
@@ -169,7 +205,7 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
     async function extract() {
       const r = reader;
       const files = r.entries.filter(isFile);
-      const o = opts();
+      const o = pwOpts();
       if (r.encrypted && !o.password) {
         t.status('Some files are encrypted: type the password first', true);
         return askPassword({ password: 'needed' }, extract);
@@ -195,9 +231,11 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
         }
       }
 
-      const total = files.reduce((n, e) => n + e.size, 0);
+      // Sizes not known until each entry is made: progress counts entries instead.
+      const bySize = files.every((e) => e.size != null);
+      const total = bySize ? files.reduce((n, e) => n + e.size, 0) : files.length;
       let done = 0;
-      const tick = (n) => { done += n; t.progress(done, total); };
+      const tick = (n) => { if (bySize) { done += n; t.progress(done, total); } };
       let n = 0;
       extractAll.disabled = true;
       try {
@@ -217,6 +255,7 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
             await new Promise((res) => setTimeout(res, 250)); // browsers throttle rapid downloads
           }
           n++;
+          if (!bySize) t.progress(n, total);
         }
         t.status(`Extracted ${n} files${dir ? ` to ${dir.name}` : ''}`);
       } catch (e) {
