@@ -1,5 +1,5 @@
 // Op: convert one image to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM
-// (lib/image.js; an OpenRaster / Krita file: its merged image), in a worker for big files, optionally resized (-w / -h),
+// (lib/image.js; a Photoshop, OpenRaster or Krita file: its merged image), in a worker for big files, optionally resized (-w / -h),
 // at a JPEG / WebP quality (-q), laid over a colour (-b), with a GIF's
 // colours (-c) and dithering (--no-dither): registry options,
 // core/options.js. Says next to the file what the conversion loses

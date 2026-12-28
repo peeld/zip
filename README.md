@@ -16,7 +16,7 @@ the command that reads it whatever is running, images to `convert` too; `open <n
 says what each file on the list is (`ELF 64-bit LSB pie executable, x86-64`, `PNG image, 640 × 480`, `Microsoft Word document (.docx)`) and which command opens it. To check a download, run `hash` and drop the file
 together with its `SHA256SUMS` (or paste the expected hash). To convert an
 image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PBM / PGM / PPM / PAM, SVG, and
-OpenRaster / Krita for their merged image in;
+Photoshop / OpenRaster / Krita for their merged image in;
 PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out), run
 `convert` first: a dropped image goes to `zip` otherwise. Commands with
 settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `lz4 -9`, `hash md5 sha1`), or type the
@@ -149,6 +149,17 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
   raw data (a DNG gives its preview). Other pages are dropped, and so is an
   ICC profile, without converting the colours.
 - Writes 8-bit RGB or RGBA, LZW-compressed (read back by libtiff / Pillow).
+
+## Limits of lib/psd.js
+
+- Reads the merged (flattened) image of a PSD or PSB: raw or RLE; bitmap,
+  grey, duotone (its grey only), indexed, RGB, CMYK (naively, no profile),
+  Lab; 8 and 16 bits, 32-bit grey / RGB (linear, made sRGB). Layers are
+  counted, never combined.
+- Refused, saying why: files saved without "Maximize compatibility" (their
+  merged image is white), multichannel, a ZIP-compressed merged image.
+- Tested only with hand-built files (by the spec, read back by Pillow), not
+  ones saved by Photoshop, GIMP or Krita.
 
 ## Limits of lib/squashfs.js
 

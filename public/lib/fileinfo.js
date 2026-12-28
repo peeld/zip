@@ -53,10 +53,10 @@ const NAMES = {
   wasm: 'WebAssembly module', mp3: 'MP3 audio', ogg: 'Ogg data', flac: 'FLAC audio', wav: 'WAVE audio',
   mp4: 'ISO media (MP4)', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
   zlib: 'zlib compressed data', squashfs: 'squashfs filesystem', appimage: 'AppImage', uu: 'uuencoded text', hex: 'hex dump', svg: 'SVG image', svgz: 'SVG image, gzip-compressed',
-  ora: 'OpenRaster image', kra: 'Krita image',
+  ora: 'OpenRaster image', kra: 'Krita image', psd: 'Photoshop image',
 };
 const COMPRESSED = { gz: 'gzip', xz: 'xz', zst: 'zstd', bz2: 'bzip2', lz4: 'lz4', lz: 'lzip' };
-const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra']);
+const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd']);
 
 async function byType(file, b, type) {
   const [inner, outer] = type.split('.');
@@ -112,6 +112,7 @@ async function image(file) {
   if (i.width) parts[0] += `, ${i.width} × ${i.height}`;
   if (i.gzipped) parts.push('gzip-compressed');
   if (i.vector) parts.push('vector');
+  if (i.colour) parts.push(i.colour);
   if (i.depth && i.depth !== 8 && !i.vector) parts.push(`${i.depth}-bit`);
   if (i.alpha) parts.push('with alpha');
   if (i.animated) parts.push('animated');
@@ -258,7 +259,6 @@ const SIGNATURES = [
   [ascii('SQLite format 3\0'), (b) => `SQLite 3 database, page size ${be16(b, 16) === 1 ? 65536 : be16(b, 16)}`],
   [ascii('wOFF'), () => 'WOFF font'], [ascii('wOF2'), () => 'WOFF2 font'], [ascii('OTTO'), () => 'OpenType font (CFF)'],
   [[0, 1, 0, 0, 0], () => 'TrueType font'], [ascii('true'), () => 'TrueType font (Mac)'], [ascii('ttcf'), () => 'TrueType font collection'],
-  [ascii('8BPS'), (b) => `Photoshop image${b[5] === 2 ? ' (PSB)' : ''}, ${be32(b, 18)} × ${be32(b, 14)}`],
   [ascii('MThd'), (b) => `MIDI music, format ${be16(b, 8)}, ${be16(b, 10)} track${be16(b, 10) === 1 ? '' : 's'}`],
   [[0x1a, 0x45, 0xdf, 0xa3], (b) => (latin1(b.subarray(0, 64)).includes('webm') ? 'WebM video' : 'Matroska video (.mkv)')],
   [ascii('RIFF'), riff],

@@ -16,6 +16,9 @@
 // to the output size (sizedSvg), but drawn on the page by the op through <img>:
 // a worker has no <img>, and createImageBitmap won't take an SVG Blob everywhere.
 //
+// Photoshop (.psd / .psb): lib/psd.js reads the merged image stored at the
+// end (loaded only for one).
+//
 // OpenRaster (.ora) and Krita (.kra) files are zips of layers that also hold
 // the flattened picture as mergedimage.png: that PNG is what's read
 // (layeredParts). The layers themselves are left alone.
@@ -156,6 +159,7 @@ async function load(blob, inner = false) {
     return READERS[format](new Uint8Array(await blob.arrayBuffer()), checkSize);
   }
   if (format === 'tif') return (await import('./tiff.js')).readTiff(new Uint8Array(await blob.arrayBuffer()), checkSize);
+  if (format === 'psd') return (await import('./psd.js')).readPsd(blob, checkSize);
   const bitmap = await decode(blob);
   return { width: bitmap.width, height: bitmap.height, bitmap };
 }
@@ -504,7 +508,7 @@ function svgInfo(text, info) {
 const HEAD = 1 << 20; // header bytes read by imageInfo
 
 const LABELS = { png: 'PNG', jpg: 'JPEG', gif: 'GIF', webp: 'WebP', bmp: 'BMP', avif: 'AVIF', ico: 'ICO', tif: 'TIFF', qoi: 'QOI', pnm: 'PNM', tga: 'TGA', svg: 'SVG',
-  ora: 'OpenRaster', kra: 'Krita' };
+  ora: 'OpenRaster', kra: 'Krita', psd: 'Photoshop' };
 // Zips of layers with a flattened copy (mergedimage.png): see layeredParts.
 const LAYERED = new Set(['ora', 'kra']);
 
@@ -575,6 +579,9 @@ export async function previewType(b, name = '') {
  * A TIFF also has pages, compression ('LZW', …) and raw (a camera raw
  * file); its label is 'TIFF' or 'BigTIFF'. An SVG also has vector, sizeFrom (svgSize's `from`), script, external
  * (links to other files), gzipped (.svgz); its size is read from the first 1 MB.
+ * A Photoshop file ('psd'; label 'Photoshop' or 'Photoshop PSB') also has
+ * layers, and colour ('CMYK', 'grey', 'Lab', 'indexed', 'bitmap', 'duotone')
+ * when it isn't RGB.
  * OpenRaster and Krita ('ora', 'kra') give their merged image's size, alpha and
  * depth, and layers (how many; null if the layer list couldn't be read).
  * Throws if it isn't an image format this reads (or a TIFF it can't decode,
@@ -593,6 +600,7 @@ export async function imageInfo(blob) {
   const format = await sniffImage(blob, b);
   if (format === 'tif') return tiffImageInfo(blob, info(format));
   if (LAYERED.has(format)) return layeredInfo(blob, info(format));
+  if (format === 'psd') return psdImageInfo(blob, info(format));
   const parse = PARSERS[format];
   if (!parse) throw new Error('not an image this can convert (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PNM or SVG)');
   const i = info(format);
@@ -639,6 +647,20 @@ function readExif(b, at, end, info) {
     // GPSVersionID alone isn't a location.
     if (t.tag === 0x8825 && ifd(t.long).some((g) => g.tag !== 0)) info.meta.push('GPS location');
   }
+}
+
+/**
+ * imageInfo for a Photoshop file (lib/psd.js): its merged image, the colour
+ * mode as `colour` when it isn't RGB, and layers. Throws for one it can't
+ * decode, saying why (saved without "Maximize compatibility", multichannel, …).
+ */
+async function psdImageInfo(blob, i) {
+  const t = await (await import('./psd.js')).psdInfo(blob);
+  if (t.psb) i.label = 'Photoshop PSB';
+  const size = t.width ? `, ${t.width} × ${t.height}` : '';
+  if (t.unsupported) throw new Error(`${i.label}${size}: can't convert it: ${t.unsupported}`);
+  const { width, height, alpha, depth, layers, meta } = t;
+  return Object.assign(i, { width, height, alpha, depth, layers, meta, ...(t.mode !== 'RGB' && { colour: t.mode }) });
 }
 
 // ------------------------------------------------------------------ OpenRaster, Krita
@@ -904,10 +926,15 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
     if (info.width !== info.height) notes.push('padded to a square');
   }
   if (info.animated) notes.push('only the first frame is kept');
-  if (LAYERED.has(info.format)) {
+  // OpenRaster, Krita, Photoshop: a file with no layers (a flattened PSD) loses none.
+  if ('layers' in info && info.layers !== 0) {
     notes.push(info.layers == null ? 'the merged image only: layers not kept'
       : `the merged image only: ${info.layers} layer${info.layers === 1 ? '' : 's'} not kept`);
   }
+  if (info.colour === 'CMYK') notes.push('CMYK: made RGB without a colour profile, so colours are rough');
+  else if (info.colour === 'Lab') notes.push('Lab: made sRGB');
+  else if (info.colour === 'duotone') notes.push('duotone: its grey base only, without the inks');
+  if (info.format === 'psd' && info.depth === 32) notes.push('32-bit (linear light): made sRGB, clipped to 0-1');
   if (info.pages > 1) notes.push(`${info.pages >= 1000 ? '1000 or more' : info.pages} pages: only the first is kept`);
   if (info.raw) notes.push('a camera raw file: only its preview image (the first in the file) is read');
   if (info.sizes > 1) notes.push(out.id === 'ico' ? `made again from the largest of its ${info.sizes} sizes` : `${info.sizes} icon sizes: only one is kept`);
@@ -918,7 +945,7 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
   const meta = info.meta.filter((m) => m !== 'ICC profile');
   if (meta.length) notes.push(`${meta.join(', ')} dropped`);
   // The browser's decoders convert to sRGB; ours (TIFF) leave the numbers as they are.
-  if (info.meta.includes('ICC profile')) notes.push(`ICC colour profile dropped (colours ${info.format === 'tif' ? 'not converted' : 'converted to sRGB'})`);
+  if (info.meta.includes('ICC profile')) notes.push(`ICC colour profile dropped (colours ${info.format === 'tif' || info.format === 'psd' ? 'not converted' : 'converted to sRGB'})`);
   if (out.colours) notes.push(`${Math.min(out.colours, colours || out.colours)} colours at most: more are reduced, ${dither ? 'with' : 'without'} dithering`);
   else if (out.id !== 'ico') notes.push(out.lossy ? `lossy, quality ${quality}` : 'lossless');
   return notes;

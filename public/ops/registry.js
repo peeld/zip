@@ -136,12 +136,12 @@ export const OPS = [
   { id: 'encode', group: 'encode', title: 'Encode as text', description: 'Encode one file as base32, ascii85, quoted-printable or URL-encoded text.',
     input: {}, options: [textFormat('the text format')], aliases: { base32: 'base32', base32hex: 'base32hex', ascii85: 'ascii85' } },
   // Takes images, but only while it's the running command: a dropped image still goes to zip.
-  { id: 'convert', group: 'image', title: 'Convert an image', description: 'Convert an image (SVG, TIFF, OpenRaster, Krita too) to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM.',
-    input: { accept: '.png,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.avif,.qoi,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.svg,.svgz,.tif,.tiff,.ora,.kra,'
+  { id: 'convert', group: 'image', title: 'Convert an image', description: 'Convert an image (SVG, TIFF, Photoshop, OpenRaster, Krita too) to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM.',
+    input: { accept: '.png,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.avif,.qoi,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.svg,.svgz,.tif,.tiff,.ora,.kra,.psd,.psb,'
       + 'image/png,image/jpeg,image/gif,image/webp,image/bmp,image/x-icon,image/vnd.microsoft.icon,image/avif,image/qoi,image/x-tga,'
       + 'image/x-portable-bitmap,image/x-portable-graymap,image/x-portable-pixmap,image/x-portable-anymap,image/svg+xml,image/tiff,'
-      + 'image/openraster,application/x-krita',
-      sniff: ['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra'] },
+      + 'image/openraster,application/x-krita,image/vnd.adobe.photoshop',
+      sniff: ['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd'] },
     options: [
       { name: 'to', positional: true, type: 'choice', default: 'png', help: 'the format to write',
         values: [['png', 'PNG'], ['jpeg', 'JPEG'], ['webp', 'WebP'], ['gif', 'GIF'], ['ico', 'ICO'], ['bmp', 'BMP'], ['tiff', 'TIFF'], ['tga', 'TGA'], ['qoi', 'QOI'], ['ppm', 'PPM']],

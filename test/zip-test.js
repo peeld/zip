@@ -1744,6 +1744,42 @@ async function run() {
     for (const n of ['layers.ora', 'old.ora', 'art.kra']) layeredTypes.push(await sniffFile(await img(n)));
     check(layeredTypes.join() === 'ora,ora,kra' && await sniffFile(await fx2('python.zip')) === 'zip',
       `sniffFile: OpenRaster and Krita by their mimetype entry, other zips stay zip (${layeredTypes})`);
+    // Photoshop (lib/psd.js): the merged image, built by hand in run_tests.py (make_psd_fixtures).
+    const PSDS = ['psd-rgb.psd', 'psb-rgb.psb', 'psd-flat-layers.psd', 'psd-alpha.psd', 'psd-grey16.psd', 'psd-index.psd', 'psd-cmyk.psd',
+      'psd-bitmap.psd', 'psd-lab.psd', 'psd-float.psd'];
+    const psds = {};
+    for (const n of PSDS) psds[n] = await info(n);
+    const psdFmt = (i) => `${fmt(i)} ${i.label} L${i.layers}${i.colour ? ` ${i.colour}` : ''}`;
+    const psdExpect = {
+      'psd-rgb.psd': 'psd 64x48 d8 o1 [ICC profile,XMP] Photoshop L2', 'psb-rgb.psb': 'psd 64x48 d8 o1 [] Photoshop PSB L1',
+      'psd-flat-layers.psd': 'psd 64x48 d8 o1 [] Photoshop L0', 'psd-alpha.psd': 'psd 40x24 alpha d8 o1 [] Photoshop L2',
+      'psd-grey16.psd': 'psd 40x30 d16 o1 [] Photoshop L2 grey', 'psd-index.psd': 'psd 64x48 alpha d8 o1 [] Photoshop L0 indexed',
+      'psd-cmyk.psd': 'psd 64x48 d8 o1 [] Photoshop L0 CMYK', 'psd-bitmap.psd': 'psd 30x20 d1 o1 [] Photoshop L0 bitmap',
+      'psd-lab.psd': 'psd 64x48 d8 o1 [] Photoshop L0 Lab', 'psd-float.psd': 'psd 32x16 d32 o1 [] Photoshop L1',
+    };
+    for (const [n, want] of Object.entries(psdExpect)) check(psdFmt(psds[n]) === want, `imageInfo: ${n} (${psdFmt(psds[n])})`);
+    const psdNotes = (n) => imageNotes(psds[n], 'png').join('; ');
+    check(psdNotes('psd-rgb.psd') === 'the merged image only: 2 layers not kept; XMP dropped; ICC colour profile dropped (colours not converted); lossless'
+      && psdNotes('psd-flat-layers.psd') === 'lossless'
+      && psdNotes('psd-cmyk.psd') === 'CMYK: made RGB without a colour profile, so colours are rough; lossless'
+      && psdNotes('psd-float.psd') === 'the merged image only: 1 layer not kept; 32-bit (linear light): made sRGB, clipped to 0-1; 32-bit: written as 8-bit; lossless',
+      `imageNotes: Photoshop (${['psd-rgb.psd', 'psd-flat-layers.psd', 'psd-cmyk.psd', 'psd-float.psd'].map(psdNotes).join(' | ')})`);
+    const refused = [];
+    for (const n of ['psd-nocompat.psd', 'psd-multi.psd']) {
+      try { await info(n); refused.push('read'); } catch (e) { refused.push(e.message); }
+    }
+    check(refused[0] === 'Photoshop, 64 × 48: can\'t convert it: it was saved without "Maximize compatibility", so the merged image in it isn\'t real '
+      + "(Photoshop leaves it white), and convert doesn't combine layers itself"
+      && refused[1] === "Photoshop, 64 × 48: can't convert it: multichannel images aren't read", `imageInfo: Photoshop files it refuses say why (${refused.join(' | ')})`);
+    refused.length = 0;
+    try { await convertImage(await img('psd-nocompat.psd')); } catch (e) { refused.push(e.message); }
+    check(refused[0]?.startsWith('can\'t decode this Photoshop file: it was saved without "Maximize compatibility"'), `convertImage: a PSD without a real merged image (${refused[0]})`);
+    check(await sniffFile(await img('psd-rgb.psd')) === 'psd' && await sniffFile(await img('psb-rgb.psb')) === 'psd', 'sniffFile: Photoshop (PSD and PSB)');
+    const psdText = [];
+    for (const n of ['psd-rgb.psd', 'psb-rgb.psb', 'psd-grey16.psd', 'psd-alpha.psd', 'psd-nocompat.psd']) psdText.push((await describeFile(await img(n))).text);
+    check(psdText[0] === 'Photoshop image, 64 × 48, 2 layers, ICC profile, XMP' && psdText[1] === 'Photoshop PSB image, 64 × 48, 1 layer'
+      && psdText[2] === 'Photoshop image, 40 × 30, grey, 16-bit, 2 layers' && psdText[3] === 'Photoshop image, 40 × 24, with alpha, 2 layers'
+      && psdText[4] === 'Photoshop image', `describeFile: Photoshop (${psdText.join(' | ')})`);
     const layeredText = [];
     for (const n of ['layers.ora', 'art.kra', 'old.ora']) layeredText.push((await describeFile(await img(n))).text);
     check(layeredText[0] === 'OpenRaster image, 40 × 24, with alpha, 3 layers' && layeredText[1] === 'Krita image, 64 × 48, 2 layers'
@@ -1773,6 +1809,8 @@ async function run() {
       ['alpha.png', 'tiff', 'alpha-bg.tif', { background: '#000080' }],
       // OpenRaster / Krita: the merged image.
       ['layers.ora', 'png', 'from-ora.png'], ['art.kra', 'png', 'from-kra.png'], ['art.kra', 'jpeg', 'from-kra.jpg'],
+      // Photoshop: the merged image.
+      ...PSDS.map((n) => [n, 'png', `from-${n.replace('.', '-')}.png`]),
     ];
     for (const [src, type, out, more] of conversions) {
       try {
@@ -1806,6 +1844,9 @@ async function run() {
     await showImg('layers.ora', await img('layers.ora'));
     check(v.mode === 'image' && v.image.naturalWidth === 40 && v.el.textContent.includes('OpenRaster, 40 × 24'),
       `viewer: an OpenRaster file shows its merged image (${v.el.textContent.slice(0, 80)})`);
+    await showImg('poster.psd', await img('psd-rgb.psd'));
+    check(v.mode === 'image' && v.image.naturalWidth === 64 && v.el.textContent.includes('Photoshop, 64 × 48'),
+      `viewer: a Photoshop file shows its merged image (${v.el.textContent.slice(0, 80)})`);
     await showImg('icons.ico', await img('icons.ico'));
     check(v.mode === 'image' && v.image.classList.contains('tiny'), 'viewer: a 48 x 48 icon is shown bigger');
     const svg = new Blob(['<?xml version="1.0"?>\n<!-- c -->\n<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">'
@@ -1925,6 +1966,8 @@ async function run() {
     check(opener('a.zip') === 'unzip' && opener('a.dat', 'tar.gz') === 'untar' && opener('a.gz', 'gz') === 'gunzip'
       && opener('x.b64', null) === 'unbase64' && opener('a.br') === 'unbrotli' && opener('a.b32') === 'decode',
       'openerFor: the reader, by content or by name');
+    check(opener('a.psd', 'psd') === 'convert' && opener('big.psb', null) === 'convert' && pickOp(OPS, [f('a.psd')], null, ['psd'])?.id === 'zip',
+      'openerFor / pickOp: a Photoshop file goes to convert (zip when nothing runs)');
     check(opener('art.kra', 'kra') === 'convert' && opener('x.ora', 'ora') === 'convert' && opener('x.ora', null) === 'convert'
       && pickOp(OPS, [f('x.ora')], null, ['ora'])?.id === 'zip' && pickOp(OPS, [f('x.ora')], 'unzip', ['ora'])?.id === 'unzip'
       && pickOp(OPS, [f('x.kra')], 'convert', ['kra'])?.id === 'convert' && pickOp(OPS, [f('x.png')], 'unzip', ['png'])?.id === 'zip',
@@ -2350,7 +2393,7 @@ async function run() {
           css.remove();
         }
         check(cutMiddle('IMG_20231224_183012.jpg', 17) === 'IMG_20…183012.jpg' && cutMiddle('a.png', 17) === 'a.png'
-          && isImageName('x/Y.JPEG') && isImageName('a.svg') && isImageName('art.KRA') && !isImageName('a.svgz') && !isImageName('a.txt'), 'grid: cutMiddle, isImageName');
+          && isImageName('x/Y.JPEG') && isImageName('a.svg') && isImageName('art.KRA') && isImageName('a.psd') && isImageName('big.psb') && !isImageName('a.svgz') && !isImageName('a.txt'), 'grid: cutMiddle, isImageName');
       }
       if (op.id === 'untar') {
         await api.addFiles([{ path: 'pax.tar.gz', file: new File([await fx2('pax.tar.gz')], 'pax.tar.gz') }]);

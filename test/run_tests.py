@@ -1945,6 +1945,7 @@ def make_image_fixtures(work: Path) -> bool:
     checker.convert("RGB").save(d / "checker.png")
     make_tiff_fixtures(d, icc, exif)
     make_layered_fixtures(d)
+    make_psd_fixtures(d)
     make_sheet_fixtures(work, d)
     return True
 
@@ -1982,6 +1983,157 @@ def make_layered_fixtures(d: Path):
                '</layers></IMAGE></DOC>')
     layered(d / "art.kra", "application/x-krita", {"maindoc.xml": maindoc, "layers/layer2": b"not a png", "layers/layer4": b"not a png",
                                                     "preview.png": solid((0, 0, 255, 255)), "mergedimage.png": png(pattern(64, 48))})
+
+
+def packbits(row: bytes) -> bytes:
+    """PackBits (PSD / TIFF RLE): runs of 3+ as repeats, the rest as literals."""
+    out, i, lit = bytearray(), 0, bytearray()
+
+    def flush():
+        for k in range(0, len(lit), 128):
+            part = lit[k:k + 128]
+            out.append(len(part) - 1)
+            out.extend(part)
+        lit.clear()
+    while i < len(row):
+        j = i
+        while j < len(row) and j - i < 128 and row[j] == row[i]:
+            j += 1
+        if j - i >= 3:
+            flush()
+            out.append(257 - (j - i))
+            out.append(row[i])
+            i = j
+        else:
+            lit.append(row[i])
+            i += 1
+    flush()
+    return bytes(out)
+
+
+def psd_file(w, h, mode, depth, planes, *, psb=False, rle=False, colour=b"", resources=b"", layers=b"", channels=None):
+    """A Photoshop file by the spec: `planes` (bytes per channel, rows of the merged image), `layers` the
+    layer and mask section's contents."""
+    L = ">Q" if psb else ">I"
+    head = b"8BPS" + struct.pack(">H6xHIIHH", 2 if psb else 1, channels or len(planes), h, w, depth, mode)
+    row = (w + 7) // 8 if depth == 1 else w * depth // 8
+    if rle:
+        rows = [packbits(pl[y * row:(y + 1) * row]) for pl in planes for y in range(h)]
+        data = struct.pack(">H", 1) + b"".join(struct.pack(">I" if psb else ">H", len(r)) for r in rows) + b"".join(rows)
+    else:
+        data = struct.pack(">H", 0) + b"".join(planes)
+    return (head + struct.pack(">I", len(colour)) + colour + struct.pack(">I", len(resources)) + resources
+            + struct.pack(L, len(layers)) + layers + data)
+
+
+def psd_resource(rid: int, data: bytes) -> bytes:
+    return b"8BIM" + struct.pack(">H", rid) + b"\0\0" + struct.pack(">I", len(data)) + data + b"\0" * (len(data) & 1)
+
+
+def psd_version(real: bool) -> bytes:
+    """Resource 1057, version info: hasRealMergedData, as Photoshop writes it (0 without "Maximize compatibility")."""
+    u = lambda t: struct.pack(">I", len(t)) + t.encode("utf-16-be")
+    return psd_resource(1057, struct.pack(">IB", 1, 1 if real else 0) + u("Adobe Photoshop") + u("Adobe Photoshop 2024") + struct.pack(">I", 1))
+
+
+def psd_layers(kinds, *, psb=False, negative=False, tagged=None):
+    """A layer and mask section of empty layers (no channels), one per entry of `kinds`: None for a plain
+    layer, or an 'lsct' type (1: group, 3: a group's end marker). `tagged`: put the layer info in an
+    Lr16 / Lr32 block after the global mask, as Photoshop does for 16 / 32-bit files."""
+    recs = b""
+    for k, kind in enumerate(kinds):
+        name = f"Layer {k}".encode()
+        pname = bytes([len(name)]) + name
+        pname += b"\0" * (-len(pname) % 4)
+        extra = struct.pack(">II", 0, 0) + pname
+        if kind is not None:
+            extra += b"8BIM" + b"lsct" + struct.pack(">II", 4, kind)
+        recs += struct.pack(">iiiiH", 0, 0, 0, 0, 0) + b"8BIMnorm" + bytes([255, 0, 0, 0]) + struct.pack(">I", len(extra)) + extra
+    info = struct.pack(">h", -len(kinds) if negative else len(kinds)) + recs
+    info += b"\0" * (len(info) & 1)
+    L = ">Q" if psb else ">I"
+    if tagged:
+        return struct.pack(L, 0) + struct.pack(">I", 0) + b"8BIM" + tagged.encode() + struct.pack(L, len(info)) + info
+    return struct.pack(L, len(info)) + info + struct.pack(">I", 0)
+
+
+def psd_lab(L8, a8, b8):
+    """lib/psd.js's Lab (D50) to sRGB, for the expected pixels."""
+    def srgb(v):
+        c = min(1, max(0, v))
+        return round(255 * (12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055))
+    fy = (L8 * 100 / 255 + 16) / 116
+    fx, fz = fy + (a8 - 128) / 500, fy - (b8 - 128) / 200
+    f = lambda t: t ** 3 if t > 6 / 29 else 3 * (6 / 29) ** 2 * (t - 4 / 29)
+    X, Y, Z = 0.96422 * f(fx), f(fy), 0.82521 * f(fz)
+    return (srgb(3.1338561 * X - 1.6168667 * Y - 0.4906146 * Z), srgb(-0.9787684 * X + 1.9161415 * Y + 0.0334540 * Z),
+            srgb(0.0719453 * X - 0.2289914 * Y + 1.4052427 * Z))
+
+
+def psd_expected():
+    """name -> (size, RGBA pixels) that each img/psd-*.psd should convert to (built with the same numbers
+    as make_psd_fixtures)."""
+    w, h = 64, 48
+    px = list(pattern(w, h).getdata())
+    exp = {"psd-rgb.psd": px, "psb-rgb.psb": px, "psd-flat-layers.psd": px}
+    exp = {k: ((w, h), [(*p, 255) for p in v]) for k, v in exp.items()}
+    exp["psd-alpha.psd"] = ((40, 24), list(alpha_pattern(40, 24).getdata()))
+    exp["psd-grey16.psd"] = ((40, 30), [(v, v, v, 255) for v in (round(((x * 1600 + y * 37) % 65536) / 257) for y in range(30) for x in range(40))])
+    exp["psd-index.psd"] = ((w, h), [(0, 0, 0, 0) if (x + y) % 16 == 3 else (((x + y) % 16) * 16, 255 - ((x + y) % 16) * 16, 77, 255)
+                                    for y in range(h) for x in range(w)])
+    exp["psd-cmyk.psd"] = ((w, h), [(round(r * k / 255), round(g * k / 255), round(b * k / 255), 255)
+                                   for (r, g, b), k in zip(px, (200 + (x % 56) for y in range(h) for x in range(w)))])
+    exp["psd-bitmap.psd"] = ((30, 20), [(0, 0, 0, 255) if (x * y) % 3 == 0 else (255, 255, 255, 255) for y in range(20) for x in range(30)])
+    exp["psd-lab.psd"] = ((w, h), [(*psd_lab(r, g, b), 255) for r, g, b in px])
+    def srgb(v):
+        return round(255 * (12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055))
+    exp["psd-float.psd"] = ((32, 16), [(srgb(x / 31), srgb(y / 15), srgb(((x + y) % 8) / 7), 255) for y in range(16) for x in range(32)])
+    return exp
+
+
+def make_psd_fixtures(d: Path):
+    """img/psd-*.psd and psb-rgb.psb: Photoshop files built by hand (Pillow reads PSD but can't write it),
+    one per colour mode and depth lib/psd.js reads, and the ones it refuses."""
+    w, h = 64, 48
+    rgb = pattern(w, h)
+    planes = [bytes(rgb.getchannel(c).tobytes()) for c in "RGB"]
+    meta = psd_version(True) + psd_resource(1039, b"\0" * 128) + psd_resource(1060, b"<x:xmpmeta/>")
+    # Two layers and a group (its end marker, the layers, then the group, bottom to top).
+    (d / "psd-rgb.psd").write_bytes(psd_file(w, h, 3, 8, planes, resources=meta, layers=psd_layers([3, None, None, 1])))
+    (d / "psb-rgb.psb").write_bytes(psd_file(w, h, 3, 8, planes, psb=True, rle=True, layers=psd_layers([None], psb=True)))
+    (d / "psd-flat-layers.psd").write_bytes(psd_file(w, h, 3, 8, planes, rle=True))  # no layer section: a flattened file
+    # The merged transparency: a negative layer count and a 4th channel; the colours laid over white.
+    ap = alpha_pattern(40, 24)
+    matted = [tuple(round(c * a / 255 + 255 * (1 - a / 255)) for c in (r, g, b)) + (a,) for r, g, b, a in ap.getdata()]
+    (d / "psd-alpha.psd").write_bytes(psd_file(40, 24, 3, 8, [bytes(p[c] for p in matted) for c in range(4)], rle=True,
+                                               layers=psd_layers([None, None], negative=True)))
+    # 16-bit grey, its layers in an Lr16 block.
+    g16 = b"".join(struct.pack(">H", (x * 1600 + y * 37) % 65536) for y in range(30) for x in range(40))
+    (d / "psd-grey16.psd").write_bytes(psd_file(40, 30, 1, 16, [g16], layers=psd_layers([None, None], tagged="Lr16")))
+    # Indexed: a planar palette, index 3 transparent (resource 1047).
+    pal = bytearray(768)
+    for k in range(16):
+        pal[k], pal[256 + k], pal[512 + k] = k * 16, 255 - k * 16, 77
+    idx = bytes((x + y) % 16 for y in range(h) for x in range(w))
+    (d / "psd-index.psd").write_bytes(psd_file(w, h, 2, 8, [idx], colour=bytes(pal), resources=psd_resource(1047, struct.pack(">H", 3))))
+    # CMYK, stored inverted (255: no ink): the pattern as C, M, Y and a K that varies.
+    k = bytes(200 + (x % 56) for y in range(h) for x in range(w))
+    (d / "psd-cmyk.psd").write_bytes(psd_file(w, h, 4, 8, planes + [k], rle=True))
+    # Bitmap: 1 bit a pixel, 1 is black, rows padded to a byte.
+    rows = b""
+    for y in range(20):
+        bits = [(x * y) % 3 == 0 for x in range(30)] + [False] * 2
+        rows += bytes(sum(bit << (7 - i) for i, bit in enumerate(bits[j:j + 8])) for j in range(0, 32, 8))
+    (d / "psd-bitmap.psd").write_bytes(psd_file(30, 20, 0, 1, [rows]))
+    (d / "psd-lab.psd").write_bytes(psd_file(w, h, 9, 8, planes))
+    flt = [b"".join(struct.pack(">f", v) for v in vals) for vals in (
+        [x / 31 for y in range(16) for x in range(32)], [y / 15 for y in range(16) for x in range(32)],
+        [((x + y) % 8) / 7 for y in range(16) for x in range(32)])]
+    (d / "psd-float.psd").write_bytes(psd_file(32, 16, 3, 32, flt, layers=psd_layers([None], tagged="Lr32")))
+    # Refused: saved without "Maximize compatibility" (the merged image is white), and multichannel.
+    white = [b"\xff" * (w * h)] * 3
+    (d / "psd-nocompat.psd").write_bytes(psd_file(w, h, 3, 8, white, resources=psd_version(False), layers=psd_layers([None, None])))
+    (d / "psd-multi.psd").write_bytes(psd_file(w, h, 7, 8, planes))
 
 
 def make_sheet_fixtures(work: Path, d: Path):
@@ -2192,6 +2344,20 @@ def verify_images(work: Path, results: list):
         check(alpha_ok and off <= 5, f"convert: an OpenRaster file -> its merged image as PNG (alpha exact: {alpha_ok}, colour off by {off} where alpha > 50)")
     if im := load("from-kra.png", "PNG", (64, 48)):
         check(list(im.convert("RGB").getdata()) == list(pattern(64, 48).getdata()), "convert: a Krita file -> its merged image as PNG, exactly")
+    # Photoshop: the merged image of each colour mode and depth, against the numbers the fixture was made from.
+    try:
+        ref = Image.open(src / "psd-rgb.psd")
+        ref.load()
+        check(list(ref.convert("RGB").getdata()) == list(pattern(64, 48).getdata()), "PSD fixtures: Pillow reads psd-rgb.psd as the pattern")
+    except Exception as e:
+        check(False, f"PSD fixtures: Pillow can't read psd-rgb.psd ({e})")
+    for name, (size, exp) in psd_expected().items():
+        if im := load(f"from-{name.replace('.', '-')}.png", "PNG", size):
+            got = list(im.convert("RGBA").getdata())
+            alpha_ok = all(a[3] == b[3] for a, b in zip(got, exp))
+            off = max((abs(x - y) for p, q in zip(got, exp) if q[3] > 50 for x, y in zip(p[:3], q[:3])), default=0)
+            tol = 5 if name == "psd-alpha.psd" else 1 if name in ("psd-lab.psd", "psd-float.psd") else 0
+            check(alpha_ok and off <= tol, f"convert: {name} -> PNG (alpha exact: {alpha_ok}, colour off by {off} at most)")
     if im := load("from-kra.jpg", "JPEG", (64, 48)):
         got, exp = list(im.getdata()), list(pattern(64, 48).getdata())
         err = sum(abs(a - b) for p, q in zip(got, exp) for a, b in zip(p, q)) / len(exp) / 3

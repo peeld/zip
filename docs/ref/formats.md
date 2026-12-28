@@ -840,6 +840,24 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   strips, the IFD at the end. The LZW encoder follows libtiff: widen when the
   next code passes `2^width - 1`, clear at 4094, and count the decoder's
   extra entry before the end code. ~0.6 s each way for 12 megapixels in Node.
+- **Photoshop (.psd, .psb) is ours (`lib/psd.js`)**, loaded only for one.
+  `sniffType` knows `8BPS` (version 1 PSD, 2 PSB). `psdInfo(blob)` reads the
+  header, the image resources (1057 version info: `hasRealMergedData`; 1039
+  ICC, 1058 / 1059 EXIF, 1060 XMP, 1028 IPTC, 1047 indexed transparency)
+  and counts layers from the layer records (or, in 16 / 32-bit files, the
+  `Lr16` / `Lr32` block after the global mask; at most 16 MB read), leaving
+  out groups and their end markers (`lsct` 1 / 2 / 3). `readPsd(blob, check)`
+  reads only the image data section at the end: planar, raw or PackBits (row
+  byte counts are 2 bytes in a PSD, 4 in a PSB), only the channels it needs.
+  Modes: bitmap (1 is black), grey / duotone, indexed (planar palette),
+  RGB, CMYK (stored inverted, so a colour is its value × K / 255), Lab (D50,
+  Bradford to sRGB); 16-bit `/ 257`; 32-bit floats are linear light, made
+  sRGB. A negative layer count means the first extra channel is the merged
+  transparency; Photoshop stores the colours laid over white there, so that's
+  undone (as psd-tools does). `imageInfo` gives `colour` for non-RGB modes and
+  `layers`; `imageNotes` says the layers aren't kept, CMYK is rough, and so on.
+  Refused before decoding (`hasRealMergedData` 0, multichannel, ZIP
+  compression 2 / 3, depths a mode doesn't have).
 - **OpenRaster (.ora) and Krita (.kra)** are zips of layers that also hold
   the flattened picture as `mergedimage.png` (required since OpenRaster
   0.0.5; Krita writes one too). `sniffFile` and `sniffImage` know them by
@@ -991,7 +1009,7 @@ extension. `sniffFile(file)` is the routing type: sniffType's ext,
 bytes are a tar / cpio header, `lzma` for a legacy .lzma header (see xz above), `uu`
 for text starting with a uuencode `begin` line, `iso` for an ISO 9660
 image (`CD001` at byte 32769), `zlib` for zlib data that inflates, `svg` /
-`svgz`, `ora` / `kra` for a zip that's an OpenRaster / Krita image (its
+`svgz`, `psd` (sniffType: `8BPS`), `ora` / `kra` for a zip that's an OpenRaster / Krita image (its
 `mimetype` entry), or `hex` for an xxd / hexdump -C dump. Used by
 unbase64 for naming and by the shell for routing.
 

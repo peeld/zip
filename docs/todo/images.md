@@ -13,10 +13,12 @@ how it works: [../ref/formats.md](../ref/formats.md), "Images"). The later
 phases below are open. Under way: **phase 7, frames, layers and contact
 sheets**. Its first steps are done: a thumbnail grid in every archive listing
 ([../done/2026-12-26-contact-sheet.md](../done/2026-12-26-contact-sheet.md)),
-and OpenRaster / Krita merged images in `convert`
-([../done/2026-12-27-ora-kra.md](../done/2026-12-27-ora-kra.md)); next are
-the PSD flattened image and the frame reader (animated GIF / APNG / WebP,
-TIFF pages). See below.
+OpenRaster / Krita merged images in `convert`
+([../done/2026-12-27-ora-kra.md](../done/2026-12-27-ora-kra.md)), and the
+Photoshop merged image in `convert`
+([../done/2026-12-27-psd.md](../done/2026-12-27-psd.md)); next are the
+frame reader (animated GIF / APNG / WebP, TIFF pages) and the `frames` op
+(PSD layers among them). See below.
 
 The rule it relies on was relaxed for it: images (SVG included) may be
 decoded through `<img>` from a `blob:` URL or with `createImageBitmap`, never
@@ -205,8 +207,10 @@ Formats, each its own small module:
   (raw or PackBits RLE, planar, 8/16/32-bit, RGB / grey / CMYK / indexed /
   bitmap). It's real only when the file was saved with "maximize
   compatibility" (Photoshop's default); without it the flattened image may
-  be blank or white. Check fixtures from real Photoshop, then detect it
-  and say so rather than show a blank. Layers: the layer and mask section
+  be blank or white. Done: `lib/psd.js` reads it for `convert`, and refuses
+  a file whose version info says it isn't real
+  ([../done/2026-12-27-psd.md](../done/2026-12-27-psd.md)); still to check
+  against files from real Photoshop. Left, layers: the layer and mask section
   (name, bounds, opacity, blend key, hidden flag, channels raw / RLE /
   ZIP / ZIP with prediction; ZIP via `DecompressionStream('deflate')`).
   Groups come from `lsct` section dividers (layers are stored bottom to top,
@@ -393,9 +397,12 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
    ([../done/2026-12-26-contact-sheet.md](../done/2026-12-26-contact-sheet.md)).
 2. ~~ORA / KRA merged image in `convert`~~: done
    ([../done/2026-12-27-ora-kra.md](../done/2026-12-27-ora-kra.md)).
-3. PSD flattened image in `convert`, then PSD layers in `frames`.
+3. ~~PSD flattened image in `convert`~~: done
+   ([../done/2026-12-27-psd.md](../done/2026-12-27-psd.md)). PSD layers
+   move to step 4, with `frames`.
 4. The frame reader for GIF / APNG / WebP (and TIFF pages, ICO sizes):
-   `frames`, `convert -f`, labels in the grid, the viewer's stepper.
+   `frames`, `convert -f`, labels in the grid, the viewer's stepper. Then
+   PSD and ORA layers in `frames`.
 5. Animated output: APNG, then WebP, then GIF; `--speed` / `--loop`;
    then `animate`.
 6. Saved contact sheet (`frames --sheet`, `sheet`).
