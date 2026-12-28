@@ -5,6 +5,7 @@
 //   const anim = await readFrames(file);   // { format, label, width, height, loop, frames, notes }
 //   const maker = framePngs(anim);         // maker.png(i): Promise<Blob>, frame i as a PNG
 //   for await (const { index, blob } of maker.all()) …
+//   await framePng(file, 3)                // frame 3 (or 'last') as a PNG, for convert -f
 //
 // Each file is split into one-frame files that the browser decodes itself, so
 // no LZW / deflate / VP8 decoder is needed here:
@@ -470,4 +471,29 @@ export function framePngs(anim, { raw = false } = {}) {
       }
     },
   };
+}
+
+/**
+ * `-f`'s value as typed: null (not given), a frame number from 1, or 'last'.
+ * Throws a message for anything else.
+ */
+export function parseFrame(text) {
+  const v = String(text ?? '').trim().toLowerCase();
+  if (v === '') return null;
+  if (v === 'last') return 'last';
+  if (/^\d+$/.test(v) && Number(v) >= 1) return Number(v);
+  throw new Error(`-f takes a frame number (1 is the first) or last, not '${text}'`);
+}
+
+/** The index (from 0) of frame `pick` (from parseFrame) of an animation with `count` frames. */
+export function frameIndex(pick, count, label) {
+  if (pick === 'last') return count - 1;
+  if (pick > count) throw new Error(`-f ${pick}: this ${label} has ${count === 1 ? 'one frame' : `${count} frames`}`);
+  return pick - 1;
+}
+
+/** Frame `pick` (a number from 1, or 'last') of the animation in `blob`, combined, as a PNG. */
+export async function framePng(blob, pick) {
+  const anim = await readFrames(blob);
+  return framePngs(anim).png(frameIndex(pick, anim.frames.length, anim.label));
 }

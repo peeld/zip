@@ -152,6 +152,7 @@ export const OPS = [
       { name: 'background', short: 'b', type: 'colour', placeholder: 'white', help: 'fill transparency with this colour (JPEG / BMP / PPM: white if not set)' },
       { name: 'colours', short: 'c', type: 'int', min: 2, max: 256, default: 256, help: 'GIF: the most colours in the palette' },
       { name: 'dither', type: 'bool', default: true, help: 'GIF: dither when colours are reduced (--no-dither: nearest colour)' },
+      { name: 'frame', short: 'f', type: 'text', what: 'n|last', remember: false, help: 'an animated GIF / APNG / WebP: the frame to keep (1 is the first)' },
     ],
     aliases: { topng: 'png', tojpg: 'jpeg', towebp: 'webp', togif: 'gif', toico: 'ico', totiff: 'tiff' } },
   // Like convert, takes images only while it's the running command.

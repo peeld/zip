@@ -1928,6 +1928,58 @@ async function run() {
     }
     check(refused[0] === 'not an animation this reads (GIF, APNG or WebP)' && refused[1] === 'this GIF has no frames' && MAX_FRAMES === 10000,
       `readFrames: refuses what it can't read (${refused.join(' | ')})`);
+
+    // convert -f: one frame, drawn in the worker. run_tests.py checks the uploads (frames-out/convert-*) against Pillow.
+    const { parseFrame, frameIndex } = await import('../public/lib/frames.js');
+    const fail = (f) => { try { f(); return ''; } catch (e) { return e.message; } };
+    check(parseFrame('3') === 3 && parseFrame(' LAST ') === 'last' && parseFrame('') === null && parseFrame(undefined) === null
+      && fail(() => parseFrame('0')) === "-f takes a frame number (1 is the first) or last, not '0'" && fail(() => parseFrame('2-4')) !== ''
+      && frameIndex('last', 5) === 4 && frameIndex(5, 5) === 4 && fail(() => frameIndex(9, 5, 'GIF')) === '-f 9: this GIF has 5 frames',
+      'parseFrame / frameIndex: a number from 1 or last; past the end says how many there are');
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const wait = async (cond) => { for (let i = 0; i < 100 && !cond(); i++) await sleep(50); return cond(); };
+    const croot = document.createElement('div');
+    const capi = (await import('../public/ops/convert/op.js')).mount(croot, { options: { to: 'png', quality: 90, width: '', height: '', background: '', frame: '' } });
+    const ctext = () => croot.querySelector('.muted')?.textContent || '';
+    const cgo = croot.querySelector('button.primary');
+    const cadd = async (n) => { await capi.addFiles([{ path: n, file: new File([await img(n)], n) }]); await sleep(100); };
+    await cadd('frames.gif');
+    check(ctext().startsWith('GIF, 64 × 48 (alpha, 5 frames). As PNG:') && ctext().includes('only the first of 5 frames is kept (-f picks another)'),
+      `convert op: an animated GIF says how many frames it has (${ctext()})`);
+    const convertTo = async (opts, upload) => {
+      capi.setOptions(opts);
+      await sleep(100);
+      // A file of the same name replaces the one made before: look for a new blob, not a longer list.
+      const old = new Set(capi.products.items.map((p) => p.blob));
+      const made = () => capi.products.items.find((p) => !old.has(p.blob));
+      cgo.click();
+      if (!await wait(made)) return check(false, `convert -f: nothing made for ${upload} (${croot.textContent.slice(0, 200)})`);
+      await post(`/upload/frames-out/${upload}`, made().blob);
+      return ctext();
+    };
+    const t3 = await convertTo({ to: 'png', frame: '3' }, 'convert-frames.gif-2.png');
+    check(t3?.includes('only frame 3 of 5 is kept'), `convert op: -f 3 (${t3})`);
+    await cadd('frames.png');
+    const tl = await convertTo({ to: 'png', frame: 'last' }, 'convert-frames.png-4.png');
+    check(tl?.includes('only frame 5 of 5 is kept'), `convert op: -f last of an APNG (${tl})`);
+    // The default image isn't a frame: -f 1 is the animation's first frame, not it.
+    await cadd('default.png');
+    await convertTo({ to: 'png', frame: '1' }, 'convert-default.png-0.png');
+    await cadd('frames.webp');
+    const tw = await convertTo({ to: 'jpeg', frame: '2' }, 'convert-frames.webp-1.jpg');
+    check(tw?.includes('only frame 2 of 5 is kept') && capi.products.items.some((p) => p.name === 'frames.jpg' && p.blob.type === 'image/jpeg'), `convert op: -f 2 of a WebP to JPEG (${tw})`);
+    capi.setOptions({ to: 'png', frame: '9' });
+    await sleep(100);
+    const past = croot.textContent.includes('frames.webp: -f 9: this WebP has 5 frames') && cgo.disabled;
+    await cadd('opaque.png');
+    const still2 = croot.textContent.includes('opaque.png: -f 9: this PNG has one frame') && cgo.disabled;
+    capi.setOptions({ frame: 'last' });
+    await sleep(100);
+    const stillLast = !cgo.disabled && !ctext().includes('frame');
+    capi.setOptions({ frame: 'x' });
+    await sleep(100);
+    check(past && still2 && stillLast && croot.textContent.includes("-f takes a frame number (1 is the first) or last, not 'x'") && cgo.disabled,
+      `convert op: -f past the end, on a still, or not a number (${croot.textContent.slice(0, 300)})`);
   }
 
   // 7a. Routing dropped files to an op.
@@ -2744,7 +2796,7 @@ async function optionsTests() {
   check(help[0].startsWith('[png|jpeg|webp|gif|ico|bmp|tiff|tga|qoi|ppm]') && help.some((l) => /^-q, --quality <1-100> +JPEG \/ WebP quality \(default 90\)$/.test(l)),
     `optionHelp (${help.join(' | ')})`);
   check(completeArg(convert, [], 'w').join() === 'webp' && completeArg(convert, [], '--w').join() === '--width'
-    && completeArg(convert, [], '-').length === 7 && completeArg(OPS.find((o) => o.id === 'encode'), [], 'base').join() === 'base32,base32hex',
+    && completeArg(convert, [], '-').length === 8 && completeArg(OPS.find((o) => o.id === 'encode'), [], 'base').join() === 'base32,base32hex',
     'completeArg: values and flags');
   const gc = p('gif -c 16 --no-dither');
   check(JSON.stringify(gc.values) === '{"to":"gif","colours":16,"dither":false}' && !gc.errors.length
@@ -2757,10 +2809,10 @@ async function optionsTests() {
     'registry options match lib/image.js OUTPUTS and lib/textenc.js ENCODINGS');
   let got = null;
   const form = optionsForm(convert, { ...defaults(convert), quality: 60 }, (vals) => { got = vals; });
-  check(form.fields.to.value === 'png' && form.fields.quality.value === '60' && form.el.querySelectorAll('label').length === 7, 'optionsForm: fields set');
+  check(form.fields.to.value === 'png' && form.fields.quality.value === '60' && form.el.querySelectorAll('label').length === 8, 'optionsForm: fields set');
   form.fields.width.value = '25%';
   form.fields.width.dispatchEvent(new Event('input'));
-  check(JSON.stringify(got) === '{"to":"png","quality":60,"width":"25%","height":"","background":"","colours":256,"dither":true}', `optionsForm: reports every value on a change (${JSON.stringify(got)})`);
+  check(JSON.stringify(got) === '{"to":"png","quality":60,"width":"25%","height":"","background":"","colours":256,"dither":true,"frame":""}', `optionsForm: reports every value on a change (${JSON.stringify(got)})`);
 
   // The pack ops: a positional name, and -0 for --no-compress.
   const zipOp = OPS.find((o) => o.id === 'zip'), tarOp = OPS.find((o) => o.id === 'tar');
@@ -3260,7 +3312,7 @@ async function shellTests() {
     check(cmd.value === 'convert -q 0x20 ' && !field('quality').hasAttribute('aria-invalid'), `shell: 0x hex from the popup (${cmd.value})`);
     type('convert -');
     key('Tab');
-    check(hint.textContent === '--quality  --width  --height  --background  --colours  --dither  --no-dither', `shell: Tab lists the flags (${hint.textContent})`);
+    check(hint.textContent === '--quality  --width  --height  --background  --colours  --dither  --no-dither  --frame', `shell: Tab lists the flags (${hint.textContent})`);
     type('convert we');
     key('Tab');
     check(cmd.value === 'convert webp ' && field('to').value === 'webp', `shell: Tab completes a value (${cmd.value})`);
@@ -3321,7 +3373,7 @@ async function shellTests() {
       `shell: an alias completes, and its popup has its words set (${cmd.value})`);
     type('topng -');
     key('Tab');
-    check(hint.textContent === '--quality  --width  --height  --background  --colours  --dither  --no-dither' && field('to').value === 'png', `shell: an alias's flags complete (${hint.textContent})`);
+    check(hint.textContent === '--quality  --width  --height  --background  --colours  --dither  --no-dither  --frame' && field('to').value === 'png', `shell: an alias's flags complete (${hint.textContent})`);
     type('help md5sum');
     await submit();
     check(d.getElementById('out').textContent.includes('hash - Checksums') && d.getElementById('out').textContent.includes('md5sum (hash md5)'),

@@ -81,7 +81,7 @@ loading the op. The ops with options:
 
 | op | options |
 |---|---|
-| `convert` | `[to]`, `-q <1-100>`, `-w` / `-h <px\|%>`, `-b <colour>`, `-c <2-256>`, `--no-dither` |
+| `convert` | `[to]`, `-q <1-100>`, `-w` / `-h <px\|%>`, `-b <colour>`, `-c <2-256>`, `--no-dither`, `-f <n\|last>` |
 | `frames` | `--raw` (each frame as stored, not combined) |
 | `encode` / `decode` | `[format]` |
 | `zip` | `[name]`, `--compress` / `-0` (store) |

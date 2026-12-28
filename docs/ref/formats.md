@@ -958,7 +958,11 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - **Where:** on the page, not in a worker. The decoding is the browser's and
   async. The canvas work is a few `drawImage` and `getImageData` calls per
   frame. A job per frame in a worker would have to draw every frame before
-  it again.
+  it again. `convert -f` is the exception: one frame, one job, so the image
+  task (`lib/tasks.js`, `frame` in its args) calls `framePng(blob, n)` in
+  the worker and converts the PNG it gives. `convert`'s `inspect` reads the
+  frame count on the page (`readFrames`), to say "only frame 3 of 5 is
+  kept" and to refuse `-f 9` before anything is drawn.
 - **Memory:** the file is read whole once, to find the frames. After that,
   one canvas, the saved rectangle, and the PNG being handed on. At most
   `MAX_FRAMES` (10 000) frames; the canvas within `tooBig` (lib/image.js).

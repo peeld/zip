@@ -925,7 +925,9 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
     notes.push(info.width != null ? `${icoSizes(info.width, info.height).join(', ')} px icons` : 'icons up to 256 px');
     if (info.width !== info.height) notes.push('padded to a square');
   }
-  if (info.animated) notes.push('only the first frame is kept');
+  // info.frames / info.frame: the frame count and the one picked (convert -f, through lib/frames.js).
+  if (info.frame) notes.push(`only frame ${info.frame} of ${info.frames} is kept`);
+  else if (info.animated) notes.push(info.frames ? `only the first of ${info.frames} frames is kept (-f picks another)` : 'only the first frame is kept');
   // OpenRaster, Krita, Photoshop: a file with no layers (a flattened PSD) loses none.
   if ('layers' in info && info.layers !== 0) {
     notes.push(info.layers == null ? 'the merged image only: layers not kept'

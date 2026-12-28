@@ -283,6 +283,11 @@ An `archiveOp`. Its entries are the items as PNG files. Groups are folders
 
 ### `convert` with frames
 
+**`-f` built** for GIF / APNG / WebP, with a number or `last` (no ranges or
+layer names yet): [../done/2026-12-27-convert-frame.md](../done/2026-12-27-convert-frame.md).
+The line says "GIF, 64 × 48 (alpha, 5 frames). As PNG: only the first of 5
+frames is kept (-f picks another)", or "only frame 3 of 5 is kept".
+
 The line next to the file says what happens to them:
 
 ```
@@ -418,8 +423,10 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
    move to step 4, with `frames`.
 4. The frame reader for GIF / APNG / WebP, `frames` and labels in the grid:
    done ([../done/2026-12-27-frames.md](../done/2026-12-27-frames.md)).
-   Left: `convert -f`, the viewer's stepper, TIFF pages and ICO sizes, then
-   PSD and ORA layers in `frames`.
+   `convert -f` (a number or `last`) is done too
+   ([../done/2026-12-27-convert-frame.md](../done/2026-12-27-convert-frame.md)).
+   Left: the viewer's stepper, TIFF pages and ICO sizes, then PSD and ORA
+   layers in `frames`.
 5. Animated output: APNG, then WebP, then GIF; `--speed` / `--loop`;
    then `animate`.
 6. Saved contact sheet (`frames --sheet`, `sheet`).

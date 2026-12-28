@@ -2235,6 +2235,28 @@ def verify_frames(work: Path, results: list):
         tiles.append(gif.tile[0][1] if gif.tile else None)  # (x0, y0, x1, y1) of the stored frame
     ok = len(raw) == len(tiles) and all(Image.open(p).size == (t[2] - t[0], t[3] - t[1]) for p, t in zip(raw, tiles) if t)
     check(ok, f"frames --raw: frames.gif's {len(raw)} frames at their stored sizes ({[Image.open(p).size for p in raw]})")
+    # convert -f: one frame, as the PNG / JPEG convert made of it.
+    for up, name, i, tol in [("convert-frames.gif-2.png", "frames.gif", 2, 0), ("convert-frames.png-4.png", "frames.png", 4, 0),
+                             ("convert-default.png-0.png", "default.png", 1, 0), ("convert-frames.webp-1.jpg", "frames.webp", 1, 4)]:
+        p = out / up
+        if not p.exists():
+            check(False, f"convert -f: {up} was not uploaded")
+            continue
+        im = Image.open(p)
+        seq = Image.open(src / name)
+        seq.seek(i)
+        want = seq.convert("RGBA")
+        if up.endswith(".jpg"):  # over white, lossy
+            flat = Image.new("RGBA", want.size, (255, 255, 255, 255))
+            flat.alpha_composite(want)
+            want = flat
+        a, b = list(im.convert("RGBA").getdata()), list(want.getdata())
+        diffs = [abs(u - v) for x, y in zip(a, b) if y[3] > 50 for u, v in zip(x[:3], y[:3])]
+        # A JPEG: off on average by a little (its edges blur), not the worst pixel.
+        worst = round(sum(diffs) / len(diffs), 1) if up.endswith(".jpg") else max(diffs, default=0)
+        alpha_ok = all(abs(x[3] - y[3]) <= 1 for x, y in zip(a, b))
+        check(im.size == want.size and alpha_ok and worst <= tol,
+              f"convert -f: {up} is {name}'s frame as Pillow combines it (Pillow's frame {i}; {im.format}, {im.size}, alpha: {alpha_ok}, colour off by {worst})")
 
 
 def verify_images(work: Path, results: list):

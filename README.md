@@ -20,7 +20,8 @@ Photoshop / OpenRaster / Krita for their merged image in;
 PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out), run
 `convert` first: a dropped image goes to `zip` otherwise. `frames` lists the
 frames of an animated GIF, APNG or WebP, each as a PNG of the whole picture at
-that moment (`--raw`: as stored), to view, save or extract. Commands with
+that moment (`--raw`: as stored), to view, save or extract; `convert -f 12`
+converts just frame 12. Commands with
 settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `lz4 -9`, `hash md5 sha1`), or type the
 command and a space to pick them in a popup under the prompt. The usual names
 work too: `sha256sum`, `md5sum`, `xxd`, `base32`, `unlzma`, `topng`. Settings and
@@ -250,8 +251,10 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
   the image is big enough; padded to a square). A
   browser that can't write the picked format (Safari: WebP) is told so
   rather than given a PNG with the wrong name.
-- One frame (the first) of an animated GIF / PNG / WebP, one size of an ICO,
-  the first image of a multi-image PNM.
+- One frame of an animated GIF / PNG / WebP: the first, or the one `-f`
+  picks (`-f 3`, `-f last`), drawn with the frames before it the way a
+  browser plays them (`lib/frames.js`). An animated AVIF or SVG gives only
+  its first. One size of an ICO, the first image of a multi-image PNM.
 - EXIF rotation is applied; then EXIF (and GPS), XMP, ICC profiles and text
   chunks are dropped, colours are converted to sRGB and 16-bit images become
   8-bit. The op lists what a file will lose before converting it.

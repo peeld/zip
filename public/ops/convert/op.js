@@ -1,9 +1,13 @@
 // Op: convert one image to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM
 // (lib/image.js; a Photoshop, OpenRaster or Krita file: its merged image), in a worker for big files, optionally resized (-w / -h),
 // at a JPEG / WebP quality (-q), laid over a colour (-b), with a GIF's
-// colours (-c) and dithering (--no-dither): registry options,
-// core/options.js. Says next to the file what the conversion loses
-// (transparency, frames, metadata, depth).
+// colours (-c) and dithering (--no-dither), one frame of an animation (-f):
+// registry options, core/options.js. Says next to the file what the
+// conversion loses (transparency, frames, metadata, depth).
+//
+// An animated GIF / APNG / WebP is read through lib/frames.js here, for its
+// frame count. With -f, the worker draws that frame (frames combined up to it)
+// and converts the PNG; without it, the browser's own decode gives the first.
 //
 // An SVG is drawn here, on the page: through <img> from a blob: URL (secure
 // image mode: no script, nothing loaded from outside; docs/ref/formats.md,
@@ -60,6 +64,29 @@ function later(make) {
   });
 }
 
+// lib/frames.js reads these; imageInfo spots an animated AVIF or SVG too, which it doesn't.
+const ANIMATIONS = ['gif', 'png', 'webp'];
+
+/** info with frames (the count) and frame (the one -f picks, from 1) when it's an animation lib/frames.js reads. */
+async function withFrames(file, info, typed) {
+  const lib = await import('../../lib/frames.js');
+  const pick = lib.parseFrame(typed);
+  let anim = null;
+  if (info.animated && ANIMATIONS.includes(info.format)) {
+    try {
+      anim = await lib.readFrames(file);
+    } catch (e) {
+      // Without -f the browser's first frame is still there to convert.
+      if (pick != null) throw new Error(`${info.label}: ${e.message}`);
+    }
+  }
+  if (pick == null) return anim ? { ...info, frames: anim.frames.length } : info;
+  if (anim) return { ...info, frames: anim.frames.length, frame: lib.frameIndex(pick, anim.frames.length, anim.label) + 1 };
+  if (info.animated) throw new Error(`-f picks a frame of a GIF, APNG or WebP: of an animated ${info.label}, only the first frame can be read`);
+  if (pick !== 1 && pick !== 'last') throw new Error(`-f ${pick}: this ${info.label} has one frame`);
+  return info;
+}
+
 const workerArgs = (choice, options) => ({ type: choice, quality: (options.quality ?? 90) / 100, background: options.background || '',
   colours: options.colours || 256, dither: options.dither ?? true });
 
@@ -67,7 +94,7 @@ export const mount = transformOp({
   verb: 'Convert',
   choice: { option: 'to', label: 'To', options: OUTPUTS.map((o) => [o.id, o.label]) },
   async inspect(file, { choice, arrived, options = {} }) {
-    const info = await imageInfo(file);
+    const info = await withFrames(file, await imageInfo(file), options.frame);
     const size = info.width != null ? `${info.width} × ${info.height}` : 'size unknown';
     const limit = info.vector ? svgTooBig : tooBig;
     const big = info.width != null && (limit(info.width, info.height)
@@ -76,14 +103,14 @@ export const mount = transformOp({
     const to = arrived ? pickFor(info, choice) : choice;
     const out = output(to);
     if (!(await canWrite(out.mime))) throw new Error(`this browser can't write ${out.label}: pick another format`);
-    const kind = [info.gzipped && 'gzipped', info.alpha && !info.vector && 'alpha', info.animated && 'animated', info.depth > 8 && `${info.depth}-bit`].filter(Boolean);
+    const kind = [info.gzipped && 'gzipped', info.alpha && !info.vector && 'alpha', info.animated && (info.frames ? `${info.frames} frames` : 'animated'), info.depth > 8 && `${info.depth}-bit`].filter(Boolean);
     const text = `${info.label}, ${size}${kind.length ? ` (${kind.join(', ')})` : ''}. As ${out.label}: ${imageNotes(info, to, options).join('; ')}.`;
     return { ...info, choice: to, text };
   },
   outName: (file, info, to) => convertedName(file.name, to),
   transform({ file, info, onBytes, choice, options = {} }) {
     if (!info.vector) {
-      return offload('image', file, { ...workerArgs(choice, options), width: options.width, height: options.height }, { onBytes });
+      return offload('image', file, { ...workerArgs(choice, options), width: options.width, height: options.height, frame: info.frame }, { onBytes });
     }
     return later(async () => {
       const png = await drawSvg(file, ...resizedSize(info.width, info.height, options));

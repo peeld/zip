@@ -24,9 +24,13 @@ export const TASKS = {
   squashfs: async (blob, data) => (await import('./squashfs.js')).squashfsFile(blob, data),
   /** One 7z folder's whole output; `blob` is the .7z, args the folder from read7z. */
   '7z': async (blob, folder) => (await import('./7z.js')).folderStream(blob, folder),
-  /** An image converted to another format; args { type, quality } for lib/image.js convertImage. */
-  image: async (blob, args, onBytes) => {
-    const out = await (await import('./image.js')).convertImage(blob, args || {});
+  /**
+   * An image converted to another format; args { type, quality, … } for lib/image.js convertImage, and
+   * `frame` (from 1, or 'last'): that frame of an animated GIF / APNG / WebP, combined (lib/frames.js).
+   */
+  image: async (blob, { frame, ...args } = {}, onBytes) => {
+    const src = frame ? await (await import('./frames.js')).framePng(blob, frame) : blob;
+    const out = await (await import('./image.js')).convertImage(src, args);
     onBytes(blob.size); // decoding has no progress to report: all at once
     return out.stream();
   },
