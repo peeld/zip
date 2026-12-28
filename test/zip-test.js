@@ -1980,6 +1980,61 @@ async function run() {
     await sleep(100);
     check(past && still2 && stillLast && croot.textContent.includes("-f takes a frame number (1 is the first) or last, not 'x'") && cgo.disabled,
       `convert op: -f past the end, on a still, or not a number (${croot.textContent.slice(0, 300)})`);
+
+    // frameAt: the frame a browser shows after some time. frames.gif plays 100, 50, 0 (as 100), 200, 70 ms, forever.
+    const { frameAt, playedDelay } = await import('../public/lib/frames.js');
+    const at = (n, times) => times.map((t) => frameAt(anims[n], t)).join(',');
+    check(at('frames.gif', [0, 99, 100, 150, 249, 250, 450, 519, 520, 1040]) === '0,0,1,2,2,3,4,4,0,0'
+      && at('interlaced.gif', [0, 119, 120, 359, 360, 5000]) === '0,0,1,2,2,2'
+      && at('frames.webp', [0, 449, 450, 899, 900, 5000]) === '0,4,0,4,4,4' && at('opaque.png', [0, 500]) === '0,0'
+      && playedDelay({ delay: 0 }) === 100 && playedDelay({ delay: 10 }) === 100 && playedDelay({ delay: 20 }) === 20,
+      `frameAt: delays as browsers play them, the loop count kept (${at('frames.gif', [0, 99, 100, 150, 249, 250, 450, 519, 520, 1040])} | ${at('interlaced.gif', [0, 119, 120, 359, 360, 5000])} | ${at('frames.webp', [0, 449, 450, 899, 900, 5000])})`);
+
+    // The viewer's frame stepper: pause, step both ways (wrapping round), play again.
+    const fv = viewer();
+    document.body.append(fv.el);
+    const fbtn = (t) => [...fv.el.querySelectorAll('button')].find((b) => b.textContent === t);
+    const frow = () => fv.el.querySelector('.row.frames');
+    const fshow = async (n) => { const b = await img(n); await fv.show(n, new Uint8Array(await b.slice(0, 1000).arrayBuffer()), b.size, { blob: b }); };
+    const settled = () => wait(() => fv.frames.index !== null && !frow().textContent.includes('drawing') && fv.image.complete);
+    const shownBytes = async () => bytes(await (await fetch(fv.image.src)).blob());
+    await fshow('frames.gif');
+    const playing = fv.image.src;
+    check(fv.frames.count === 5 && !frow().hidden && fv.frames.index === null && frow().textContent === 'Pause◀▶5 frames · playing',
+      `viewer: an animated GIF gets a frame stepper (${fv.frames.count}, ${frow().textContent})`);
+    fbtn('Pause').click();
+    await settled();
+    const k = fv.frames.index;
+    check(k >= 0 && k < 5 && fbtn('Play') && fv.image.src !== playing && fv.image.naturalWidth === 64
+      && frow().textContent.includes(`frame ${k + 1} / 5`), `viewer: Pause shows the frame it was on (${frow().textContent})`);
+    fbtn('▶').click();
+    await settled();
+    const k1 = fv.frames.index;
+    fbtn('◀').click();
+    fbtn('◀').click(); // the first draw is overtaken: only the last one shows
+    await settled();
+    const k2 = fv.frames.index;
+    check(k1 === (k + 1) % 5 && k2 === (k + 4) % 5, `viewer: ▶ and ◀ step one frame, wrapping round (${k} → ${k1} → ${k2})`);
+    for (let i = 0; i < 5 && fv.frames.index !== 2; i++) { fbtn('▶').click(); await settled(); }
+    const want = await bytes(await framePngs(anims['frames.gif']).png(2));
+    check(frow().textContent.endsWith('frame 3 / 5 · 0 ms, played as 100') && same(await shownBytes(), want),
+      `viewer: a paused frame is the frame drawn by lib/frames.js, its delay as played (${frow().textContent})`);
+    fbtn('Hex').click();
+    const hexHides = frow().hidden;
+    fbtn('Image').click();
+    check(hexHides && !frow().hidden && fv.frames.index === 2, 'viewer: Text / Hex hide the stepper; Image brings it back paused');
+    fbtn('Play').click();
+    await wait(() => fv.image.complete);
+    check(fv.frames.index === null && fv.image.src !== playing && fv.image.src.startsWith('blob:') && frow().textContent.endsWith('5 frames · playing')
+      && fv.image.naturalWidth === 64, `viewer: Play starts the animation again from a new URL (${frow().textContent})`);
+    await fshow('frames.webp');
+    const webp = fv.frames.count;
+    await fshow('frames.png');
+    const apng = fv.frames.count;
+    await fshow('opaque.png');
+    check(webp === 5 && apng === 5 && fv.frames.count === 0 && frow().hidden && fv.mode === 'image',
+      `viewer: WebP and APNG get the stepper, a still PNG doesn't (${webp}, ${apng}, ${fv.frames.count})`);
+    fv.el.remove();
   }
 
   // 7a. Routing dropped files to an op.

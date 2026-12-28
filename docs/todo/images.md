@@ -336,10 +336,10 @@ elsewhere, pack them back.
 
 ### Viewer
 
-- An `<img>` should already play GIF / APNG / WebP in Image mode (not
-  checked). For an animated file, add one row under the image: pause / step
-  back / step forward, "frame 12 / 48", with frames taken from the reader
-  rather than the `<img>`.
+- ~~An animated file: one row under the image, pause / step back / step
+  forward, "frame 12 / 48", with frames taken from the reader rather than
+  the `<img>`~~: done
+  ([../done/2026-12-27-frame-stepper.md](../done/2026-12-27-frame-stepper.md)).
 - Layered: shows the merged image; clicking a layer row (or tile) shows
   that layer on the checkerboard.
 
@@ -425,8 +425,9 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
    done ([../done/2026-12-27-frames.md](../done/2026-12-27-frames.md)).
    `convert -f` (a number or `last`) is done too
    ([../done/2026-12-27-convert-frame.md](../done/2026-12-27-convert-frame.md)).
-   Left: the viewer's stepper, TIFF pages and ICO sizes, then PSD and ORA
-   layers in `frames`.
+   So is the viewer's stepper
+   ([../done/2026-12-27-frame-stepper.md](../done/2026-12-27-frame-stepper.md)).
+   Left: TIFF pages and ICO sizes, then PSD and ORA layers in `frames`.
 5. Animated output: APNG, then WebP, then GIF; `--speed` / `--loop`;
    then `animate`.
 6. Saved contact sheet (`frames --sheet`, `sheet`).

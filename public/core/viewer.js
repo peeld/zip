@@ -4,6 +4,8 @@
 // blob: URL, where SVG can't run script or load anything (docs/ref/formats.md,
 // "Untrusted content"). TGA / QOI / PNM, which browsers don't read, are
 // converted to PNG first (lib/image.js, in a worker for big files).
+// An animated GIF / APNG / WebP plays in the <img>, with a row under it to
+// pause and step through the frames (lib/frames.js draws them).
 import { el, button, fmtBytes } from './ui.js';
 
 // Bigger images aren't previewed: the whole file is read, and decoded on the page.
@@ -11,6 +13,7 @@ export const PREVIEW_BYTES = 64 << 20;
 export const PREVIEW_SVG_BYTES = 8 << 20; // SVG is rasterised on the page: a heavy one can stall the tab
 export const PREVIEW_PIXELS = 100e6;
 const TINY = 48; // raster images up to this size are shown bigger, pixelated
+const FRAME_CACHE_BYTES = 64 << 20; // frames already drawn, kept so stepping back doesn't redraw from the first
 
 /**
  * Decode bytes as UTF-8 text, or return null if they look binary.
@@ -67,9 +70,10 @@ export function viewer() {
   const textBtn = button('Text', () => render('text'));
   const hexBtn = button('Hex', () => render('hex'));
   const closeBtn = button('Close', () => close(), { link: true });
+  const frames = stepper(img, () => shown, (msg) => { note.textContent += ` · ${msg}`; });
   const panel = el('div', { className: 'viewer', hidden: true },
     el('div', { className: 'row' }, title, info, note, el('span', { className: 'spacer' }), imageBtn, textBtn, hexBtn, closeBtn),
-    pre, img);
+    pre, img, frames.el);
 
   let bytes = new Uint8Array();
   let text = null;
@@ -87,6 +91,7 @@ export function viewer() {
     pre.classList.toggle('wrap', isText);
     pre.hidden = isImage;
     img.hidden = !isImage;
+    frames.el.hidden = !isImage || !frames.count;
     imageBtn.setAttribute('aria-pressed', String(isImage));
     textBtn.setAttribute('aria-pressed', String(isText));
     hexBtn.setAttribute('aria-pressed', String(!isImage && !isText));
@@ -99,6 +104,7 @@ export function viewer() {
     if (url) URL.revokeObjectURL(url);
     url = null;
     imageReady = false;
+    frames.reset();
     img.removeAttribute('src');
     img.hidden = true;
     img.classList.remove('tiny');
@@ -121,12 +127,14 @@ export function viewer() {
     const say = (msg) => { if (id === shown) note.textContent = ` · ${msg}`; };
     const cap = kind.format === 'svg' ? PREVIEW_SVG_BYTES : PREVIEW_BYTES;
     if (total != null && total > cap) return say(`too big to preview (over ${fmtBytes(cap)})`);
+    let head = null; // what the image's header says
     if (kind.format !== 'svg') {
-      const i = await imageInfo(new File([bytes], name)).catch(() => null);
-      if (i?.width * i?.height > PREVIEW_PIXELS) return say(`${i.width} × ${i.height}: too big to preview`);
+      head = await imageInfo(new File([bytes], name)).catch(() => null);
+      if (head?.width * head?.height > PREVIEW_PIXELS) return say(`${head.width} × ${head.height}: too big to preview`);
     }
+    let blob;
     try {
-      let blob = typeof source === 'function' ? await source() : source;
+      blob = typeof source === 'function' ? await source() : source;
       if (id !== shown) return;
       if (blob.size > cap) return say(`too big to preview (over ${fmtBytes(cap)})`);
       if (kind.convert) {
@@ -136,7 +144,8 @@ export function viewer() {
       }
       if (id !== shown) return;
       // The mime type matters for SVG; for the rest it's a hint (the browser sniffs).
-      url = URL.createObjectURL(new Blob([blob], { type: kind.mime }));
+      blob = new Blob([blob], { type: kind.mime });
+      url = URL.createObjectURL(blob);
       img.src = url;
       await img.decode();
       if (id !== shown) return;
@@ -149,6 +158,10 @@ export function viewer() {
     say(`${kind.label}, ${w} × ${h}`);
     imageReady = true;
     imageBtn.hidden = false;
+    // Only a GIF is read whole to find out: an APNG or WebP says so in its first bytes.
+    const animated = kind.format === 'gif' || (['png', 'webp'].includes(kind.format) && head?.animated);
+    if (animated) await frames.load(id, blob);
+    if (id !== shown) return;
     render('image');
   }
 
@@ -158,6 +171,8 @@ export function viewer() {
     get content() { return pre.textContent; },
     /** The <img> of the image preview (src is a blob: URL, or unset). */
     get image() { return img; },
+    /** The frame stepper: { count (0: not an animation), index (the frame shown, from 0; null while playing) }. */
+    get frames() { return { count: frames.count, index: frames.index }; },
     async show(name, data, total = data.length, { blob } = {}) {
       reset();
       const id = shown;
@@ -186,5 +201,136 @@ export function viewer() {
       panel.hidden = false;
     },
     close,
+  };
+}
+
+/**
+ * The row under an animated image: Pause / Play, back, forward, "frame 12 / 48".
+ * Playing is the browser's own, in the <img>. Pausing works out which frame
+ * it's on from the time since it started (lib/frames.js, frameAt) and shows
+ * that frame drawn by lib/frames.js instead. Play starts it again from the
+ * first frame: the <img> can't be resumed part way.
+ *   const s = stepper(img, () => shownId, say); s.load(id, blob); s.reset();
+ */
+function stepper(img, current, say) {
+  const playBtn = button('Pause', () => (index == null ? pause() : play()));
+  const backBtn = button('◀', () => step(-1));
+  const fwdBtn = button('▶', () => step(1));
+  backBtn.title = 'Previous frame';
+  fwdBtn.title = 'Next frame';
+  backBtn.setAttribute('aria-label', 'Previous frame');
+  fwdBtn.setAttribute('aria-label', 'Next frame');
+  const pos = el('span', { className: 'muted' });
+  const row = el('div', { className: 'row frames', hidden: true }, playBtn, backBtn, fwdBtn, pos);
+
+  let lib = null, anim = null, maker = null;
+  let file = null;      // the whole file, played in the <img>
+  let playUrl = null;   // its URL while this plays it (the first play is the viewer's own URL)
+  let frameUrl = null;  // the frame shown while paused
+  let started = 0;      // when the <img> started playing
+  let index = null;     // the frame shown, or null while playing
+  let want = 0;         // bumps per frame asked for, so a slow draw can't land after a later one
+  let cache = new Map(); // index → PNG Blob
+  let cached = 0;
+
+  function reset() {
+    want++;
+    if (frameUrl) URL.revokeObjectURL(frameUrl);
+    if (playUrl) URL.revokeObjectURL(playUrl);
+    frameUrl = playUrl = file = anim = maker = index = null;
+    cache = new Map();
+    cached = 0;
+    row.hidden = true;
+  }
+
+  function label() {
+    const n = anim.frames.length;
+    if (index == null) {
+      playBtn.textContent = 'Pause';
+      pos.textContent = `${n} frames · playing`;
+      return;
+    }
+    playBtn.textContent = 'Play';
+    const f = anim.frames[index];
+    const shown = lib.playedDelay(f) === f.delay ? `${f.delay} ms` : `${f.delay} ms, played as ${lib.playedDelay(f)}`;
+    pos.textContent = `frame ${index + 1} / ${n} · ${shown}`;
+  }
+
+  async function frame(i) {
+    if (cache.has(i)) return cache.get(i);
+    const blob = await maker.png(i);
+    if (cached + blob.size <= FRAME_CACHE_BYTES) {
+      cache.set(i, blob);
+      cached += blob.size;
+    }
+    return blob;
+  }
+
+  async function show(i) {
+    const id = current(), ask = ++want;
+    index = i;
+    label();
+    if (!cache.has(i)) pos.textContent += ' · drawing…';
+    try {
+      const blob = await frame(i);
+      if (ask !== want || id !== current()) return;
+      const next = URL.createObjectURL(blob);
+      img.src = next;
+      await img.decode().catch(() => {});
+      if (ask !== want) return URL.revokeObjectURL(next);
+      if (frameUrl) URL.revokeObjectURL(frameUrl);
+      frameUrl = next;
+      label();
+    } catch (e) {
+      if (ask !== want || id !== current()) return;
+      say(`can't step through the frames: ${e.message}`);
+      play();
+    }
+  }
+
+  function pause() {
+    if (anim) show(lib.frameAt(anim, performance.now() - started));
+  }
+
+  function play() {
+    want++;
+    index = null;
+    // A new URL for the same file, so the browser starts the animation again.
+    if (playUrl) URL.revokeObjectURL(playUrl);
+    playUrl = URL.createObjectURL(file);
+    img.src = playUrl;
+    started = performance.now();
+    if (frameUrl) URL.revokeObjectURL(frameUrl);
+    frameUrl = null;
+    label();
+  }
+
+  function step(by) {
+    if (!anim) return;
+    const n = anim.frames.length;
+    const from = index ?? lib.frameAt(anim, performance.now() - started);
+    show((from + by + n) % n);
+  }
+
+  return {
+    el: row,
+    get count() { return anim ? anim.frames.length : 0; },
+    get index() { return index; },
+    reset,
+    /** Read the frames of `blob`, playing in the <img>; a still image (one frame) gets no row. */
+    async load(id, blob) {
+      started = performance.now();
+      try {
+        lib ??= await import('../lib/frames.js');
+        const a = await lib.readFrames(blob);
+        if (id !== current() || a.frames.length < 2) return;
+        anim = a;
+        maker = lib.framePngs(a);
+        file = blob;
+        label();
+      } catch {
+        // Not one lib/frames.js reads (or a broken one): it still plays, without the row.
+      }
+    },
   };
 }

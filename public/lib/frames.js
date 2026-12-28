@@ -349,10 +349,31 @@ export const duration = (anim) => anim.frames.reduce((n, f) => n + f.delay, 0);
 /** How it plays, in words: 'loops forever', 'plays once', 'plays 3 times'. */
 export function loopText(anim) {
   if (anim.frames.length < 2) return '';
-  if (anim.loop === 0) return 'loops forever';
-  if (anim.loop == null) return 'plays once';
-  const n = anim.format === 'gif' ? anim.loop + 1 : anim.loop; // GIF counts repeats after the first play
-  return n === 1 ? 'plays once' : `plays ${n} times`;
+  const n = plays(anim);
+  return n === Infinity ? 'loops forever' : n === 1 ? 'plays once' : `plays ${n} times`;
+}
+
+/** How many times it plays (Infinity: forever). A GIF counts its repeats after the first play. */
+const plays = (anim) => (anim.loop === 0 ? Infinity : anim.loop == null ? 1 : anim.format === 'gif' ? anim.loop + 1 : anim.loop);
+
+/** A frame's delay as browsers play it: 0 or 10 ms is played as 100 ms (Firefox and Chrome, every format). */
+export const playedDelay = (f) => (f.delay <= 10 ? 100 : f.delay);
+
+/**
+ * The frame a browser shows `ms` after it started playing the animation:
+ * delays as browsers play them, the loop count kept (after the last play the
+ * last frame stays). An estimate: a browser may fall behind on a slow page.
+ */
+export function frameAt(anim, ms) {
+  const n = anim.frames.length;
+  const total = anim.frames.reduce((s, f) => s + playedDelay(f), 0);
+  if (n < 2 || ms >= plays(anim) * total) return n - 1;
+  let t = ms % total;
+  for (let i = 0; i < n; i++) {
+    t -= playedDelay(anim.frames[i]);
+    if (t < 0) return i;
+  }
+  return n - 1;
 }
 
 function needCanvas() {

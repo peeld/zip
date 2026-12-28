@@ -21,7 +21,8 @@ PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out), run
 `convert` first: a dropped image goes to `zip` otherwise. `frames` lists the
 frames of an animated GIF, APNG or WebP, each as a PNG of the whole picture at
 that moment (`--raw`: as stored), to view, save or extract; `convert -f 12`
-converts just frame 12. Commands with
+converts just frame 12. In the viewer an animated GIF / APNG / WebP plays,
+with Pause and ◀ / ▶ under it to step through its frames. Commands with
 settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `lz4 -9`, `hash md5 sha1`), or type the
 command and a space to pick them in a popup under the prompt. The usual names
 work too: `sha256sum`, `md5sum`, `xxd`, `base32`, `unlzma`, `topng`. Settings and

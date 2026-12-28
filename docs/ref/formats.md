@@ -966,6 +966,18 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - **Memory:** the file is read whole once, to find the frames. After that,
   one canvas, the saved rectangle, and the PNG being handed on. At most
   `MAX_FRAMES` (10 000) frames; the canvas within `tooBig` (lib/image.js).
+- **The viewer's stepper** (`core/viewer.js`, `stepper`). The `<img>` plays
+  the file itself. Pause can't ask the `<img>` which frame it's on, so
+  `frameAt(anim, ms)` works it out from the time since it started: delays as
+  browsers play them (`playedDelay`: 0 or 10 ms is 100 ms, in Firefox and
+  Chrome, for every format), and after the last of a finite loop the last
+  frame stays. It's an estimate: a busy page plays late. The paused frame is
+  `framePngs(anim).png(i)` in place of the file. Frames already drawn are
+  kept, up to 64 MB of PNGs, so stepping back doesn't redraw from the first
+  frame. Play gives the `<img>` a new blob: URL of the same file, which
+  starts the animation again; the browser can't resume part way. A GIF is
+  read whole to find out if it's animated; an APNG (`acTL`) or WebP (the
+  `VP8X` flag) says so in its first bytes, so a still one isn't read.
 - **Tests:** Pillow writes each animation from full frames (a pattern, a
   patch moving over it, one frame with a transparent hole). It stores each
   frame as the rectangle that changed, so offsets, local palettes, every
