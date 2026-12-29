@@ -76,7 +76,7 @@ function pages(anim, num) {
 const percent = (v) => `${Math.round(v * 100)}%`;
 
 function layers(anim) {
-  const names = unique(anim.frames.map((f) => `${f.name}.png`));
+  const names = anim.lib.layerPaths(anim).map((n) => `${n}.png`);
   const entries = anim.frames.map((f, i) => ({
     name: names[i],
     size: null,

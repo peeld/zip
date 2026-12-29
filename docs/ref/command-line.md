@@ -81,7 +81,7 @@ loading the op. The ops with options:
 
 | op | options |
 |---|---|
-| `convert` | `[to]`, `-q <1-100>`, `-w` / `-h <px\|%>`, `-b <colour>`, `-c <2-256>`, `--no-dither`, `-f <n\|last>` |
+| `convert` | `[to]`, `-q <1-100>`, `-w` / `-h <px\|%>`, `-b <colour>`, `-c <2-256>`, `--no-dither`, `-f <n\|last\|2-4\|layer>`, `--speed <x>`, `--loop <n>` (0: forever) |
 | `frames` | `--raw` (each frame as stored, not combined) |
 | `encode` / `decode` | `[format]` |
 | `zip` | `[name]`, `--compress` / `-0` (store) |
@@ -230,9 +230,14 @@ that counts `convert`, so an image opens there. The screen shows `> open`,
 a line saying what the file is (`backup.dat: tar archive, gzip-compressed
 -> untar`, from `lib/fileinfo.js`), then that op's panel, which is the
 running op from then on. A file no op reads stays in open's panel, which
-says what it is. `open <name>` does the same for a file on the list, by
+says what it is. A file with several pictures in it has two ops that read it
+(`openersFor`): `describeFile`'s `several` ('layers', 'frames', 'pages',
+'sizes') is looked up in the registry's `input.several`, where `frames` says
+'first' for layers and 'also' for the rest. The first is run; a line under
+the description has a button for the other (`openInto`). `open <name>` does the same for a file on the list, by
 path, or by name when only one file has it; Tab completes the names. The
-`file` op's "opens with" column runs `open <path>` (`ctx.open` in mount).
+`file` op's "opens with" column runs `open <path>` (`ctx.open` in mount), and
+its second button, if any, `ctx.open(path, id)`.
 
 Routing by content: when exactly one file is dropped, the shell runs
 `lib/magic.js` `sniffFile` on it (magic.js is imported on the first drop, not

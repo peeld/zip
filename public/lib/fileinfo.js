@@ -27,21 +27,24 @@ const quoted = (s) => `"${s}"`;
 const date = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
 
 /**
- * Describe a file: { type (sniffFile's: 'zip', 'tar.gz', … or null), text }.
+ * Describe a file: { type (sniffFile's: 'zip', 'tar.gz', … or null), text,
+ * several (what a file with several pictures in it has that lib/frames.js can
+ * list: 'frames', 'pages', 'sizes' or 'layers'; else null) }.
  * `type` may be given if it's known already (the shell sniffs every single drop).
  * Never throws for a readable file: a header that can't be parsed gives a plainer text.
  */
 export async function describeFile(file, type) {
   if (type === undefined) type = await sniffFile(file).catch(() => null);
-  if (!file.size) return { type, text: 'empty' };
+  if (!file.size) return { type, text: 'empty', several: null };
   const b = new Uint8Array(await file.slice(0, HEAD).arrayBuffer());
   let text = null;
+  const found = { several: null }; // set by image()
   try {
-    text = await (type ? byType(file, b, type) : bySignature(file, b));
+    text = await (type ? byType(file, b, type, found) : bySignature(file, b, found));
   } catch {
     // A header that didn't parse: fall back to the plain name below.
   }
-  return { type, text: text || (type ? NAMES[type.split('.')[0]] || `${type} data` : 'data') };
+  return { type, text: text || (type ? NAMES[type.split('.')[0]] || `${type} data` : 'data'), several: found.several };
 }
 
 // ---------------------------------------------------------------- types sniffFile knows
@@ -58,10 +61,10 @@ const NAMES = {
 const COMPRESSED = { gz: 'gzip', xz: 'xz', zst: 'zstd', bz2: 'bzip2', lz4: 'lz4', lz: 'lzip' };
 const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd']);
 
-async function byType(file, b, type) {
+async function byType(file, b, type, found) {
   const [inner, outer] = type.split('.');
-  if (outer) return `${await byType(file, null, inner)}, ${COMPRESSED[outer]}-compressed`;
-  if (IMAGES.has(type)) return image(file);
+  if (outer) return `${await byType(file, null, inner, found)}, ${COMPRESSED[outer]}-compressed`;
+  if (IMAGES.has(type)) return image(file, found);
   switch (type) {
     case 'zip': return zip(file, b);
     case 'gz': return gzip(b);
@@ -105,9 +108,23 @@ async function byType(file, b, type) {
   }
 }
 
-async function image(file) {
-  const { imageInfo } = await import('./image.js');
-  const i = await imageInfo(file);
+// lib/frames.js reads these; an animated AVIF or SVG it doesn't, nor Krita's layers.
+const ANIMATIONS = ['gif', 'png', 'webp'];
+
+async function image(file, found) {
+  const { imageInfo, sniffImage } = await import('./image.js');
+  let i;
+  try {
+    i = await imageInfo(file);
+  } catch (e) {
+    // No merged image that can be read: the layers may still be.
+    if (['ora', 'psd'].includes(await sniffImage(file, new Uint8Array(await file.slice(0, HEAD).arrayBuffer())))) found.several = 'layers';
+    throw e;
+  }
+  if (['ora', 'psd'].includes(i.format) && i.layers !== 0) found.several = 'layers';
+  else if (i.animated && ANIMATIONS.includes(i.format)) found.several = 'frames';
+  else if (i.pages > 1) found.several = 'pages';
+  else if (i.sizes > 1) found.several = 'sizes';
   const parts = [`${i.label} image`];
   if (i.width) parts[0] += `, ${i.width} × ${i.height}`;
   if (i.gzipped) parts.push('gzip-compressed');
@@ -354,7 +371,7 @@ function pem(b) {
   return label ? `PEM ${label.toLowerCase()}` : null;
 }
 
-async function bySignature(file, b) {
+async function bySignature(file, b, found) {
   for (const [sig, describe] of SIGNATURES) {
     if (at(b, 0, sig)) {
       const t = await describe(b, file);
@@ -365,11 +382,11 @@ async function bySignature(file, b) {
   if (at(b, 0, [0, 0, 1, 0]) || at(b, 0, [0, 0, 2, 0]) || /\.(tga|icb|vda|vst)$/i.test(file.name)) {
     // ICO / CUR, PNM and TGA have no real magic number: image.js checks them more carefully.
     const { sniffImage } = await import('./image.js');
-    if (await sniffImage(file, b)) return image(file);
+    if (await sniffImage(file, b)) return image(file, found);
   }
   if (/^P[1-7]\s/.test(latin1(b.subarray(0, 3)))) {
     const { sniffImage } = await import('./image.js');
-    if (await sniffImage(file, b)) return image(file);
+    if (await sniffImage(file, b)) return image(file, found);
   }
   return text(file, b);
 }

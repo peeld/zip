@@ -27,9 +27,11 @@ export const TASKS = {
   /**
    * An image converted to another format; args { type, quality, … } for lib/image.js convertImage, and
    * `frame` (from 1, or 'last'): that frame of an animated GIF / APNG / WebP, combined, or that
-   * page of a TIFF / image of an ICO (lib/frames.js).
+   * page of a TIFF / image of an ICO / layer of an ORA or PSD (lib/frames.js);
+   * or `animate` ({ speed, loop, frames }): every frame, as an animation (lib/animate.js).
    */
   image: async (blob, { frame, ...args } = {}, onBytes) => {
+    if (args.animate) return (await (await import('./animate.js')).convertAnimation(blob, args, onBytes)).stream();
     const src = frame ? await (await import('./frames.js')).framePng(blob, frame) : blob;
     const out = await (await import('./image.js')).convertImage(src, args);
     onBytes(blob.size); // decoding has no progress to report: all at once

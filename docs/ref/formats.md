@@ -888,7 +888,9 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   the `<layer>` elements in `stack.xml` / `maindoc.xml`, not counting Krita
   group layers. `imageNotes` says only the merged image is kept. No merged
   image: refused with the reason, since combining layers (blend modes, Krita's
-  tiled layer format) isn't done. They route to `convert` (`open` too); a
+  tiled layer format) isn't done, though `convert -f` takes one layer
+  (`pickLayer`, `lib/frames.js`). They route to `convert` (`open` sends a
+  layered OpenRaster file to `frames`); a
   running `unzip` still takes one (the registry's `input.running`), to list
   its layers as files.
 - **`imageInfo(blob)`** reads the first 1 MB, without decoding: format,
@@ -1010,9 +1012,18 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   frame. A job per frame in a worker would have to draw every frame before
   it again. `convert -f` is the exception: one frame, one job, so the image
   task (`lib/tasks.js`, `frame` in its args) calls `framePng(blob, n)` in
-  the worker and converts the PNG it gives. `convert`'s `inspect` reads the
+  the worker and converts the PNG it gives. For a layered file `n` counts the
+  layers, from the bottom, without the merged image. `convert`'s `inspect` reads the
   frame count on the page (`readFrames`), to say "only frame 3 of 5 is
   kept" and to refuse `-f 9` before anything is drawn.
+- **Writing an APNG** (`lib/animate.js`, `convert apng`): `frameCanvases`
+  gives each combined frame, and only the rectangle that differs from the
+  frame before is stored, with blend "source" and dispose "none"; 1 × 1 if
+  nothing changed, so the frame and its delay stay. The first frame is the
+  IDAT image and has to be the whole canvas. `fcTL` and `fdAT` share one
+  sequence count. A delay is 16 bits over 16 bits: thousandths of a second,
+  or coarser past 65 s. `num_plays` counts plays (0: forever), where a GIF's
+  loop count is the repeats after the first (`playCount`).
 - **Memory:** the file is read whole once, to find the frames. After that,
   one canvas, the saved rectangle, and the PNG being handed on. At most
   `MAX_FRAMES` (10 000) frames; the canvas within `tooBig` (lib/image.js).
@@ -1138,8 +1149,9 @@ image (`CD001` at byte 32769), `zlib` for zlib data that inflates, `svg` /
 unbase64 for naming and by the shell for routing.
 
 ## Describing files (`lib/fileinfo.js`)
-`describeFile(file, type?)` -> `{ type, text }`: what a file is in words,
-like file(1), for `file` and the line `open` prints. It starts from
+`describeFile(file, type?)` -> `{ type, text, several }`: what a file is in words,
+like file(1), for `file` and the line `open` prints. `several` says a file has
+'layers', 'frames', 'pages' or 'sizes' that `lib/frames.js` can list. It starts from
 `sniffFile`, then reads the first 4 KB (plus what a format needs from
 elsewhere: a zip's central directory, an ISO's volume descriptor, an rpm's
 headers, an lzip's trailers, an AppImage's squashfs superblock) for details.

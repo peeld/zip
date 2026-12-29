@@ -97,6 +97,19 @@ export function openerFor(ops, files, types = []) {
   return ops.find((o) => o.input && !takesAnything(o.input) && acceptsFiles(o.input, files, types)) || null;
 }
 
+/**
+ * The ops to open a file in, best first: openerFor's, and for a file with
+ * several pictures in it (`several`, from lib/fileinfo.js describeFile) the
+ * op whose `input.several` names that kind, before it ('first') or after it
+ * ('also'). `open` runs the first and offers the other. Empty if none reads it.
+ */
+export function openersFor(ops, files, types = [], several = null) {
+  const main = openerFor(ops, files, types);
+  const op = several && ops.find((o) => o.input?.several?.[several]);
+  if (!op || op === main) return main ? [main] : [];
+  return (op.input.several[several] === 'first' ? [op, main] : [main, op]).filter(Boolean);
+}
+
 // ---------------------------------------------------------------- output
 
 /** Save a Blob through a normal browser download. */

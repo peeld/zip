@@ -11,6 +11,9 @@
 // the op takes: a dropped file whose content is recognised goes by that, and
 // `accept` (the file name) is the fallback when it isn't. `running` (optional)
 // lists more content types the op takes only while it's the one running.
+// `several` (optional): for a file with several pictures in it (lib/fileinfo.js
+// `several`: 'layers', 'frames', …), whether `open` runs this op ('first') or
+// only offers it next to the one that reads the file ('also').
 // Dropped files go to the running op if it takes them, otherwise to the first
 // op in this list that does, so put specific ops (unzip: .zip only) before
 // catch-alls (zip: anything).
@@ -136,15 +139,15 @@ export const OPS = [
   { id: 'encode', group: 'encode', title: 'Encode as text', description: 'Encode one file as base32, ascii85, quoted-printable or URL-encoded text.',
     input: {}, options: [textFormat('the text format')], aliases: { base32: 'base32', base32hex: 'base32hex', ascii85: 'ascii85' } },
   // Takes images, but only while it's the running command: a dropped image still goes to zip.
-  { id: 'convert', group: 'image', title: 'Convert an image', description: 'Convert an image (SVG, TIFF, Photoshop, OpenRaster, Krita too) to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM.',
-    input: { accept: '.png,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.avif,.qoi,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.svg,.svgz,.tif,.tiff,.ora,.kra,.psd,.psb,'
+  { id: 'convert', group: 'image', title: 'Convert an image', description: 'Convert an image (SVG, TIFF, Photoshop, OpenRaster, Krita too) to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM, or an animation to APNG.',
+    input: { accept: '.png,.apng,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.avif,.qoi,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.svg,.svgz,.tif,.tiff,.ora,.kra,.psd,.psb,'
       + 'image/png,image/jpeg,image/gif,image/webp,image/bmp,image/x-icon,image/vnd.microsoft.icon,image/avif,image/qoi,image/x-tga,'
       + 'image/x-portable-bitmap,image/x-portable-graymap,image/x-portable-pixmap,image/x-portable-anymap,image/svg+xml,image/tiff,'
       + 'image/openraster,application/x-krita,image/vnd.adobe.photoshop',
       sniff: ['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd'] },
     options: [
       { name: 'to', positional: true, type: 'choice', default: 'png', help: 'the format to write',
-        values: [['png', 'PNG'], ['jpeg', 'JPEG'], ['webp', 'WebP'], ['gif', 'GIF'], ['ico', 'ICO'], ['bmp', 'BMP'], ['tiff', 'TIFF'], ['tga', 'TGA'], ['qoi', 'QOI'], ['ppm', 'PPM']],
+        values: [['png', 'PNG'], ['apng', 'APNG'], ['jpeg', 'JPEG'], ['webp', 'WebP'], ['gif', 'GIF'], ['ico', 'ICO'], ['bmp', 'BMP'], ['tiff', 'TIFF'], ['tga', 'TGA'], ['qoi', 'QOI'], ['ppm', 'PPM']],
         aliases: { jpg: 'jpeg', jpe: 'jpeg', jfif: 'jpeg', pnm: 'ppm', tif: 'tiff' } },
       { name: 'quality', short: 'q', type: 'int', min: 1, max: 100, default: 90, help: 'JPEG / WebP quality' },
       { name: 'width', short: 'w', type: 'size', remember: false, help: 'resize: pixels or %' },
@@ -152,13 +155,16 @@ export const OPS = [
       { name: 'background', short: 'b', type: 'colour', placeholder: 'white', help: 'fill transparency with this colour (JPEG / BMP / PPM: white if not set)' },
       { name: 'colours', short: 'c', type: 'int', min: 2, max: 256, default: 256, help: 'GIF: the most colours in the palette' },
       { name: 'dither', type: 'bool', default: true, help: 'GIF: dither when colours are reduced (--no-dither: nearest colour)' },
-      { name: 'frame', short: 'f', type: 'text', what: 'n|last', remember: false, help: 'the frame of an animation, page of a TIFF or image of an ICO to keep (1 is the first)' },
+      { name: 'frame', short: 'f', type: 'text', what: 'n|last|2-4|layer', remember: false, help: 'the frame of an animation, page of a TIFF, image of an ICO or layer of an OpenRaster / Photoshop file to keep (1 is the first, or the bottom layer; a layer by name too); 2-4: those frames (APNG)' },
+      { name: 'speed', type: 'text', what: 'x', placeholder: '1', remember: false, help: 'APNG: play faster (2) or slower (0.5)' },
+      { name: 'loop', type: 'int', min: 0, max: 65535, placeholder: 'as it is', remember: false, help: 'APNG: how many times it plays (0: forever)' },
     ],
-    aliases: { topng: 'png', tojpg: 'jpeg', towebp: 'webp', togif: 'gif', toico: 'ico', totiff: 'tiff' } },
+    aliases: { topng: 'png', tojpg: 'jpeg', towebp: 'webp', toapng: 'apng', togif: 'gif', toico: 'ico', totiff: 'tiff' } },
   // Like convert, takes images only while it's the running command.
   { id: 'frames', group: 'image', title: 'Frames, pages and layers of an image', description: 'List the frames of an animated GIF, APNG or WebP, the pages of a TIFF, the sizes in an ICO or the layers of an OpenRaster or Photoshop file, and save them as PNGs.',
     input: { accept: '.gif,.png,.apng,.webp,.tif,.tiff,.ico,.cur,.ora,.psd,.psb,image/gif,image/png,image/apng,image/webp,image/tiff,image/x-icon,image/vnd.microsoft.icon,image/openraster,image/vnd.adobe.photoshop',
-      sniff: ['gif', 'png', 'webp', 'tif', 'ora', 'psd'] },
+      sniff: ['gif', 'png', 'webp', 'tif', 'ora', 'psd'],
+      several: { layers: 'first', frames: 'also', pages: 'also', sizes: 'also' } },
     aliases: { pages: '', layers: '' },
     options: [{ name: 'raw', type: 'bool', default: false, help: "each frame as stored (its own rectangle), not combined with the ones before; each layer its own size" }] },
   // Takes any files while running. A checksum list dropped with them

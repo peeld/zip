@@ -12,17 +12,19 @@ The page is a terminal-style prompt (`>`) under one drop zone. Type `help` to
 list commands, then a command such as `unzip` or `zip`. Or just drop files:
 a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz or an .rpm in `uncpio`, a .7z in `un7z`, an .iso in `uniso`, a squashfs image (.sqfs, a .snap, an AppImage) in `unsquashfs`, a .gz in
 `gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .lz in `unlzip`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. Run `open` first and a dropped (or clicked) file goes to
-the command that reads it whatever is running, images to `convert` too; `open <name>` does that for a file on the list. `file`
+the command that reads it whatever is running, images to `convert` too, a layered Photoshop / OpenRaster file to `frames`; for a file with several pictures in it (frames, pages, layers) it offers the other of the two. `open <name>` does that for a file on the list. `file`
 says what each file on the list is (`ELF 64-bit LSB pie executable, x86-64`, `PNG image, 640 × 480`, `Microsoft Word document (.docx)`) and which command opens it. To check a download, run `hash` and drop the file
 together with its `SHA256SUMS` (or paste the expected hash). To convert an
 image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PBM / PGM / PPM / PAM, SVG, and
 Photoshop / OpenRaster / Krita for their merged image in;
-PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out), run
+PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out, and an animation to
+APNG with every frame: `convert apng --speed 2`), run
 `convert` first: a dropped image goes to `zip` otherwise. `frames` lists the
 frames of an animated GIF, APNG or WebP, each as a PNG of the whole picture at
 that moment (`--raw`: as stored), to view, save or extract; `convert -f 12`
 converts just frame 12. `frames` (or `pages`) lists the pages of a TIFF and
-the sizes in an ICO / CUR the same way, and `-f` picks one of them too.
+the sizes in an ICO / CUR the same way, and `-f` picks one of them too, or a
+layer (`convert -f 2`, `convert -f "Layer 1"`).
 `frames` (or `layers`) lists the layers of an OpenRaster or Photoshop file,
 even a PSD saved without "Maximize compatibility". In the viewer an animated GIF / APNG / WebP plays,
 with Pause and ◀ / ▶ under it to step through its frames. Commands with
@@ -266,11 +268,13 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
   the image is big enough; padded to a square). A
   browser that can't write the picked format (Safari: WebP) is told so
   rather than given a PNG with the wrong name.
-- One frame of an animated GIF / PNG / WebP: the first, or the one `-f`
+- As APNG every frame of a GIF / PNG / WebP is kept, or a range (`-f 2-4`),
+  as 8-bit RGBA (`lib/animate.js`); as any other format one frame: the first, or the one `-f`
   picks (`-f 3`, `-f last`), drawn with the frames before it the way a
   browser plays them (`lib/frames.js`). An animated AVIF or SVG gives only
   its first. One size of an ICO (the browser's pick, or the one `-f` picks),
-the first page of a TIFF (or `-f`'s), the first image of a multi-image PNM.
+the first page of a TIFF (or `-f`'s), the merged image of a layered file (or
+  the layer `-f` picks by number or name, alone on the canvas), the first image of a multi-image PNM.
 - EXIF rotation is applied; then EXIF (and GPS), XMP, ICC profiles and text
   chunks are dropped, colours are converted to sRGB and 16-bit images become
   8-bit. The op lists what a file will lose before converting it.

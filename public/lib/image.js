@@ -30,9 +30,12 @@ import { READERS, WRITERS, pnmHeader, tgaHeader } from './imagefmt.js';
  * Formats convertImage writes, in the op's menu order. `alpha`: keeps
  * transparency (GIF: on or off). `ours`: written here (lib/imagefmt.js, or the ICO
  * writer below), not by the browser. `colours`: a palette of at most that many.
+ * `animated`: keeps every frame of an animation (lib/animate.js). An APNG is
+ * named .png, which every viewer opens (one that can't animate shows the first frame).
  */
 export const OUTPUTS = [
   { id: 'png', label: 'PNG', mime: 'image/png', ext: 'png', alpha: true },
+  { id: 'apng', label: 'APNG', mime: 'image/apng', ext: 'png', alpha: true, ours: true, animated: true },
   { id: 'jpeg', label: 'JPEG', mime: 'image/jpeg', ext: 'jpg', lossy: true },
   { id: 'webp', label: 'WebP', mime: 'image/webp', ext: 'webp', alpha: true, lossy: true },
   { id: 'gif', label: 'GIF', mime: 'image/gif', ext: 'gif', alpha: true, ours: true, colours: 256 },
@@ -225,7 +228,7 @@ function flatRows(rows, bg) {
 }
 
 /**
- * Convert an image to OUTPUTS[type] ('png', 'jpeg', 'webp', 'gif', 'ico', 'bmp',
+ * Convert an image to OUTPUTS[type] ('png', 'apng' (a plain PNG: lib/animate.js keeps the frames), 'jpeg', 'webp', 'gif', 'ico', 'bmp',
  * 'tiff', 'tga', 'qoi', 'ppm'). Resolves to a Blob of the output's mime type. Works
  * in a worker. QOI / PNM / TGA in and GIF / BMP / TGA / QOI / PPM out go through
  * RGBA pixels without a canvas, so between those it's exact (transparent
@@ -237,7 +240,7 @@ function flatRows(rows, bg) {
  * `colours` (2-256) / `dither` (default true): GIF's palette (lib/imagefmt.js).
  */
 export async function convertImage(blob, { type = 'png', quality = QUALITY, background = '', width: rw, height: rh, colours, dither } = {}) {
-  const out = output(type);
+  const out = output(type === 'apng' ? 'png' : type); // one image as an APNG is a plain PNG
   if (!out.ours) needCanvas();
   if (!(await canWrite(out.mime))) throw new Error(`this browser can't write ${out.label}`);
   const bg = colourRgb(background || '#ffffff');
@@ -926,12 +929,17 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
     if (info.width !== info.height) notes.push('padded to a square');
   }
   // info.frames / info.frame: the frame count and the one picked (convert -f, through lib/frames.js).
-  if (info.frame) notes.push(`only ${info.item || 'frame'} ${info.frame} of ${info.frames} is kept`);
+  if (info.frame) {
+    notes.push(`only ${info.item || 'frame'} ${info.frame} of ${info.frames}${info.itemName ? ` (${info.itemName})` : ''} is kept`);
+    if (info.unapplied?.length) notes.push(`its ${info.unapplied.join(', ')} not applied`); // a layer's opacity, blend mode, …
+  }
+  else if (info.kept) notes.push(info.kept); // lib/animate.js animationPlan: every frame, or a range
   else if (info.animated) notes.push(info.frames ? `only the first of ${info.frames} frames is kept (-f picks another)` : 'only the first frame is kept');
+  if (out.animated && !info.kept) notes.push('one image: a plain PNG');
   // OpenRaster, Krita, Photoshop: a file with no layers (a flattened PSD) loses none.
-  if ('layers' in info && info.layers !== 0) {
+  if ('layers' in info && info.layers !== 0 && !info.frame) {
     notes.push(info.layers == null ? 'the merged image only: layers not kept'
-      : `the merged image only: ${info.layers} layer${info.layers === 1 ? '' : 's'} not kept`);
+      : `the merged image only: ${info.layers} layer${info.layers === 1 ? '' : 's'} not kept${info.format === 'kra' ? '' : ' (-f picks one)'}`);
   }
   if (info.colour === 'CMYK') notes.push('CMYK: made RGB without a colour profile, so colours are rough');
   else if (info.colour === 'Lab') notes.push('Lab: made sRGB');

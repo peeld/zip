@@ -2,7 +2,7 @@
 import { createZip, readZip, entryBlob, peekEntry } from '../public/lib/zip.js';
 import { aesEncryptBlock, aesCtr, aesKeys, pbkdf2Sha1 } from '../public/lib/zipcrypt.js';
 import { decodeText, hexDump, viewer } from '../public/core/viewer.js';
-import { safePath, acceptsFiles, pickOp, openerFor } from '../public/core/files.js';
+import { safePath, acceptsFiles, pickOp, openerFor, openersFor } from '../public/core/files.js';
 import { describeFile } from '../public/lib/fileinfo.js';
 import { OPS, GROUPS } from '../public/ops/registry.js';
 import { gzip, gunzip, parseHeader, gunzipName, isGzip } from '../public/lib/gzip.js';
@@ -1732,7 +1732,7 @@ async function run() {
       && fmt(kra) === 'kra 64x48 d8 o1 []' && kra.label === 'Krita' && kra.layers === 2,
       `imageInfo: OpenRaster and Krita, from the merged image; layers counted, not groups (${fmt(ora)} ${ora.layers}, ${fmt(kra)} ${kra.layers})`);
     const oraNotes = imageNotes(ora, 'png').join('; ');
-    check(oraNotes === 'the merged image only: 3 layers not kept; lossless', `imageNotes: OpenRaster (${oraNotes})`);
+    check(oraNotes === 'the merged image only: 3 layers not kept (-f picks one); lossless', `imageNotes: OpenRaster (${oraNotes})`);
     let old = '';
     try { await info('old.ora'); } catch (e) { old = e.message; }
     check(old === "this OpenRaster file has no merged image (mergedimage.png, required since OpenRaster 0.0.5), and convert doesn't combine layers itself",
@@ -1759,10 +1759,10 @@ async function run() {
     };
     for (const [n, want] of Object.entries(psdExpect)) check(psdFmt(psds[n]) === want, `imageInfo: ${n} (${psdFmt(psds[n])})`);
     const psdNotes = (n) => imageNotes(psds[n], 'png').join('; ');
-    check(psdNotes('psd-rgb.psd') === 'the merged image only: 2 layers not kept; XMP dropped; ICC colour profile dropped (colours not converted); lossless'
+    check(psdNotes('psd-rgb.psd') === 'the merged image only: 2 layers not kept (-f picks one); XMP dropped; ICC colour profile dropped (colours not converted); lossless'
       && psdNotes('psd-flat-layers.psd') === 'lossless'
       && psdNotes('psd-cmyk.psd') === 'CMYK: made RGB without a colour profile, so colours are rough; lossless'
-      && psdNotes('psd-float.psd') === 'the merged image only: 1 layer not kept; 32-bit (linear light): made sRGB, clipped to 0-1; 32-bit: written as 8-bit; lossless',
+      && psdNotes('psd-float.psd') === 'the merged image only: 1 layer not kept (-f picks one); 32-bit (linear light): made sRGB, clipped to 0-1; 32-bit: written as 8-bit; lossless',
       `imageNotes: Photoshop (${['psd-rgb.psd', 'psd-flat-layers.psd', 'psd-cmyk.psd', 'psd-float.psd'].map(psdNotes).join(' | ')})`);
     const refused = [];
     for (const n of ['psd-nocompat.psd', 'psd-multi.psd']) {
@@ -1784,6 +1784,12 @@ async function run() {
     for (const n of ['layers.ora', 'art.kra', 'old.ora']) layeredText.push((await describeFile(await img(n))).text);
     check(layeredText[0] === 'OpenRaster image, 40 × 24, with alpha, 3 layers' && layeredText[1] === 'Krita image, 64 × 48, 2 layers'
       && layeredText[2] === 'OpenRaster image', `describeFile: OpenRaster and Krita (${layeredText.join(' | ')})`);
+
+    const several = [];
+    for (const n of ['frames.gif', 'frames.png', 'frames.webp', 'opaque.png', 'pages.tiff', 'mixed.ico', 'stack.ora', 'old.ora', 'art.kra', 'layers.psd', 'nocompat-layers.psd', 'psd-flat-layers.psd']) {
+      several.push((await describeFile(new File([await img(n)], n))).several);
+    }
+    check(several.join() === 'frames,frames,frames,,pages,sizes,layers,layers,,layers,layers,', `describeFile: which images have several pictures in them (${several})`);
 
     const jobs = offloadStats.jobs;
     const conversions = [
@@ -1946,6 +1952,7 @@ async function run() {
     await cadd('frames.gif');
     check(ctext().startsWith('GIF, 64 × 48 (alpha, 5 frames). As PNG:') && ctext().includes('only the first of 5 frames is kept (-f picks another)'),
       `convert op: an animated GIF says how many frames it has (${ctext()})`);
+    let lastMade = null;
     const convertTo = async (opts, upload, dir = 'frames-out') => {
       capi.setOptions(opts);
       await sleep(100);
@@ -1954,7 +1961,8 @@ async function run() {
       const made = () => capi.products.items.find((p) => !old.has(p.blob));
       cgo.click();
       if (!await wait(made)) return check(false, `convert -f: nothing made for ${upload} (${croot.textContent.slice(0, 200)})`);
-      await post(`/upload/${dir}/${upload}`, made().blob);
+      lastMade = made().blob;
+      await post(`/upload/${dir}/${upload}`, lastMade);
       return ctext();
     };
     const t3 = await convertTo({ to: 'png', frame: '3' }, 'convert-frames.gif-2.png');
@@ -2017,6 +2025,92 @@ async function run() {
     capi.setOptions({ frame: '' });
     await sleep(100);
     check(ctext().includes('4 icon sizes: only one is kept (-f picks one)'), `convert op: an ICO without -f says -f picks one (${ctext()})`);
+
+    // -f with a layer: a number from the bottom, last, a path or a name; also of a file with no merged image to convert.
+    const { pickLayer } = await import('../public/lib/frames.js');
+    const lpsd = await readFrames(await img('layers.psd')), lora = await readFrames(await img('stack.ora'));
+    const picks = (a, names) => names.map((n) => { try { return pickLayer(a, n); } catch (e) { return e.message; } }).join(' | ');
+    const gotPicks = picks(lpsd, ['', '1', '5', 'last', 'merged', 'Shapes/Wash', 'wash', 'Ink \u2713', '0', '6']);
+    check(gotPicks === ' | 1 | 5 | 5 | 0 | 3 | 3 | 2 | -f 0: this Photoshop file has 5 layers (1 is the bottom one) | -f 6: this Photoshop file has 5 layers (1 is the bottom one)',
+      `pickLayer: a number, last, merged, a path or a name (${gotPicks})`);
+    const oddPicks = picks(lora, ['Wave', 'Sky & Sea/Wave (2)', 'Sun']);
+    check(oddPicks === "-f Wave: 2 layers are called that: give the number (3, 4) | 4 | -f Sun: this OpenRaster file has no layer called that (it has Base, Lost, Sky & Sea/Wave, Sky & Sea/Wave (2), Top)",
+      `pickLayer: a name two layers share, or none has (${oddPicks})`);
+    const layerErr = async (frame) => { capi.setOptions({ frame }); await sleep(150); return croot.textContent; };
+    await cadd('layers.psd');
+    check(ctext().includes('the merged image only: 5 layers not kept (-f picks one)'), `convert op: a Photoshop file says -f picks a layer (${ctext()})`);
+    const tk = await convertTo({ to: 'png', frame: 'ink \u2713' }, 'convert-layers.psd-2.png', 'pages-out');
+    check(tk?.startsWith('Photoshop, 48 × 32 (alpha)') && tk.includes('only layer 2 of 5 (Shapes/Ink \u2713) is kept; its 75% opacity, multiply blending, mask not applied')
+      && !tk.includes('merged'), `convert op: -f with a layer's name (${tk})`);
+    check((await layerErr('levels')).includes('layer 5 (Levels): an adjustment layer: no pixels') && cgo.disabled, `convert op: -f with a layer that has no pixels (${croot.textContent.slice(0, 200)})`);
+    check((await layerErr('nosuch')).includes('no layer called that') && cgo.disabled, 'convert op: -f with a name no layer has');
+    capi.setOptions({ frame: '' });
+    await cadd('nocompat-layers.psd');
+    check(croot.textContent.includes("convert doesn't combine layers itself. -f picks one of its layers (1 to 5, or a name)") && cgo.disabled,
+      `convert op: a PSD with no real merged image says -f picks a layer (${croot.textContent.slice(0, 300)})`);
+    const tn = await convertTo({ to: 'png', frame: '1' }, 'convert-nocompat-layers.psd-1.png', 'pages-out');
+    check(tn?.includes('only layer 1 of 5 (Background) is kept'), `convert op: -f 1 of it is the bottom layer (${tn})`);
+    capi.setOptions({ frame: '' });
+    await cadd('stack.ora');
+    const to = await convertTo({ to: 'png', frame: 'last' }, 'convert-stack.ora-5.png', 'pages-out');
+    check(to?.includes('only layer 5 of 5 (Top) is kept'), `convert op: -f last of an OpenRaster file is its top layer (${to})`);
+    capi.setOptions({ frame: 'Base' });
+    await cadd('art.kra');
+    check(croot.textContent.includes('Krita keeps its layers in its own tiled format') && cgo.disabled, `convert op: -f with a Krita file is refused (${croot.textContent.slice(0, 200)})`);
+    capi.setOptions({ frame: '' });
+
+    // Animated output: every frame kept as an APNG. run_tests.py compares the uploads with the originals, frame by frame.
+    {
+      const { animationPlan, parseSpeed, parseRange, changedRect } = await import('../public/lib/animate.js');
+      const g = anims['frames.gif'];
+      const plan = (o) => { try { const p = animationPlan(g, o); return `${p.from}-${p.to} ${p.delays} x${p.plays} ${p.text}`; } catch (e) { return e.message; } };
+      const plans = [{}, { speed: '2' }, { speed: '10' }, { speed: '50%', loop: 3 }, { frames: '2-4' }, { frames: '4-last', loop: 1 }].map(plan);
+      check(plans[0] === '0-4 100,50,0,200,70 x0 5 frames kept, 0.4 s, loops forever'
+        && plans[1] === '0-4 50,25,50,100,35 x0 5 frames kept, 0.3 s, loops forever'
+        && plans[2] === '0-4 20,20,20,20,20 x0 5 frames kept, 0.1 s, loops forever, no frame under 20 ms (browsers slow those down)'
+        && plans[3] === '0-4 200,100,200,400,140 x3 5 frames kept, 1.0 s, plays 3 times'
+        && plans[4] === '1-3 50,0,200 x0 frames 2 to 4 of 5 kept, 0.3 s, loops forever'
+        && plans[5] === '3-4 200,70 x1 frames 4 to 5 of 5 kept, 0.3 s, plays once', `animationPlan: delays, speed, loop, a range (${plans.join(' | ')})`);
+      const bad = [{ frames: '3-9' }, { frames: '4-2' }, { frames: '0-2' }, { speed: 'fast' }, { speed: '0' }].map(plan);
+      check(bad[0] === '-f 3-9: this GIF has 5 frames' && bad[1] === '-f 4-2: the range is backwards' && bad[2] === '-f 0-2: this GIF has 5 frames'
+        && bad[3].startsWith('--speed takes a factor') && bad[4].startsWith('--speed takes') && parseSpeed('2x') === 2 && parseSpeed('.5') === 0.5
+        && parseRange('3', 5, 'GIF') === null, `animationPlan: a bad range or speed is refused (${bad.join(' | ')})`);
+      const px = (...at) => { const a = new Uint32Array(20); for (const i of at) a[i] = 1; return a; };
+      check(changedRect(px(), px(7, 13), 5).join() === '2,1,2,2' && changedRect(px(), px(), 5).join() === '0,0,1,1'
+        && changedRect(px(), px(0, 19), 5).join() === '0,0,5,4' && changedRect(px(), px(4), 5).join() === '4,0,1,1', 'changedRect: the smallest rectangle, 1 x 1 when nothing changed');
+      const reread = async (name, frames, loop, delays) => {
+        const a = await readFrames(lastMade);
+        check(a.label === 'APNG' && a.frames.length === frames && a.loop === loop && a.frames.map((f) => f.delay).join() === delays && lastMade.type === 'image/apng',
+          `convert apng: ${name}: ${a.frames.length} frames, loop ${a.loop}, delays ${a.frames.map((f) => f.delay)}`);
+        return a;
+      };
+      const plain = { to: 'apng', frame: '', speed: '', loop: '', width: '', height: '', background: '' };
+      await cadd('frames.gif');
+      const kept = await convertTo(plain, 'apng-frames.gif.png');
+      check(kept?.includes('As APNG: 5 frames kept, 0.4 s, loops forever; lossless'), `convert op: apng keeps every frame (${kept})`);
+      const rects = await reread('frames.gif', 5, 0, '100,50,0,200,70');
+      check(rects.frames[0].w === 64 && rects.frames.slice(1).every((f) => f.w * f.h < 64 * 48), `convert apng: only what changed is stored (${rects.frames.map((f) => `${f.w}x${f.h}`)})`);
+      await convertTo({ ...plain, frame: '2-4', speed: '2', loop: 3 }, 'apng-range.png');
+      await reread('-f 2-4 --speed 2 --loop 3', 3, 3, '25,50,100');
+      await convertTo({ ...plain, width: '32', background: '#ff0000' }, 'apng-small.png');
+      await reread('-w 32 -b red', 5, 0, '100,50,0,200,70');
+      const one = await convertTo({ ...plain, frame: '3' }, 'apng-one.png');
+      check(one?.includes('only frame 3 of 5 is kept; one image: a plain PNG'), `convert op: apng with -f 3 is one image (${one})`);
+      for (const [n, loop, delays] of [['frames.png', 0, '100,50,30,200,70'], ['frames.webp', 2, '100,50,30,200,70'], ['interlaced.gif', 1, '120,120,120'], ['default.png', 0, '90,90,90']]) {
+        capi.setOptions(plain);
+        await cadd(n);
+        await convertTo(plain, `apng-${n}.png`);
+        await reread(n, delays.split(',').length, loop, delays);
+      }
+      capi.setOptions({ ...plain, frame: '2-3', to: 'jpeg' });
+      await sleep(150);
+      check(croot.textContent.includes("-f takes a frame number (1 is the first) or last, not '2-3'") && cgo.disabled, 'convert op: a range needs an animated output');
+      capi.setOptions({ ...plain, to: 'apng' });
+      await cadd('opaque.png');
+      const still = await convertTo(plain, 'apng-still.png');
+      check(still?.includes('one image: a plain PNG'), `convert op: a still image as apng is a plain PNG (${still})`);
+      capi.setOptions({ ...plain, to: 'png' });
+    }
 
     // OpenRaster layers: the merged image, then each layer bottom first, alone on the canvas (or as stored). run_tests.py checks the PNGs.
     const ora = await readFrames(await img('stack.ora'));
@@ -2211,6 +2305,11 @@ async function run() {
       'openerFor: an image goes to convert (which pickOp only gives it while running)');
     check(opener('notes.txt', null) === null && opener('a.pdf', 'pdf') === null && opener('x.zip', 'png') === 'convert'
       && openerFor(OPS, [f('a.zip'), f('b.zip')]) === null, 'openerFor: nothing for a file no op reads, or for several files; content beats the name');
+    const both = (name, type, several) => openersFor(OPS, [f(name)], [type], several).map((o) => o.id).join();
+    check(both('a.gif', 'gif', 'frames') === 'convert,frames' && both('a.gif', 'gif', null) === 'convert' && both('a.ico', null, 'sizes') === 'convert,frames'
+      && both('a.psd', 'psd', 'layers') === 'frames,convert' && both('a.kra', 'kra', null) === 'convert' && both('a.zip', 'zip', null) === 'unzip'
+      && both('a.txt', null, null) === '' && both('icon.dat', null, 'sizes') === 'frames',
+      'openersFor: layers open in frames, then convert; an animation, pages or sizes in convert, then frames');
     check(pickOp(OPS, [f('a.txt')], 'open')?.id === 'open' && pickOp(OPS, [f('a.txt')])?.id === 'zip' && pickOp(OPS, [f('a.txt'), f('b')], 'file')?.id === 'file',
       'pickOp: open and file take files only while running');
 
@@ -2945,7 +3044,7 @@ async function optionsTests() {
     `parseArgs: positional alias, -q 80, --width=, -h400px (${JSON.stringify(a)})`);
   check(p('-q80 --quality 70').values.quality === 70 && p('WebP').values.to === 'webp', 'parseArgs: -q80, the last one wins, labels match');
   const bad = p('avif -q 0 -x --bogus -w 0 png -q');
-  check(bad.errors.join(' / ') === "to must be one of png, jpeg, webp, gif, ico, bmp, tiff, tga, qoi, ppm (not 'avif') / quality must be a whole number from 1 to 100 (not '0')"
+  check(bad.errors.join(' / ') === "to must be one of png, apng, jpeg, webp, gif, ico, bmp, tiff, tga, qoi, ppm (not 'avif') / quality must be a whole number from 1 to 100 (not '0')"
     + " / unknown option -x / unknown option --bogus / width must be pixels or a percentage, like 800 or 50% (not '0') / -q needs a value",
     `parseArgs: errors (${bad.errors.join(' / ')})`);
   check(p('png jpeg').errors[0] === "'jpeg': to is already png", 'parseArgs: one positional');
@@ -2960,10 +3059,10 @@ async function optionsTests() {
   check(formatArgs(convert, v) === 'webp -q 75 -w 50%' && JSON.stringify(p(formatArgs(convert, v)).values) === '{"to":"webp","quality":75,"width":"50%"}'
     && formatArgs(convert, defaults(convert)) === '', 'formatArgs: positional first, only what differs, round trip');
   const help = optionHelp(convert);
-  check(help[0].startsWith('[png|jpeg|webp|gif|ico|bmp|tiff|tga|qoi|ppm]') && help.some((l) => /^-q, --quality <1-100> +JPEG \/ WebP quality \(default 90\)$/.test(l)),
+  check(help[0].startsWith('[png|apng|jpeg|webp|gif|ico|bmp|tiff|tga|qoi|ppm]') && help.some((l) => /^-q, --quality <1-100> +JPEG \/ WebP quality \(default 90\)$/.test(l)),
     `optionHelp (${help.join(' | ')})`);
   check(completeArg(convert, [], 'w').join() === 'webp' && completeArg(convert, [], '--w').join() === '--width'
-    && completeArg(convert, [], '-').length === 8 && completeArg(OPS.find((o) => o.id === 'encode'), [], 'base').join() === 'base32,base32hex',
+    && completeArg(convert, [], '-').length === 10 && completeArg(OPS.find((o) => o.id === 'encode'), [], 'base').join() === 'base32,base32hex',
     'completeArg: values and flags');
   const gc = p('gif -c 16 --no-dither');
   check(JSON.stringify(gc.values) === '{"to":"gif","colours":16,"dither":false}' && !gc.errors.length
@@ -2976,10 +3075,10 @@ async function optionsTests() {
     'registry options match lib/image.js OUTPUTS and lib/textenc.js ENCODINGS');
   let got = null;
   const form = optionsForm(convert, { ...defaults(convert), quality: 60 }, (vals) => { got = vals; });
-  check(form.fields.to.value === 'png' && form.fields.quality.value === '60' && form.el.querySelectorAll('label').length === 8, 'optionsForm: fields set');
+  check(form.fields.to.value === 'png' && form.fields.quality.value === '60' && form.el.querySelectorAll('label').length === 10, 'optionsForm: fields set');
   form.fields.width.value = '25%';
   form.fields.width.dispatchEvent(new Event('input'));
-  check(JSON.stringify(got) === '{"to":"png","quality":60,"width":"25%","height":"","background":"","colours":256,"dither":true,"frame":""}', `optionsForm: reports every value on a change (${JSON.stringify(got)})`);
+  check(JSON.stringify(got) === '{"to":"png","quality":60,"width":"25%","height":"","background":"","colours":256,"dither":true,"frame":"","speed":""}', `optionsForm: reports every value on a change (${JSON.stringify(got)})`);
 
   // The pack ops: a positional name, and -0 for --no-compress.
   const zipOp = OPS.find((o) => o.id === 'zip'), tarOp = OPS.find((o) => o.id === 'tar');
@@ -3479,7 +3578,7 @@ async function shellTests() {
     check(cmd.value === 'convert -q 0x20 ' && !field('quality').hasAttribute('aria-invalid'), `shell: 0x hex from the popup (${cmd.value})`);
     type('convert -');
     key('Tab');
-    check(hint.textContent === '--quality  --width  --height  --background  --colours  --dither  --no-dither  --frame', `shell: Tab lists the flags (${hint.textContent})`);
+    check(hint.textContent === '--quality  --width  --height  --background  --colours  --dither  --no-dither  --frame  --speed  --loop', `shell: Tab lists the flags (${hint.textContent})`);
     type('convert we');
     key('Tab');
     check(cmd.value === 'convert webp ' && field('to').value === 'webp', `shell: Tab completes a value (${cmd.value})`);
@@ -3540,7 +3639,7 @@ async function shellTests() {
       `shell: an alias completes, and its popup has its words set (${cmd.value})`);
     type('topng -');
     key('Tab');
-    check(hint.textContent === '--quality  --width  --height  --background  --colours  --dither  --no-dither  --frame' && field('to').value === 'png', `shell: an alias's flags complete (${hint.textContent})`);
+    check(hint.textContent === '--quality  --width  --height  --background  --colours  --dither  --no-dither  --frame  --speed  --loop' && field('to').value === 'png', `shell: an alias's flags complete (${hint.textContent})`);
     type('help md5sum');
     await submit();
     check(d.getElementById('out').textContent.includes('hash - Checksums') && d.getElementById('out').textContent.includes('md5sum (hash md5)'),
@@ -3618,6 +3717,34 @@ async function shellTests() {
     [...d.querySelectorAll('#op-file button')].find((b) => b.textContent === 'untar')?.click();
     await sleep(300);
     check(d.querySelector('#out #op-untar') && out2().startsWith('> open backup.dat'), "shell: file's opens-with button runs open <path>");
+
+    // An animated GIF opens in convert, with frames offered; a layered file in frames, with convert offered.
+    const until = async (cond) => { for (let i = 0; i < 50 && !cond(); i++) await sleep(100); return cond(); };
+    const offer = (name) => [...d.querySelectorAll('#out > .muted button')].find((b) => b.textContent === name);
+    type('open');
+    await submit();
+    await dropFiles(new w.File([await fx2('img/frames.gif')], 'dance.gif'));
+    await until(() => offer('frames'));
+    check(d.querySelector('#out #op-convert') && out2().includes('animated -> convert') && out2().includes('or: frames (its frames as separate images)'),
+      `shell: open puts an animated GIF in convert and offers frames (${out2().slice(0, 160)})`);
+    offer('frames')?.click();
+    await until(() => d.querySelector('#op-frames')?.textContent.includes('5 frames'));
+    check(d.querySelector('#out #op-frames')?.textContent.includes('dance.gif: GIF, 5 frames') && out2().startsWith('> frames'), 'shell: the offered command opens the file');
+    type('open');
+    await submit();
+    await dropFiles(new w.File([await fx2('img/layers.psd')], 'poster.psd'));
+    await until(() => d.querySelector('#op-frames')?.textContent.includes('5 layers'));
+    check(d.querySelector('#out #op-frames')?.textContent.includes('poster.psd: Photoshop, 5 layers') && out2().includes('-> frames') && offer('convert'),
+      `shell: open puts a layered file in frames and offers convert (${out2().slice(0, 160)})`);
+    type('file');
+    await submit();
+    const opensWith = (name) => [...d.querySelectorAll('#op-file tbody tr')].find((r) => r.textContent.startsWith(name))?.lastElementChild;
+    await until(() => opensWith('poster.psd')?.textContent);
+    check(opensWith('dance.gif')?.textContent === 'convert, frames' && opensWith('poster.psd')?.textContent === 'frames, convert',
+      `shell: file lists both commands (${opensWith('dance.gif')?.textContent} | ${opensWith('poster.psd')?.textContent})`);
+    [...opensWith('dance.gif').querySelectorAll('button')][1]?.click();
+    await until(() => d.querySelector('#out #op-frames')?.textContent.includes('dance.gif'));
+    check(d.querySelector('#out #op-frames')?.textContent.includes('dance.gif: GIF, 5 frames'), "shell: file's second button opens the file in that command");
 
     type('hash md5 sha1');
     await submit();

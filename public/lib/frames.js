@@ -602,7 +602,7 @@ async function psdFrames(blob, psd) {
   }
   const notes = [];
   if (!layers.length) notes.push('no layers: a flattened file');
-  return { format: 'psd', label: info.psb ? 'Photoshop PSB' : 'Photoshop', kind: 'layers', width, height, loop: null, frames, notes };
+  return { format: 'psd', label: info.psb ? 'Photoshop PSB' : 'Photoshop', kind: 'layers', width, height, depth: info.depth, loop: null, frames, notes };
 }
 
 // ---------------------------------------------------------------- drawing
@@ -613,12 +613,12 @@ export const duration = (anim) => anim.frames.reduce((n, f) => n + f.delay, 0);
 /** How it plays, in words: 'loops forever', 'plays once', 'plays 3 times'. */
 export function loopText(anim) {
   if (anim.frames.length < 2) return '';
-  const n = plays(anim);
+  const n = playCount(anim);
   return n === Infinity ? 'loops forever' : n === 1 ? 'plays once' : `plays ${n} times`;
 }
 
 /** How many times it plays (Infinity: forever). A GIF counts its repeats after the first play. */
-const plays = (anim) => (anim.loop === 0 ? Infinity : anim.loop == null ? 1 : anim.format === 'gif' ? anim.loop + 1 : anim.loop);
+export const playCount = (anim) => (anim.loop === 0 ? Infinity : anim.loop == null ? 1 : anim.format === 'gif' ? anim.loop + 1 : anim.loop);
 
 /** A frame's delay as browsers play it: 0 or 10 ms is played as 100 ms (Firefox and Chrome, every format). */
 export const playedDelay = (f) => (f.delay <= 10 ? 100 : f.delay);
@@ -631,7 +631,7 @@ export const playedDelay = (f) => (f.delay <= 10 ? 100 : f.delay);
 export function frameAt(anim, ms) {
   const n = anim.frames.length;
   const total = anim.frames.reduce((s, f) => s + playedDelay(f), 0);
-  if (n < 2 || ms >= plays(anim) * total) return n - 1;
+  if (n < 2 || ms >= playCount(anim) * total) return n - 1;
   let t = ms % total;
   for (let i = 0; i < n; i++) {
     t -= playedDelay(anim.frames[i]);
@@ -728,6 +728,12 @@ function composer(anim) {
   };
 }
 
+/** Each frame up to `end` as { index, canvas }: one canvas, showing that frame combined until the next is asked for. */
+export async function* frameCanvases(anim, end = anim.frames.length) {
+  const c = composer(anim);
+  for (let index = 0; index < end; index++) yield { index, canvas: await c.to(index) };
+}
+
 /** Frame i as stored: its own rectangle, not combined with the frames before it. */
 async function rawPng(anim, i) {
   const f = anim.frames[i];
@@ -803,6 +809,54 @@ export function parseFrame(text) {
   throw new Error(`-f takes a frame number (1 is the first) or last, not '${text}'`);
 }
 
+/** The layers' paths, made unique: 'Title', 'Title (2)', … (the merged image is 'merged'). */
+export function layerPaths(anim) {
+  const seen = new Map();
+  return anim.frames.map(({ name }) => {
+    const k = (seen.get(name) || 0) + 1;
+    seen.set(name, k);
+    return k === 1 ? name : `${name} (${k})`;
+  });
+}
+
+/**
+ * The index in a layered file's frames of the layer `-f` names: null (nothing
+ * typed), a number (1 is the bottom layer, as `frames` lists them; the merged
+ * image isn't counted), 'last' (the top one), 'merged', or a name: the path
+ * ('Shapes/Ink'), or its last part. A number is always a number, whatever a
+ * layer is called. Throws if there's no such layer, or several.
+ */
+export function pickLayer(anim, text) {
+  const v = String(text ?? '').trim();
+  if (!v) return null;
+  const file = `this ${anim.label} file`;
+  const merged = anim.frames.findIndex((f) => f.merged);
+  if (v.toLowerCase() === 'merged') {
+    if (merged < 0) throw new Error(`-f merged: ${file} has no merged image`);
+    return merged;
+  }
+  const first = merged + 1; // the merged image, when there is one, comes first
+  const count = anim.frames.length - first;
+  if (!count) throw new Error(`-f ${v}: ${file} has no layers`);
+  if (v.toLowerCase() === 'last') return anim.frames.length - 1;
+  if (/^\d+$/.test(v)) {
+    const n = Number(v);
+    if (n < 1 || n > count) throw new Error(`-f ${v}: ${file} has ${count === 1 ? 'one layer' : `${count} layers`} (1 is the bottom one)`);
+    return first + n - 1;
+  }
+  const paths = layerPaths(anim).slice(first);
+  const low = (s) => s.toLowerCase();
+  const leaf = (p) => p.slice(p.lastIndexOf('/') + 1);
+  // The last part is the layer's own name, without the ' (2)' that makes its path unique: two called that are both found.
+  const names = anim.frames.slice(first).map((f) => leaf(f.name));
+  for (const same of [(i) => paths[i] === v, (i) => names[i] === v, (i) => low(paths[i]) === low(v), (i) => low(names[i]) === low(v)]) {
+    const hits = paths.flatMap((_, i) => (same(i) ? [i] : []));
+    if (hits.length === 1) return first + hits[0];
+    if (hits.length) throw new Error(`-f ${v}: ${hits.length} layers are called that: give the number (${hits.map((i) => i + 1).join(', ')})`);
+  }
+  throw new Error(`-f ${v}: ${file} has no layer called that (it has ${paths.slice(0, 5).join(', ')}${count > 5 ? ', …' : ''})`);
+}
+
 /** The index (from 0) of frame `pick` (from parseFrame) of an animation with `count` frames ('page' / 'image': `noun`). */
 export function frameIndex(pick, count, label, noun = 'frame') {
   if (pick === 'last') return count - 1;
@@ -810,8 +864,9 @@ export function frameIndex(pick, count, label, noun = 'frame') {
   return pick - 1;
 }
 
-/** Frame `pick` (a number from 1, or 'last') of the animation in `blob`, combined, as a PNG; a TIFF page or ICO image as it is. */
+/** Frame `pick` (a number from 1, or 'last') of the animation in `blob`, combined, as a PNG; a TIFF page or ICO image as it is; a layer alone on the canvas. */
 export async function framePng(blob, pick) {
   const anim = await readFrames(blob);
+  if (anim.kind === 'layers') return framePngs(anim).png(pickLayer(anim, pick));
   return framePngs(anim).png(frameIndex(pick, anim.frames.length, anim.label, itemName(anim)));
 }

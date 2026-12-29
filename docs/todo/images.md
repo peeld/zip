@@ -112,7 +112,7 @@ only takes images while it's running. The original plan:
    ([../done/2026-11-21-command-options.md](../done/2026-11-21-command-options.md)).
    ~~A background colour~~: done, `convert -b <colour>`
    ([../done/2026-11-23-svg-and-background.md](../done/2026-11-23-svg-and-background.md)).
-   Left: crop.
+   Left: crop, as a command of its own ("`crop` op", below).
 2. ~~**Our own writers in pure JS**: ICO, QOI, PPM / PGM, TGA, and readers.~~
    Done: `lib/imagefmt.js`. Left: PGM / PAM output (grey, 16-bit), RLE TGA
    output, ICO with BMP entries for Windows XP, .cur hotspots.
@@ -138,6 +138,19 @@ only takes images while it's running. The original plan:
 6. ~~**Image preview in the viewer**~~: done
    ([../done/2026-11-20-image-preview.md](../done/2026-11-20-image-preview.md)).
    SVG preview works through `<img>` already, which phase 3 (SVG to PNG) can build on.
+
+## `crop` op (planned)
+
+Asked for 2026-12-29. A new command, `crop`, that crops an image.
+
+- The image is shown as a preview with a box on it. Drag the box to move it,
+  drag its edges or corners to resize it: that's where the border will be.
+- An option gives the aspect ratio (`crop 16:9`, `crop 1:1`). The box then
+  keeps that shape while it's resized. Without it, any shape.
+
+To decide: the option's exact form, the output format (the file's own, or
+picked as in `convert`), whether the box can be typed as numbers too, and
+keyboard control of the box.
 
 ## Phase 7: frames, layers and contact sheets (steps 1-3 and `frames` done, the rest planned)
 
@@ -287,8 +300,8 @@ An `archiveOp`. Its entries are the items as PNG files. Groups are folders
 
 ### `convert` with frames
 
-**`-f` built** for GIF / APNG / WebP, with a number or `last` (no ranges or
-layer names yet): [../done/2026-12-27-convert-frame.md](../done/2026-12-27-convert-frame.md).
+**`-f` built** for GIF / APNG / WebP, with a number or `last` (ranges with
+animated output, layers by number or name since): [../done/2026-12-27-convert-frame.md](../done/2026-12-27-convert-frame.md).
 The line says "GIF, 64 × 48 (alpha, 5 frames). As PNG: only the first of 5
 frames is kept (-f picks another)", or "only frame 3 of 5 is kept".
 
@@ -308,7 +321,9 @@ poster.psd → poster.png  merged image · 12 layers not kept
 - `-w` / `-h` / `-b` apply to every frame; `-c` is one palette across
   all frames for GIF.
 - Animated output, once the reader exists:
-  - **APNG:** `acTL`, then per frame `fcTL` + IDAT / `fdAT` (sequence
+  - **APNG:** done ([../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)),
+    as the format `apng`; `--speed`, `--loop` and `-f 2-4` with it. Left: a
+    palette when there are few colours. `acTL`, then per frame `fcTL` + IDAT / `fdAT` (sequence
     numbers), the data from native `CompressionStream('deflate')` (zlib
     framing, which is what IDAT holds) over filtered rows (filter type
     per row: try None / Sub / Up / Paeth, or just Paeth).
@@ -323,8 +338,7 @@ poster.psd → poster.png  merged image · 12 layers not kept
     rectangle that changed since the last one, with unchanged pixels as the
     transparent index (most of the size win). NETSCAPE2.0 loop extension.
   - A still output format (JPEG, PNG, BMP, …) keeps `-f`'s frame, default
-    the first, as now. PNG out could be APNG when the input animates: decide
-    (most tools that aren't browsers show only frame 1 of an APNG, which is
+    the first, as now. PNG out stays one frame (decided: most tools that aren't browsers show only frame 1 of an APNG, which is
     a reason to keep plain PNG the default and make APNG `apng`).
 - `inspect` / `imageNotes` grow: frame count, duration, loop count; layer
   count; "merged image only" for PSD / ORA / KRA.
@@ -436,10 +450,12 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
    ([../done/2026-12-28-pages-icons.md](../done/2026-12-28-pages-icons.md)).
    PSD and ORA layers too
    ([../done/2026-12-28-layers.md](../done/2026-12-28-layers.md)).
-   Left: `open` / `file` offering `frames` for an animated, multi-page or
-   layered file; `convert -f` with a layer (number or name).
-5. Animated output: APNG, then WebP, then GIF; `--speed` / `--loop`;
-   then `animate`.
+   So are `open` / `file` offering `frames`, and `convert -f` with a layer
+   ([../done/2026-12-28-open-frames.md](../done/2026-12-28-open-frames.md)).
+   Step 4 is done.
+5. Animated output: ~~APNG, `--speed` / `--loop`, `-f` ranges~~ (done:
+   [../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)), then WebP, then
+   GIF; then `animate`.
 6. Saved contact sheet (`frames --sheet`, `sheet`).
 7. Not planned: combining XCF layers ourselves; video out (GIF to MP4 /
    WebM through `VideoEncoder` / `MediaRecorder`); an editor (layer
@@ -473,9 +489,8 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
 
 - Phase 7 names: `frames` (aliases `layers`, `pages`) and `animate`, or
   `un…`-style names to match the archive commands? `sheet` or `montage`?
-- Phase 7 `open` routing: layered files (PSD / ORA / KRA) to `frames`, since
-  their layers are why you'd drop one; animated files to `convert` (most
-  people want another format with the animation kept) or to `frames`?
+- ~~Phase 7 `open` routing~~: layered files (PSD / ORA) to `frames`, animated
+  files to `convert`, each with the other offered; KRA to `convert`.
 - Name: went with `convert`, with aliases `topng`, `tojpg`, `towebp`, `togif`, `toico`.
 - Several files at once (a folder of HEIC → JPEG is a common wish)?
   `transformOp` is one file in, one out; a batch would want a zip of the outputs.

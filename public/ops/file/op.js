@@ -1,16 +1,17 @@
 // Op: say what each file on the list is, like file(1), from its content
-// (lib/fileinfo.js), and which command opens it (core/files.js openerFor).
+// (lib/fileinfo.js), and which command opens it (core/files.js openersFor).
 // The files are the whole list on the left (the shell sends it with setFiles).
-// A command in the "opens with" column runs `open <path>` (the shell's `open`).
+// A command in the "opens with" column runs `open <path>` (the shell's `open`);
+// a second one there (`frames` for an animated GIF) opens the file in that command.
 import { el, button, fmtBytes, table, task } from '../../core/ui.js';
-import { openerFor } from '../../core/files.js';
+import { openersFor } from '../../core/files.js';
 import { OPS } from '../registry.js';
 import { describeFile } from '../../lib/fileinfo.js';
 
 export function mount(root, { open } = {}) {
   const t = task();
   const rows = table([{ label: 'File' }, { label: 'Size', num: true }, { label: 'What it is' }, { label: 'Opens with' }]);
-  const found = new WeakMap(); // File -> { type, text } once described
+  const found = new WeakMap(); // File -> { type, text, several } once described
   let files = [];
   let run = 0; // bumps per list, so describing an older list stops
   let drawing = null;
@@ -21,9 +22,13 @@ export function mount(root, { open } = {}) {
   function render() {
     rows.setRows(files.map((f) => {
       const d = found.get(f.file);
-      const opener = d && openerFor(OPS, [f], [d.type]);
-      const opens = !d ? '' : !opener ? '-' : open ? button(opener.id, () => open(f.path), { link: true }) : opener.id;
-      if (opens instanceof Node) opens.setAttribute('aria-label', `open ${f.path} with ${opener.id}`);
+      const openers = d ? openersFor(OPS, [f], [d.type], d.several) : [];
+      const opens = !d ? '' : !openers.length ? '-' : el('span', {}, ...openers.flatMap((op, i) => {
+        if (!open) return i ? [', ', op.id] : [op.id];
+        const b = button(op.id, () => (i ? open(f.path, op.id) : open(f.path)), { link: true });
+        b.setAttribute('aria-label', `open ${f.path} with ${op.id}`);
+        return i ? [', ', b] : [b];
+      }));
       return [f.path, fmtBytes(f.file.size), d ? d.text : '…', opens];
     }));
     const done = files.filter((f) => found.has(f.file)).length;

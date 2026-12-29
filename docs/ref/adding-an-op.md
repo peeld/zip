@@ -14,7 +14,7 @@ public/
   index.html, app.js, style.css   shell: drop zone + command prompt + lazy loader (no op code)
   core/                           shared helpers every op can use
     ui.js                         el, button, row, table, task (text progress/status), textBar, fmtBytes, isAbort
-    files.js                      chooseFiles, filesFromDrop, acceptsFiles, pickOp, openerFor, prepareSave, download,
+    files.js                      chooseFiles, filesFromDrop, acceptsFiles, pickOp, openerFor, openersFor, prepareSave, download,
                                   pickDirectory, writeToDirectory, makeDirs, safePath
     viewer.js                     viewer (text / hex / image panel), decodeText, hexDump
     options.js                    registry options: tokenize, parseArgs, formatArgs, optionHelp, completeArg, optionsForm (the popup)
@@ -58,6 +58,7 @@ public/
     tiff.js                       readTiff, tiffInfo, writeTiff, isTiff (TIFF / BigTIFF; loaded by image.js only for a TIFF)
     ccitt.js                      ccitt (fax G3 / G4 / RLE decoding, for tiff.js)
     psd.js                        readPsd, psdInfo (a Photoshop file's merged image; loaded by image.js only for one)
+    animate.js                    convertAnimation, animationPlan (every frame of an animation, as an APNG)
     frames.js                     readFrames, framePngs, duration, loopText (the frames of a GIF / APNG / WebP, combined on a canvas)
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/
@@ -200,7 +201,7 @@ Rules:
 ## The op contract
 
 - `mount(root, ctx)` is called once, the first time the command runs, with an
-  empty element. `ctx.open(path)` runs `open <path>` for a file on the list
+  empty element. `ctx.open(path, id)` opens it in the op `id`; `ctx.open(path)` runs `open <path>` for a file on the list
   (the `file` op's "opens with" buttons); `ctx.options` / `ctx.openOptions`
   are below. Build the UI inside it. If the op has `input`, return
   `{ addFiles(files) }`. It can be called many times (the user drops more

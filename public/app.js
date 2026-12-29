@@ -5,7 +5,7 @@
 // Files dropped anywhere (or chosen) go to the running op if it accepts them,
 // otherwise to the first op in the registry that does (see pickOp); a single
 // file is matched by its content first, its name second. While `open` runs,
-// a file goes on to the op that reads it (openerFor), and `open <name>` does
+// a file goes on to the op that reads it (openersFor), and `open <name>` does
 // the same for a file on the list.
 // The URL hash names the running op (#zip, #unzip), so ops can be linked.
 // Source files on the left, results on the right: every file that arrives is
@@ -22,8 +22,8 @@
 // connect) and opens it like a dropped file; `<cmd> <url>` hands it to that
 // command, `open <url>` to the command that reads it.
 import { OPS, GROUPS } from './ops/registry.js';
-import { chooseFiles, filesFromDrop, pickOp, openerFor } from './core/files.js';
-import { fmtBytes } from './core/ui.js';
+import { chooseFiles, filesFromDrop, pickOp, openersFor } from './core/files.js';
+import { button, fmtBytes } from './core/ui.js';
 import { tokenize, quote, parseArgs, formatArgs, defaults, sameValue, optionHelp, completeArg, optionsForm } from './core/options.js';
 import { loadSettings, saveSettings, loadHistory, saveHistory, clearAll } from './core/store.js';
 import { isUrl, fetchUrl } from './core/net.js';
@@ -264,8 +264,9 @@ async function runOp(op, cmd, values = {}, before = []) {
   try {
     const mod = await import(`./ops/${op.id}/op.js`);
     body.replaceChildren();
-    // `open(path)` lets an op open a file on the list (file's "opens with" column).
-    const ctx = { open: (path) => run(`open ${quote(path)}`), ...(op.options ? { options: settings.get(op.id), openOptions: () => editOptions(op) } : {}) };
+    // `open(path)` lets an op open a file on the list (file's "opens with" column);
+    // `open(path, id)` in that command.
+    const ctx = { open: (path, id) => (id ? openInto(path, id) : run(`open ${quote(path)}`)), ...(op.options ? { options: settings.get(op.id), openOptions: () => editOptions(op) } : {}) };
     entry.api = mod.mount(body, ctx) || {};
     entry.api.setFiles?.([...uploaded]);
   } catch (e) {
@@ -452,24 +453,41 @@ async function route(files, cmd) {
 // ---------------------------------------------------------------- open
 // `open` keeps no files: one dropped or clicked while it runs, or named
 // (`open backup.dat`), goes to the op that reads it, with a line saying what
-// it is. Only a file no op reads stays in open's own panel.
+// it is. Only a file no op reads stays in open's own panel. When a second op
+// has something else to show (`frames` for an animated GIF, `convert` for a
+// layered file's merged image), a line under that offers it.
 
 /** Open files in the op that reads them. `types`: from sniff. `cmd`: the line to echo. */
 async function openWith(files, types, cmd = 'open') {
-  const target = openerFor(OPS, files, types);
+  let what = '', several = null;
+  try {
+    const { describeFile } = await import('./lib/fileinfo.js');
+    const d = await describeFile(files[0].file, types.length ? types[0] : undefined);
+    what = `${d.text} `;
+    several = d.several;
+  } catch {
+    // Say only where it went.
+  }
+  const [target, other] = openersFor(OPS, files, types, several);
   if (!target) {
     const api = current === 'open' && loaded.get('open')?.api || await runOp(OPS.find((o) => o.id === 'open'), cmd);
     return api?.addFiles?.(files);
   }
-  let what = '';
-  try {
-    const { describeFile } = await import('./lib/fileinfo.js');
-    what = `${(await describeFile(files[0].file, types.length ? types[0] : undefined)).text} `;
-  } catch {
-    // Say only where it went.
+  const said = [line(`${files[0].path}: ${what}-> ${target.id}`, 'muted')];
+  if (other) {
+    const why = other.id === 'frames' ? `its ${several} as separate images` : 'to another format';
+    said.push(el('div', { className: 'muted' }, 'or: ', button(other.id, () => openInto(files[0], other.id), { link: true }), ` (${why})`));
   }
-  const api = await runOp(target, cmd, {}, [line(`${files[0].path}: ${what}-> ${target.id}`, 'muted')]);
+  const api = await runOp(target, cmd, {}, said);
   if (!api?.setFiles) api?.addFiles?.(files);
+}
+
+/** Open a file ({ path, file }, or the path of one on the list) in the op `id`. */
+async function openInto(f, id) {
+  if (typeof f === 'string') f = findUploaded(f);
+  if (typeof f === 'string') return screen(id, line(`${id}: ${f}`, 'error'));
+  const api = await runOp(OPS.find((o) => o.id === id), id);
+  if (!api?.setFiles) api?.addFiles?.([f]);
 }
 
 /** A file on the list by its path, or by its name if only one has it; else a string saying why not. */
