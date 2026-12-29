@@ -16,9 +16,9 @@ sheets**. Its first steps are done: a thumbnail grid in every archive listing
 OpenRaster / Krita merged images in `convert`
 ([../done/2026-12-27-ora-kra.md](../done/2026-12-27-ora-kra.md)), and the
 Photoshop merged image in `convert`
-([../done/2026-12-27-psd.md](../done/2026-12-27-psd.md)); next are the
-frame reader (animated GIF / APNG / WebP, TIFF pages) and the `frames` op
-(PSD layers among them). See below.
+([../done/2026-12-27-psd.md](../done/2026-12-27-psd.md)), then `frames`:
+animated GIF / APNG / WebP, TIFF pages, ICO sizes, OpenRaster and Photoshop
+layers. See "Order" below for what's left.
 
 The rule it relies on was relaxed for it: images (SVG included) may be
 decoded through `<img>` from a `blob:` URL or with `createImageBitmap`, never
@@ -128,8 +128,8 @@ only takes images while it's running. The original plan:
    Left: animated GIF out (planned in phase 7: frame reader, then
    animated writers); interlaced output.
    ~~**TIFF reading**~~: done, and TIFF writing (LZW)
-   ([../done/2026-12-26-tiff.md](../done/2026-12-26-tiff.md)). Left: pages
-   other than the first (folded into phase 7: `convert -f`, `frames`), ICC
+   ([../done/2026-12-26-tiff.md](../done/2026-12-26-tiff.md)); its other
+   pages through `frames` and `convert -f` (phase 7). Left: ICC
    profiles applied, CIELab, JPEG-in-TIFF with CMYK, TIFF output options
    (Deflate, 16-bit, grey, CMYK).
 5. **AVIF / JPEG XL / HEIC:** would need WebAssembly codecs of ~1 MB+ each
@@ -159,8 +159,12 @@ blend, data }` and `data` is the one-frame file. `framePngs(anim, { raw })`
 gives PNGs: `png(i)` for one, `all()` for every frame in one pass. There's no
 `decode()` per item, and no `{ trim }`: `raw` gives each frame's own
 rectangle. It runs on the page, not in a worker. The GIF / APNG / WebP notes
-below are what was built. The rest of the list (TIFF pages, ICO, ORA, KRA,
-PSD, XCF) is still to do.
+below are what was built, and so are TIFF pages and ICO / CUR
+([../done/2026-12-28-pages-icons.md](../done/2026-12-28-pages-icons.md)):
+`kind` is 'pages' or 'icons', each item its own size, never combined. So are
+ORA and PSD layers ([../done/2026-12-28-layers.md](../done/2026-12-28-layers.md)):
+`kind` is 'layers'. The rest of the list (.icns, multi-image PNM, KRA layers,
+XCF) is still to do.
 
 `lib/frames.js` (name open), loaded only when needed:
 `readFrames(blob) -> { kind: 'animation' | 'layers' | 'pages', width,
@@ -200,16 +204,17 @@ Formats, each its own small module:
   frame of GIF / APNG / WebP already combined, so it could replace all
   three. Probe Firefox 159 (on the page and in a worker) before relying on
   it. The demuxers above still work everywhere and in Node tests.
-- **TIFF pages:** `tiffInfo` already walks the IFD chain (counted to 1000);
-  `readTiff` gets an IFD index. Each page is its own size, so `trim` is the
-  natural default for pages.
-- **ICO / .icns / multi-image PNM:** every size or image as an item. `.icns`
-  is mostly PNG (and JPEG 2000, which we refuse) in typed chunks.
+- ~~**TIFF pages:**~~ done: `tiffPages` lists the IFD chain, `readTiff`
+  takes a page index, each page its own size. SubIFDs aren't followed.
+- ~~**ICO**~~ / CUR: done, every image as an item (a BMP one wrapped in an
+  ICO of its own). Left: **.icns / multi-image PNM**. `.icns` is mostly PNG
+  (and JPEG 2000, which we refuse) in typed chunks.
 - **OpenRaster (.ora):** a zip (`mimetype` first, `image/openraster`)
   with `stack.xml` (layer names, x / y, opacity, `visibility`,
   `composite-op`, nested `<stack>` = groups), the layer PNGs and
   `mergedimage.png` (required since ORA 0.0.5). Read with `lib/zip.js`; the
-  merged image is what `convert` takes (done). Left: the layers in `frames`.
+  merged image is what `convert` takes (done), and `frames` lists the layers
+  (done: [../done/2026-12-28-layers.md](../done/2026-12-28-layers.md)).
 - **Krita (.kra):** also a zip with `mergedimage.png` (and
   `preview.png`); `convert` takes the merged image (done). Its layers are in Krita's own tiled
   format (`maindoc.xml` + `layers/*`): layers later, if anyone asks.
@@ -220,16 +225,13 @@ Formats, each its own small module:
   be blank or white. Done: `lib/psd.js` reads it for `convert`, and refuses
   a file whose version info says it isn't real
   ([../done/2026-12-27-psd.md](../done/2026-12-27-psd.md)); still to check
-  against files from real Photoshop. Left, layers: the layer and mask section
-  (name, bounds, opacity, blend key, hidden flag, channels raw / RLE /
-  ZIP / ZIP with prediction; ZIP via `DecompressionStream('deflate')`).
-  Groups come from `lsct` section dividers (layers are stored bottom to top,
-  a group's end marker before its contents). PSB: the same with 8-byte
-  lengths in places. **Don't combine layers ourselves** (dozens of blend
-  modes): `merged.png` is always the stored flattened image. Adjustment
-  layers, smart objects and text keep their raster preview if they have one,
-  otherwise get listed as `special`. Layer masks: apply, or save as their
-  own grey PNG (decide).
+  against files from real Photoshop. Layers: done as planned
+  ([../done/2026-12-28-layers.md](../done/2026-12-28-layers.md)): the
+  layer records, channels raw / RLE / ZIP / ZIP with prediction, groups from
+  `lsct`, PSB lengths, `luni` names; never combined. Text and smart objects
+  give their raster; a layer without pixels (adjustment, fill) is listed as
+  `special`. Left: **layer masks** are noted ("mask not applied"), not
+  applied or saved: apply, or save each as its own grey PNG (decide).
 - **GIMP (.xcf):** no flattened image is stored, so `convert` would have
   to combine the layers ourselves. Layers out (tiles, RLE or zlib) are easy;
   combining Normal mode is easy, the other modes a long list. Lowest
@@ -243,8 +245,10 @@ with a clear message.
 
 ### `frames` op (unpacking; aliases `layers`, `pages`; name open)
 
-**Built for animations**, with `frames` as the name. The aliases wait for
-layers and pages. Differences from the plan below: the columns are Stored (the
+**Built for animations**, with `frames` as the name; then for TIFF pages
+and ICO / CUR images, with the `pages` alias (columns Size, Stored, Note;
+names `page-01.png`, `32x32.png`, `32x32-8bit.png` when sizes repeat), then
+for ORA / PSD layers, with the `layers` alias. Differences from the plan below: the columns are Stored (the
 frame's rectangle in the file, "32 × 22 at 8,4") and Delay. Size isn't shown,
 since the PNG is made on demand. Only `--raw` is there (no `--trim`). The
 status line is "GIF, 5 frames · 64 × 48 · 0.4 s · loops forever".
@@ -340,8 +344,9 @@ elsewhere, pack them back.
   forward, "frame 12 / 48", with frames taken from the reader rather than
   the `<img>`~~: done
   ([../done/2026-12-27-frame-stepper.md](../done/2026-12-27-frame-stepper.md)).
-- Layered: shows the merged image; clicking a layer row (or tile) shows
-  that layer on the checkerboard.
+- ~~Layered: shows the merged image; clicking a layer row (or tile) shows
+  that layer on the checkerboard~~: that's what `frames` does, since each
+  layer is an entry (`merged.png` first).
 
 ### Contact sheet (grid view), for every archive
 
@@ -427,7 +432,12 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
    ([../done/2026-12-27-convert-frame.md](../done/2026-12-27-convert-frame.md)).
    So is the viewer's stepper
    ([../done/2026-12-27-frame-stepper.md](../done/2026-12-27-frame-stepper.md)).
-   Left: TIFF pages and ICO sizes, then PSD and ORA layers in `frames`.
+   TIFF pages and ICO sizes too
+   ([../done/2026-12-28-pages-icons.md](../done/2026-12-28-pages-icons.md)).
+   PSD and ORA layers too
+   ([../done/2026-12-28-layers.md](../done/2026-12-28-layers.md)).
+   Left: `open` / `file` offering `frames` for an animated, multi-page or
+   layered file; `convert -f` with a layer (number or name).
 5. Animated output: APNG, then WebP, then GIF; `--speed` / `--loop`;
    then `animate`.
 6. Saved contact sheet (`frames --sheet`, `sheet`).

@@ -1715,7 +1715,7 @@ async function run() {
     check(tifs['tif-big.tif'].label === 'BigTIFF' && tifs['tif-raw.tif'].label === 'TIFF' && tifs['tif-pages.tif'].pages === 3
       && tifs['tif-raw.tif'].pages === 1, `imageInfo: BigTIFF label, TIFF pages (${tifs['tif-big.tif'].label}, ${tifs['tif-pages.tif'].pages})`);
     const tifNotes = imageNotes(tifs['tif-pages.tif'], 'png').join('; ');
-    check(tifNotes === '3 pages: only the first is kept; text dropped; ICC colour profile dropped (colours not converted); lossless',
+    check(tifNotes === '3 pages: only the first is kept (-f picks another); text dropped; ICC colour profile dropped (colours not converted); lossless',
       `imageNotes: a 3-page TIFF (${tifNotes})`);
     check(imageNotes(tifs['tif-orient6.tif'], 'png')[0] === 'turned upright from its Orientation tag'
       && imageNotes(tifs['tif-float.tif'], 'png')[0] === '32-bit: written as 8-bit', 'imageNotes: TIFF orientation, float depth');
@@ -1926,7 +1926,7 @@ async function run() {
     for (const b of [await img('opaque.bmp'), new Blob(['GIF89a\x40\x00\x30\x00\x00\x00\x00;'])]) {
       try { await readFrames(b); refused.push('read'); } catch (e) { refused.push(e.message); }
     }
-    check(refused[0] === 'not an animation this reads (GIF, APNG or WebP)' && refused[1] === 'this GIF has no frames' && MAX_FRAMES === 10000,
+    check(refused[0] === 'not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, OpenRaster or Photoshop)' && refused[1] === 'this GIF has no frames' && MAX_FRAMES === 10000,
       `readFrames: refuses what it can't read (${refused.join(' | ')})`);
 
     // convert -f: one frame, drawn in the worker. run_tests.py checks the uploads (frames-out/convert-*) against Pillow.
@@ -1946,7 +1946,7 @@ async function run() {
     await cadd('frames.gif');
     check(ctext().startsWith('GIF, 64 × 48 (alpha, 5 frames). As PNG:') && ctext().includes('only the first of 5 frames is kept (-f picks another)'),
       `convert op: an animated GIF says how many frames it has (${ctext()})`);
-    const convertTo = async (opts, upload) => {
+    const convertTo = async (opts, upload, dir = 'frames-out') => {
       capi.setOptions(opts);
       await sleep(100);
       // A file of the same name replaces the one made before: look for a new blob, not a longer list.
@@ -1954,7 +1954,7 @@ async function run() {
       const made = () => capi.products.items.find((p) => !old.has(p.blob));
       cgo.click();
       if (!await wait(made)) return check(false, `convert -f: nothing made for ${upload} (${croot.textContent.slice(0, 200)})`);
-      await post(`/upload/frames-out/${upload}`, made().blob);
+      await post(`/upload/${dir}/${upload}`, made().blob);
       return ctext();
     };
     const t3 = await convertTo({ to: 'png', frame: '3' }, 'convert-frames.gif-2.png');
@@ -1980,6 +1980,85 @@ async function run() {
     await sleep(100);
     check(past && still2 && stillLast && croot.textContent.includes("-f takes a frame number (1 is the first) or last, not 'x'") && cgo.disabled,
       `convert op: -f past the end, on a still, or not a number (${croot.textContent.slice(0, 300)})`);
+
+    // TIFF pages and ICO / CUR images: each its own size, never combined. run_tests.py checks the PNGs (pages-out/*) against Pillow.
+    const pg = {};
+    for (const n of ['pages.tiff', 'sizes.ico', 'mixed.ico', 'pointer.cur']) {
+      try { pg[n] = await readFrames(await img(n)); } catch (e) { check(false, `readFrames ${n}: ${e.message}`); }
+    }
+    const pdesc = (a) => a && `${a.label} ${a.kind} ${a.width}x${a.height}: ${a.frames.map((f) => `${f.w}x${f.h} ${f.stored}${f.note ? ` (${f.note})` : ''}${f.error ? ` [${f.error}]` : ''}`).join(' | ')}`;
+    check(pdesc(pg['pages.tiff']) === "TIFF pages 40x30: 40x30 LZW, RGB, 8-bit | 20x50 LZW, grey, 8-bit | 16x16 LZW, RGB, 8-bit, alpha"
+      + " | 8x6 uncompressed, RGB, 8-bit (thumbnail, small) | 8x6 JPEG 2000, RGB, 8-bit [can't decode it: JPEG 2000 isn't read]",
+      `readFrames: a TIFF's pages, their sizes, kinds and names (${pdesc(pg['pages.tiff'])})`);
+    check(pdesc(pg['sizes.ico']) === 'ICO icons 48x48: 16x16 PNG, 32-bit | 32x32 PNG, 32-bit | 48x48 PNG, 32-bit'
+      && pdesc(pg['mixed.ico']) === 'ICO icons 32x32: 32x32 PNG, 32-bit | 32x32 BMP, 32-bit | 32x32 BMP, 8-bit | 16x16 BMP, 32-bit'
+      && pdesc(pg['pointer.cur']) === 'CUR icons 32x32: 16x16 BMP, 32-bit (hotspot 5,7) | 32x32 BMP, 32-bit (hotspot 5,7)',
+      `readFrames: an ICO's and a CUR's images (${pdesc(pg['mixed.ico'])} / ${pdesc(pg['pointer.cur'])})`);
+    for (const n of Object.keys(pg)) {
+      try {
+        for await (const { index, blob } of framePngs(pg[n]).all()) await post(`/upload/pages-out/${n}-${index}.png`, blob);
+      } catch (e) { check(false, `framePngs ${n}: ${e.message}`); }
+    }
+    let jp2 = '';
+    try { await framePngs(pg['pages.tiff']).png(4); } catch (e) { jp2 = e.message; }
+    check(jp2 === "page 5: can't decode it: JPEG 2000 isn't read", `framePngs: a page it can't decode says why (${jp2})`);
+    await cadd('pages.tiff');
+    const tp = await convertTo({ to: 'png', frame: '2' }, 'convert-pages.tiff-1.png', 'pages-out');
+    check(tp?.startsWith('TIFF, 20 × 50') && tp.includes('only page 2 of 5 is kept') && !tp.includes('pages: only the first'), `convert op: -f 2 of a TIFF is its second page (${tp})`);
+    capi.setOptions({ frame: '5' });
+    await sleep(150);
+    const tj = croot.textContent.includes("pages.tiff: TIFF, page 5: can't decode it: JPEG 2000 isn't read") && cgo.disabled;
+    capi.setOptions({ frame: '9' });
+    await sleep(150);
+    check(tj && croot.textContent.includes('pages.tiff: -f 9: this TIFF has 5 pages') && cgo.disabled, `convert op: -f on a TIFF page it can't read, or past the end (${croot.textContent.slice(0, 200)})`);
+    await cadd('mixed.ico');
+    const ti = await convertTo({ to: 'png', frame: '3' }, 'convert-mixed.ico-2.png', 'pages-out');
+    check(ti?.includes('only image 3 of 4 is kept') && !ti.includes('icon sizes'), `convert op: -f 3 of an ICO (${ti})`);
+    capi.setOptions({ frame: '' });
+    await sleep(100);
+    check(ctext().includes('4 icon sizes: only one is kept (-f picks one)'), `convert op: an ICO without -f says -f picks one (${ctext()})`);
+
+    // OpenRaster layers: the merged image, then each layer bottom first, alone on the canvas (or as stored). run_tests.py checks the PNGs.
+    const ora = await readFrames(await img('stack.ora'));
+    const odesc = ora.frames.map((f) => `${f.name} ${f.w}x${f.h}@${f.x},${f.y} ${f.opacity} ${f.mode || '-'}${f.hidden ? ' hidden' : ''}${f.error ? ` [${f.error}]` : ''}`).join(' | ');
+    check(ora.label === 'OpenRaster' && ora.kind === 'layers' && ora.width === 48 && ora.height === 32
+      && odesc === "merged 48x32@0,0 1 - | Base 48x32@0,0 1 normal | Lost 0x0@0,0 1 normal [its file data/lost.png isn't in the zip]"
+        + ' | Sky & Sea/Wave 10x10@30,2 1 normal hidden | Sky & Sea/Wave 20x10@4,20 1 normal hidden | Top 16x12@40,24 0.75 multiply',
+      `readFrames: an OpenRaster file's layers, bottom first, groups as folders (${odesc})`);
+    // Photoshop layers: every compression, groups, offsets past the edges; a file without a real merged image; PSB 16-bit; 32-bit.
+    const layered = { 'stack.ora': ora };
+    for (const n of ['layers.psd', 'nocompat-layers.psd', 'layers16.psb', 'layers32.psd']) {
+      try { layered[n] = await readFrames(await img(n)); } catch (e) { check(false, `readFrames ${n}: ${e.message}`); }
+    }
+    const ldesc = (a) => a && a.frames.map((f) => `${f.name} ${f.w}x${f.h}@${f.x},${f.y} ${Math.round(f.opacity * 100)} ${f.mode || '-'}`
+      + `${[f.kind, f.hidden && 'hidden', f.clipped && 'clipped', f.mask && 'mask'].filter(Boolean).map((k) => ` ${k}`).join('')}${f.error ? ` [${f.error}]` : ''}`).join(' | ');
+    check(layered['layers.psd']?.label === 'Photoshop' && ldesc(layered['layers.psd']) === 'merged 48x32@0,0 100 - | Background 48x32@0,0 100 normal'
+      + ' | Shapes/Ink \u2713 20x10@4,20 75 multiply mask | Shapes/Wash 16x12@40,24 100 normal hidden | Title 10x6@-3,-2 100 normal text clipped'
+      + ' | Levels 0x0@0,0 100 normal adjustment [an adjustment layer: no pixels]',
+      `readFrames: a Photoshop file's layers, bottom first, groups as folders (${ldesc(layered['layers.psd'])})`);
+    check(layered['nocompat-layers.psd']?.frames[0].error === 'can\'t decode it: saved without "Maximize compatibility": no real merged image in the file'
+      && layered['nocompat-layers.psd'].frames.length === 6 && layered['layers16.psb']?.label === 'Photoshop PSB'
+      && ldesc(layered['layers16.psb']) === 'merged 24x16@0,0 100 - | Grey 24x16@0,0 100 normal | Soft 12x8@6,5 100 normal',
+      `readFrames: Photoshop layers without a real merged image; PSB 16-bit (${layered['nocompat-layers.psd']?.frames[0].error} | ${ldesc(layered['layers16.psb'])})`);
+    const flat = await readFrames(await img('psd-flat-layers.psd'));
+    check(flat.frames.length === 1 && flat.notes[0] === 'no layers: a flattened file', `readFrames: a flattened Photoshop file is its merged image (${flat.notes})`);
+    for (const [n, a] of Object.entries(layered)) {
+      for (const [raw, pre] of [[false, ''], [true, 'raw-']]) {
+        try {
+          for await (const { index, blob } of framePngs(a, { raw }).all()) await post(`/upload/pages-out/${pre}${n}-${index}.png`, blob);
+        } catch (e) { check(false, `framePngs ${n}${raw ? ' raw' : ''}: ${e.message}`); }
+      }
+    }
+    const oldOra = await readFrames(await img('old.ora'));
+    let kra = '';
+    try { await readFrames(await img('art.kra')); } catch (e) { kra = e.message; }
+    check(oldOra.frames.length === 3 && !oldOra.frames.some((f) => f.merged) && oldOra.notes[0].startsWith('no merged image')
+      && kra === "Krita keeps its layers in its own tiled format, which isn't read: convert takes its merged image",
+      `readFrames: an OpenRaster file without a merged image; Krita refused (${oldOra.notes} | ${kra})`);
+    const { oraStack } = await import('../public/lib/frames.js');
+    const os = oraStack(`<image><stack><stack name='A &amp; B' visibility="hidden"><layer name="x/y" src="a.png" x="3.4" opacity="2"/></stack><layer src="b.png"/><stack/></stack></image>`);
+    check(JSON.stringify(os) === '[{"name":"A & B/x_y","src":"a.png","x":3,"y":0,"opacity":1,"mode":"normal","hidden":true},'
+      + '{"name":"layer","src":"b.png","x":0,"y":0,"opacity":1,"mode":"normal","hidden":false}]', `oraStack: entities, unsafe and missing names, a hidden group (${JSON.stringify(os)})`);
 
     // frameAt: the frame a browser shows after some time. frames.gif plays 100, 50, 0 (as 100), 200, 70 ms, forever.
     const { frameAt, playedDelay } = await import('../public/lib/frames.js');
@@ -2576,8 +2655,41 @@ async function run() {
         await api.setOptions({ raw: false });
         await api.addFiles([{ path: 'opaque.png', file: new File([await fx2('img/opaque.png')], 'opaque.png') }]);
         check(rows().length === 1 && status().startsWith('opaque.png: PNG, 1 frame · 64 × 48. A still PNG'), `frames op: a still image is one frame (${status()})`);
+        // TIFF pages: each its own size; the one it can't decode is listed with the reason, not viewed or extracted.
+        await api.addFiles([{ path: 'pages.tiff', file: new File([await fx2('img/pages.tiff')], 'pages.tiff') }]);
+        const rp = rows();
+        check(rp.length === 5 && rp[0].slice(0, 4).join('|') === 'page-01.png|40 × 30|LZW, RGB, 8-bit|' && rp[3][3] === 'thumbnail, small'
+          && rp[4][3] === "can't decode it: JPEG 2000 isn't read" && rp[4][4] === "can't read" && root.querySelector('thead').textContent.startsWith('PathSizeStoredNote')
+          && status() === "pages.tiff: TIFF, 5 pages · up to 40 × 30 · 1 can't be read (not extracted)",
+          `frames op: a TIFF's pages (${status()} | ${rp.map((r) => r.join(' ')).join(' | ')})`);
+        for (let i = 0; i < 100 && !(tiles().length && tiles().every((t) => t.querySelector('img'))); i++) await sleep(100);
+        check(tiles().length === 4 && tiles()[1].textContent === '02 · 20 × 50', `frames op: a contact sheet of the pages it can read (${tiles().map((t) => t.textContent).join(', ')})`);
+        await api.addFiles([{ path: 'mixed.ico', file: new File([await fx2('img/mixed.ico')], 'mixed.ico') }]);
+        check(rows().map((r) => r[0]).join() === '32x32-32bit.png,32x32-32bit (2).png,32x32-8bit.png,16x16.png'
+          && status() === 'mixed.ico: ICO, 4 images · 16 to 32 px', `frames op: an ICO's images, named by size (${status()} | ${rows().map((r) => r[0]).join()})`);
+        // OpenRaster layers: the merged image first, groups as folders, the one with no file listed with the reason.
+        await api.addFiles([{ path: 'stack.ora', file: new File([await fx2('img/stack.ora')], 'stack.ora') }]);
+        const ro = rows();
+        const want = ['merged.png|48 × 32|||all layers combined', 'Base.png|48 × 32|100%|normal|', "Lost.png|0 × 0|100%|normal|its file data/lost.png isn't in the zip|can't read",
+          'Sky & Sea/Wave.png|10 × 10 at 30,2|100%|normal|hidden', 'Sky & Sea/Wave (2).png|20 × 10 at 4,20|100%|normal|hidden', 'Top.png|16 × 12 at 40,24|75%|multiply|'];
+        const got = ro.map((r) => (r[5] === "can't read" ? r : r.slice(0, 5)).join('|'));
+        check(got.join() === want.join() && root.querySelector('thead').textContent.startsWith('PathSizeOpacityModeNote')
+          && status() === "stack.ora: OpenRaster, 5 layers · 48 × 32 · 2 hidden · 1 can't be read (not extracted)",
+          `frames op: an OpenRaster file's layers (${status()} | ${got.join(' / ')})`);
+        for (let i = 0; i < 100 && !(tiles().length && tiles().every((t) => t.querySelector('img'))); i++) await sleep(100);
+        check(tiles().map((t) => t.textContent).join() === 'merged,Base,Wave · hidden,Wave · hidden,Top · 75%', `frames op: a contact sheet of the layers (${tiles().map((t) => t.textContent).join(', ')})`);
+        await api.setOptions({ raw: true });
+        check(status().endsWith('Each layer as stored, its own size'), `frames op: --raw on layers (${status()})`);
+        await api.setOptions({ raw: false });
+        await api.addFiles([{ path: 'layers.psd', file: new File([await fx2('img/layers.psd')], 'layers.psd') }]);
+        const rpsd = rows().map((r) => r.slice(0, 5).join('|'));
+        check(rpsd.join(' / ') === 'merged.png|48 × 32|||all layers combined / Background.png|48 × 32|100%|normal| / Shapes/Ink \u2713.png|20 × 10 at 4,20|75%|multiply|mask not applied'
+          + ' / Shapes/Wash.png|16 × 12 at 40,24|100%|normal|hidden / Title.png|10 × 6 at -3,-2|100%|normal|text, clipped to the layer below'
+          + " / Levels.png|0 × 0|100%|normal|an adjustment layer: no pixels"
+          && status() === "layers.psd: Photoshop, 5 layers · 48 × 32 · 1 hidden · 1 can't be read (not extracted)",
+          `frames op: a Photoshop file's layers (${status()} | ${rpsd.join(' / ')})`);
         await api.addFiles([{ path: 'a.bmp', file: new File([await fx2('img/opaque.bmp')], 'a.bmp') }]);
-        check(status() === 'a.bmp: not an animation this reads (GIF, APNG or WebP)' && !rows().length, `frames op: says what it can't read (${status()})`);
+        check(status() === 'a.bmp: not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, OpenRaster or Photoshop)' && !rows().length, `frames op: says what it can't read (${status()})`);
         root.remove();
       }
       if (op.id === 'untar') {
@@ -2889,7 +3001,7 @@ async function optionsTests() {
         if (errors.length) bad.push(`${name}: ${errors[0]}`);
       }
     }
-    check(!bad.length && taken.has('sha256sum') && taken.has('xxd'), `registry aliases are unique and parse (${bad.join('; ')})`);
+    check(!bad.length && taken.has('sha256sum') && taken.has('xxd') && taken.has('pages') && taken.has('layers'), `registry aliases are unique and parse (${bad.join('; ')})`);
   }
   const pb = parseArgs(convert, tokenize('-q 500 -q 70 -w x'));
   check(JSON.stringify(pb.bad) === '{"width":"x"}' && pb.values.quality === 70 && pb.errors.length === 2,

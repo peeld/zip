@@ -3,10 +3,11 @@
 // lib/image.js loads this only for a TIFF. See docs/ref/formats.md, "TIFF".
 //
 //   const info = await tiffInfo(blob);                    // { width, height, alpha, depth, pages, meta, … }
-//   const { width, height, pixels, depth } = await readTiff(bytes, check);
+//   const { width, height, pixels, depth } = await readTiff(bytes, check);   // or (bytes, check, page)
+//   const pages = await tiffPages(blob);                  // [{ width, height, compression, kind, name, unsupported }, …]
 //   const blob = writeTiff(rows, width, height);          // rows(top, n): RGBA of n rows
 //
-// Only the first image (IFD0) is read. Strips or tiles, chunky or planar;
+// One image (IFD) is read: the first, unless a page is asked for. Strips or tiles, chunky or planar;
 // 1-32 bits a sample (unsigned, signed, float); bilevel, grey, RGB, palette,
 // CMYK, and YCbCr inside JPEG; alpha (associated or not); the Orientation tag.
 // Compression: none, LZW, Deflate, PackBits, JPEG, CCITT (lib/ccitt.js), and
@@ -49,8 +50,9 @@ export function isTiff(b) {
 
 /**
  * The file's structure, read through `read(at, n)` (a Promise of up to n
- * bytes at `at`): { le, big, ifd0 (Map tag -> field), pages, get(field) ->
- * Promise<number[]>, bytes(field) -> Promise<Uint8Array>, subIfd(offset) }.
+ * bytes at `at`): { le, big, ifd0 (Map tag -> field), ifds (every chained
+ * IFD's fields, ifd0 first), pages, get(field) -> Promise<number[]>,
+ * bytes(field) -> Promise<Uint8Array>, subIfd(offset) }.
  * `pages`: how many IFDs are chained (counted up to `maxPages`).
  */
 async function parse(read, size, maxPages = 1) {
@@ -124,16 +126,20 @@ async function parse(read, size, maxPages = 1) {
 
   const first = await ifd(big ? u64(head, 8) : u32(head, 4));
   if (!first) throw bad('its first IFD is missing or empty');
-  let pages = 1;
+  const ifds = [first.fields];
   const seen = new Set();
-  for (let at = first.next; at && pages < maxPages && !seen.has(at); pages++) {
+  for (let at = first.next; at && ifds.length < maxPages && !seen.has(at);) {
     seen.add(at);
     const next = await ifd(at);
     if (!next) break;
+    ifds.push(next.fields);
     at = next.next;
   }
-  return { le, big, ifd0: first.fields, pages, get, bytes, subIfd: async (at) => (await ifd(at))?.fields || null };
+  return { le, big, ifd0: first.fields, ifds, pages: ifds.length, get, bytes, subIfd: async (at) => (await ifd(at))?.fields || null };
 }
+
+/** The same file, read at page `k` (from 0) in place of IFD0. */
+const atPage = (t, k) => ({ ...t, ifd0: t.ifds[k] });
 
 /** The numbers IFD0 says about the image, checked enough to decode it. */
 async function layout(t) {
@@ -228,6 +234,36 @@ export async function tiffInfo(blob) {
     raw: f.has(T.DNGVersion) || f.has(T.SubIFDs), big: t.big,
     meta, unsupported: unsupported(L),
   };
+}
+
+/**
+ * Every page of a TIFF (the IFD chain, up to `max`; one more than that means
+ * there are too many), each { width, height (after its Orientation), depth,
+ * alpha, colour ('RGB', 'grey', 'palette', …), compression ('LZW', …), kind
+ * (NewSubfileType: 'thumbnail', 'mask' or ''), name (its PageName), unsupported
+ * (why it won't decode, or null) }. Images in SubIFDs (a camera raw's full
+ * image, say) aren't pages: they're not listed.
+ */
+export async function tiffPages(blob, max = 10000) {
+  const read = async (at, n) => new Uint8Array(await blob.slice(at, at + n).arrayBuffer());
+  const t = await parse(read, blob.size, max + 1);
+  const pages = [];
+  for (let k = 0; k < t.pages; k++) {
+    const p = atPage(t, k);
+    const L = await layout(p);
+    const f = p.ifd0;
+    const sub = f.has(T.NewSubfileType) ? (await t.get(f.get(T.NewSubfileType)))[0] : 0;
+    const swap = L.orientation >= 5;
+    pages.push({
+      width: swap ? L.height : L.width, height: swap ? L.width : L.height, depth: L.bps, alpha: !!L.alpha,
+      colour: L.photometric === 0 || L.photometric === 1 ? (L.bps === 1 ? 'bilevel' : 'grey') : PHOTOMETRICS[L.photometric] || `photometric ${L.photometric}`,
+      compression: COMPRESSIONS[L.compression] || `compression ${L.compression}`,
+      kind: sub & 4 ? 'mask' : sub & 1 ? 'thumbnail' : '',
+      name: f.has(T.PageName) ? new TextDecoder().decode(await t.bytes(f.get(T.PageName))).replace(/\0[^]*$/, '').trim() : '',
+      unsupported: unsupported(L) || (!L.width || !L.height ? `it says it's ${L.width} × ${L.height}` : null),
+    });
+  }
+  return pages;
 }
 
 // ------------------------------------------------------------------ decompression
@@ -506,11 +542,14 @@ export function orient(px, w, h, o) {
 }
 
 /**
- * Decode the first image of a TIFF (the whole file, `b`) to RGBA. `check(width,
- * height)` throws if it's too big. A cut-off file decodes as far as it goes.
+ * Decode the first image of a TIFF (the whole file, `b`), or page `page` (from
+ * 0), to RGBA. `check(width, height)` throws if it's too big. A cut-off file
+ * decodes as far as it goes.
  */
-export async function readTiff(b, check) {
-  const t = await parse(async (at, n) => b.subarray(at, at + n), b.length);
+export async function readTiff(b, check, page = 0) {
+  let t = await parse(async (at, n) => b.subarray(at, at + n), b.length, page + 1);
+  if (page >= t.pages) throw bad(`it has ${t.pages === 1 ? 'one page' : `${t.pages} pages`}, not ${page + 1}`);
+  t = atPage(t, page);
   const L = await layout(t);
   const why = unsupported(L);
   if (why) throw bad(why);

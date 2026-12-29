@@ -1,15 +1,15 @@
 # TODO
 
 ## Next up
-Image phase 7, step 4, the rest ([images.md](images.md), "Phase 7", "Order"):
-TIFF pages, ICO sizes and PSD / ORA layers in `frames` (with the `layers` /
-`pages` aliases). `open` / `file` could
-offer `frames` for an animated file. `frames` itself (GIF / APNG / WebP,
-combined or `--raw`) is done: [../done/2026-12-27-frames.md](../done/2026-12-27-frames.md);
-so is `convert -f` (one frame, a number or `last`):
-[../done/2026-12-27-convert-frame.md](../done/2026-12-27-convert-frame.md),
-and the viewer's frame stepper (pause, ◀ / ▶):
-[../done/2026-12-27-frame-stepper.md](../done/2026-12-27-frame-stepper.md).
+Image phase 7, step 4, what's left ([images.md](images.md), "Phase 7", "Order"):
+`open` / `file` offering `frames` for an animated, multi-page or layered
+file, and `convert -f` with a layer (a number or a name). Then step 5,
+animated output (APNG, then WebP, then GIF). Done in step 4: `frames` for
+GIF / APNG / WebP ([../done/2026-12-27-frames.md](../done/2026-12-27-frames.md)),
+`convert -f` ([../done/2026-12-27-convert-frame.md](../done/2026-12-27-convert-frame.md)),
+the viewer's frame stepper ([../done/2026-12-27-frame-stepper.md](../done/2026-12-27-frame-stepper.md)),
+TIFF pages and ICO sizes ([../done/2026-12-28-pages-icons.md](../done/2026-12-28-pages-icons.md)),
+and ORA / PSD layers ([../done/2026-12-28-layers.md](../done/2026-12-28-layers.md)).
 Steps 1-3 (contact sheet; ORA / KRA / PSD merged images) are done too: see
 [../done/](../done/) for 2026-12-26 and 2026-12-27.
 
@@ -31,7 +31,7 @@ Steps 1-3 (contact sheet; ORA / KRA / PSD merged images) are done too: see
 - [ ] URL follow-ups: a fetched file is held whole in memory (stream a big one straight to a save dialog?); servers without CORS can't be read at all (a proxy would see the files, so no). Done: [../done/2026-12-26-url-sources.md](../done/2026-12-26-url-sources.md).
 
 ## New ops
-- [ ] Image follow-ups: crop; phase 7 (the thumbnail grid in every archive listing, ORA / KRA / PSD merged images in `convert`, and `frames`, `convert -f` and the viewer's stepper for animated GIF / APNG / WebP are done): layers / pages as archives (PSD / ORA / KRA, TIFF pages, ICO sizes), `-f` ranges and layer names, animated output, `animate`, a saved contact sheet. `convert` (the browser's codecs, our own GIF (with `-c` colours and `--no-dither`) / ICO / TGA / QOI / PNM / TIFF (in and out, fax too), SVG in, resize, quality, a background colour) is done. See [images.md](images.md).
+- [ ] Image follow-ups: crop; phase 7 (the thumbnail grid in every archive listing, ORA / KRA / PSD merged images in `convert`, `frames` and `convert -f`, and the viewer's stepper for animated GIF / APNG / WebP are done): `-f` ranges and layer names, animated output, `animate`, a saved contact sheet. `convert` (the browser's codecs, our own GIF (with `-c` colours and `--no-dither`) / ICO / TGA / QOI / PNM / TIFF (in and out, fax too), SVG in, resize, quality, a background colour) is done. See [images.md](images.md).
 - [ ] More archive / compression / encoding commands (Tier 2 left: uncompress (.Z), unlzop, unxar, uncab, unlha, unrar for stored entries; then rar), in tiers by difficulty, plus follow-ups on gzip/brotli/xz/zstd/bzip2/lz4/lzip/7z/iso/squashfs/base64/tar/ar/cpio/uu/hex/hash/encode. `unlzip` and `unsquashfs` (AppImages too) are done. See [new-ops.md](new-ops.md).
 - [ ] `file` / `open` follow-ups: `file` names many more formats than any op reads (executables, fonts, databases, video, .Z, lzop, xar, CAB, …), from the first 4 KB; deeper looks (an ELF's PIE flag from its dynamic section, video codecs, zip contents past the names) aren't done. `open` with several files (a split 7z) isn't. See [../done/2026-12-26-file-and-open.md](../done/2026-12-26-file-and-open.md).
 

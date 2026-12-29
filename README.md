@@ -21,7 +21,10 @@ PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out), run
 `convert` first: a dropped image goes to `zip` otherwise. `frames` lists the
 frames of an animated GIF, APNG or WebP, each as a PNG of the whole picture at
 that moment (`--raw`: as stored), to view, save or extract; `convert -f 12`
-converts just frame 12. In the viewer an animated GIF / APNG / WebP plays,
+converts just frame 12. `frames` (or `pages`) lists the pages of a TIFF and
+the sizes in an ICO / CUR the same way, and `-f` picks one of them too.
+`frames` (or `layers`) lists the layers of an OpenRaster or Photoshop file,
+even a PSD saved without "Maximize compatibility". In the viewer an animated GIF / APNG / WebP plays,
 with Pause and ◀ / ▶ under it to step through its frames. Commands with
 settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `lz4 -9`, `hash md5 sha1`), or type the
 command and a space to pick them in a popup under the prompt. The usual names
@@ -126,7 +129,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | encode / decode (base32, ascii85, quoted-printable, URL) | yes | yes | yes |
 | hash (copy needs https or localhost) | yes | yes | yes |
 | convert (images) | yes | yes | 16.4+ (no WebP output) |
-| frames (GIF / APNG / WebP) | untested | yes | untested |
+| frames (GIF / APNG / WebP, TIFF pages, ICO sizes, ORA / PSD layers) | untested | yes | untested |
 | open / file | untested | yes | untested |
 | unxz / unzstd / bunzip2 / unlz4 / lz4 / unlzip | untested | yes | untested |
 | un7z / uniso / unsquashfs | untested | yes | untested |
@@ -159,8 +162,11 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 
 - Reads the merged (flattened) image of a PSD or PSB: raw or RLE; bitmap,
   grey, duotone (its grey only), indexed, RGB, CMYK (naively, no profile),
-  Lab; 8 and 16 bits, 32-bit grey / RGB (linear, made sRGB). Layers are
-  counted, never combined.
+  Lab; 8 and 16 bits, 32-bit grey / RGB (linear, made sRGB). Layers (for
+  `frames`): grey, RGB, CMYK, Lab, duotone; raw, RLE, ZIP and ZIP with
+  prediction. They're read one at a time, never combined. Layer masks
+  aren't applied, and a layer with no pixels of its own (an adjustment or
+  fill layer) is listed but can't be saved.
 - Refused, saying why: files saved without "Maximize compatibility" (their
   merged image is white), multichannel, a ZIP-compressed merged image.
 - Tested only with hand-built files (by the spec, read back by Pillow), not
@@ -181,7 +187,15 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
   100 ms, and the listing says so.
 - At most 10 000 frames, and a canvas within the `convert` limits. A file
   cut off part-way gives the frames before the cut, with a note.
-- Not read yet: TIFF pages, ICO sizes, layers of PSD / ORA / KRA files.
+- TIFF pages and ICO / CUR images are listed each at its own size, never
+  combined. A TIFF page `lib/tiff.js` can't decode (JPEG 2000, say) is
+  listed with the reason, and left out of the contact sheet and "Extract
+  all". Only the IFD chain: images in SubIFDs (a camera raw's full image)
+  aren't pages.
+- Layers of an OpenRaster or Photoshop file: the stored merged image first,
+  then each layer alone at its place on a clear canvas (`--raw`: its own
+  size), groups as folders. Opacity, blend mode and hidden are listed, not
+  applied. Krita's layers (its own tiled format) aren't read.
 
 ## Limits of lib/squashfs.js
 
@@ -255,7 +269,8 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 - One frame of an animated GIF / PNG / WebP: the first, or the one `-f`
   picks (`-f 3`, `-f last`), drawn with the frames before it the way a
   browser plays them (`lib/frames.js`). An animated AVIF or SVG gives only
-  its first. One size of an ICO, the first image of a multi-image PNM.
+  its first. One size of an ICO (the browser's pick, or the one `-f` picks),
+the first page of a TIFF (or `-f`'s), the first image of a multi-image PNM.
 - EXIF rotation is applied; then EXIF (and GPS), XMP, ICC profiles and text
   chunks are dropped, colours are converted to sRGB and 16-bit images become
   8-bit. The op lists what a file will lose before converting it.

@@ -13,7 +13,8 @@
 // `open(file)` resolves to a reader (throw to reject the file):
 //   entries   [{ name, size, dir, link, special, cells, label }]: `link` (a link
 //             target) or `special` (a word like 'fifo', 'char device') means the
-//             entry is listed but can't be saved or extracted. `size` null: not
+//             entry is listed but can't be saved or extracted (its `cells` are
+//             still shown, when the reader has columns). `size` null: not
 //             known until the entry is read (a frame drawn as a PNG). `cells`: the
 //             entry's values for the reader's `columns`; `label`: its contact
 //             sheet label (default: the file name).
@@ -144,7 +145,7 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
       const cells = (entry) => (r.columns ? entry.cells : [entry.size == null ? '' : fmtBytes(entry.size)]);
       list.setRows(r.entries.filter((e) => !e.dir).map((entry) => entry.link
         ? [`${entry.name} -> ${entry.link}`, ...blank, el('span', { className: 'muted' }, 'link')]
-        : entry.special ? [entry.name, ...blank, el('span', { className: 'muted' }, entry.special)]
+        : entry.special ? [entry.name, ...(r.columns && entry.cells ? entry.cells : blank), el('span', { className: 'muted' }, entry.special)]
         : [entry.name, ...cells(entry), el('span', { className: 'actions' },
           button('view', () => viewOne(entry), { link: true }),
           button('save', () => saveOne(entry), { link: true }))]));
@@ -160,7 +161,8 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
       }
       const parts = r.summary ? [r.summary] : [`${files.length} files`, `${fmtBytes(files.reduce((n, e) => n + e.size, 0))} ${sizeLabel}`];
       if (links.length) parts.push(`${links.length} links (not extracted)`);
-      if (specials.length) parts.push(`${specials.length} devices/FIFOs (not extracted)`);
+      // A reader's summary says itself what it can't extract (a page it can't decode).
+      if (specials.length && !r.summary) parts.push(`${specials.length} devices/FIFOs (not extracted)`);
       t.status(`${file.name}: ${parts.join(', ')}${r.note ? `. ${r.note}` : ''}`);
       if (r.encrypted && !pw.value) pw.focus();
     }

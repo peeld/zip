@@ -26,7 +26,8 @@ export const TASKS = {
   '7z': async (blob, folder) => (await import('./7z.js')).folderStream(blob, folder),
   /**
    * An image converted to another format; args { type, quality, … } for lib/image.js convertImage, and
-   * `frame` (from 1, or 'last'): that frame of an animated GIF / APNG / WebP, combined (lib/frames.js).
+   * `frame` (from 1, or 'last'): that frame of an animated GIF / APNG / WebP, combined, or that
+   * page of a TIFF / image of an ICO (lib/frames.js).
    */
   image: async (blob, { frame, ...args } = {}, onBytes) => {
     const src = frame ? await (await import('./frames.js')).framePng(blob, frame) : blob;

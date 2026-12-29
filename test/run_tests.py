@@ -1896,6 +1896,7 @@ def make_image_fixtures(work: Path) -> bool:
     d.mkdir()
     (work / "img-out").mkdir()
     (work / "frames-out").mkdir()
+    (work / "pages-out").mkdir()
     opaque = pattern(64, 48)
     opaque.save(d / "opaque.png")
     opaque.save(d / "opaque.bmp")
@@ -1949,6 +1950,8 @@ def make_image_fixtures(work: Path) -> bool:
     make_psd_fixtures(d)
     make_sheet_fixtures(work, d)
     make_frame_fixtures(d)
+    make_page_fixtures(d)
+    make_layer_fixtures(d)
     return True
 
 
@@ -2198,6 +2201,371 @@ def make_frame_fixtures(d: Path):
     # WebP: lossless, plays twice; lossy, with alpha in one frame (ALPH + VP8).
     first.save(d / "frames.webp", save_all=True, append_images=rest, duration=[100, 50, 30, 200, 70], lossless=True, loop=2)
     first.save(d / "lossy.webp", save_all=True, append_images=rest, duration=80, quality=80)
+
+
+def append_tiff_page(path: Path, fields: dict, chunks: list):
+    """Add a page (an IFD and its strips) to the end of a little-endian TIFF's IFD chain, by hand:
+    for a page Pillow won't write among others (a thumbnail with a name, a compression we don't read)."""
+    body = bytearray(path.read_bytes())
+    at = struct.unpack_from("<I", body, 4)[0]
+    while True:  # the last IFD's "next" pointer
+        n = struct.unpack_from("<H", body, at)[0]
+        nxt = at + 2 + 12 * n
+        if not struct.unpack_from("<I", body, nxt)[0]:
+            break
+        at = struct.unpack_from("<I", body, nxt)[0]
+    if len(body) % 2:
+        body += b"\0"
+    offs = []
+    for c in chunks:
+        offs.append(len(body))
+        body += c + (b"\0" if len(c) % 2 else b"")
+    fields = {t: ((4, offs) if v == "OFFSETS" else (4, [len(c) for c in chunks]) if v == "COUNTS" else (ty, v))
+              for t, (ty, v) in fields.items()}
+    ifd_at = len(body)
+    extra_at = ifd_at + 2 + 12 * len(fields) + 4
+    ifd, extra = bytearray(struct.pack("<H", len(fields))), bytearray()
+    for tag in sorted(fields):
+        typ, vals = fields[tag]
+        data = vals if isinstance(vals, bytes) else b"".join(struct.pack({3: "<H", 4: "<I"}[typ], v) for v in vals)
+        if len(data) <= 4:
+            ifd += struct.pack("<HHI", tag, typ, len(vals)) + data.ljust(4, b"\0")
+        else:
+            ifd += struct.pack("<HHII", tag, typ, len(vals), extra_at + len(extra))
+            extra += data + (b"\0" if len(data) % 2 else b"")
+    struct.pack_into("<I", body, nxt, ifd_at)
+    path.write_bytes(bytes(body + ifd + bytes(4) + extra))
+
+
+def ico_file(entries: list, cursor=False) -> bytes:
+    """An ICO (or CUR) by hand from (width, height, bits, data) entries; a cursor's hotspot is 5,7."""
+    head = struct.pack("<HHH", 0, 2 if cursor else 1, len(entries))
+    at, dirs, body = 6 + 16 * len(entries), b"", b""
+    for w, h, bits, data in entries:
+        dirs += struct.pack("<BBBBHHII", w % 256, h % 256, 0, 0, 5 if cursor else 1, 7 if cursor else bits, len(data), at + len(body))
+        body += data
+    return head + dirs + body
+
+
+def ico_entries(path: Path) -> list:
+    """The (width, height, bits, data) entries of an ICO or CUR. A BMP entry's bits are from its own header
+    (a cursor's directory has its hotspot there)."""
+    b = path.read_bytes()
+    out = []
+    for k in range(struct.unpack_from("<H", b, 4)[0]):
+        w, h, _, _, _, bits, size, at = struct.unpack_from("<BBBBHHII", b, 6 + 16 * k)
+        data = b[at:at + size]
+        if not data.startswith(b"\x89PNG"):
+            bits = struct.unpack_from("<H", data, 14)[0]
+        out.append((w or 256, h or 256, bits, data))
+    return out
+
+
+# TIFF pages and ICO / CUR images for `frames` (lib/frames.js), with what Pillow says each holds:
+# (file, [(size, how Pillow gets that one)]). The browser's PNGs (pages-out/<file>-<n>.png) are checked against them.
+PAGE_FIXTURES = ["pages.tiff", "sizes.ico", "mixed.ico", "pointer.cur"]
+
+
+def make_page_fixtures(d: Path):
+    """img/pages.tiff: pages of different sizes, kinds and compressions, then a thumbnail with a name and a
+    JPEG 2000 page (which lib/tiff.js doesn't read) added by hand. img/sizes.ico: PNG entries (Pillow's
+    default); mixed.ico: three images of one size (PNG, 32-bit and 8-bit BMP) and a small one; pointer.cur: BMP cursors."""
+    grey = pattern(20, 50).convert("L")
+    pattern(40, 30).save(d / "pages.tiff", save_all=True, append_images=[grey, alpha_pattern(16, 16)], compression="tiff_lzw")
+    thumb = pattern(8, 6)
+    rgb = {256: (3, [8]), 257: (3, [6]), 258: (3, [8, 8, 8]), 259: (3, [1]), 262: (3, [2]), 277: (3, [3]), 278: (3, [6]),
+           273: (4, "OFFSETS"), 279: (4, "COUNTS")}
+    append_tiff_page(d / "pages.tiff", {**rgb, 254: (4, [1]), 285: (2, b"small\0")}, [thumb.tobytes()])
+    append_tiff_page(d / "pages.tiff", {**rgb, 259: (3, [34712])}, [bytes(64)])
+    icon = alpha_pattern(48, 48)
+    icon.save(d / "sizes.ico", sizes=[(16, 16), (32, 32), (48, 48)])
+    icon.save(d / "bmp-tmp.ico", sizes=[(16, 16), (32, 32)], bitmap_format="bmp")
+    bmp = ico_entries(d / "bmp-tmp.ico")
+    (d / "bmp-tmp.ico").unlink()
+    pattern(32, 32).convert("P").save(d / "bmp-tmp.ico", sizes=[(32, 32)], bitmap_format="bmp")
+    bmp8 = ico_entries(d / "bmp-tmp.ico")
+    (d / "bmp-tmp.ico").unlink()
+    png32 = [e for e in ico_entries(d / "sizes.ico") if e[0] == 32]
+    # Three 32 × 32 images (a PNG, a 32-bit BMP, an 8-bit BMP with a palette), then a 16 × 16 one.
+    (d / "mixed.ico").write_bytes(ico_file(png32 + [e for e in bmp if e[0] == 32] + bmp8 + [e for e in bmp if e[0] == 16]))
+    (d / "pointer.cur").write_bytes(ico_file(bmp, cursor=True))
+
+
+# img/stack.ora's layers, top first as stack.xml lists them: (name, file, size, x, y, extra attributes).
+ORA_STACK = [("Top", "data/top.png", (16, 12), 40, 24, ' opacity="0.75" composite-op="svg:multiply"'),
+             ("Wave", "data/wave1.png", (20, 10), 4, 20, ""), ("Wave", "data/wave2.png", (10, 10), 30, 2, ""),
+             ("Lost", "data/lost.png", None, 0, 0, ""), ("Base", "data/base.png", (48, 32), 0, 0, "")]
+
+
+def ora_layer(name: str, size):
+    """A layer's picture: a pattern with alpha, different per layer."""
+    im = alpha_pattern(*size)
+    return im.rotate(180) if name == "Wave" and size == (10, 10) else im
+
+
+def ora_stack() -> bytes:
+    """img/stack.ora: layers at offsets (one partly off the 48 x 32 canvas), a hidden group holding two
+    layers of one name, a layer whose file is missing, and a merged image."""
+    xml = ['<?xml version="1.0" encoding="UTF-8"?>\n<image version="0.0.5" w="48" h="32"><stack>']
+    for name, src, size, x, y, extra in ORA_STACK:
+        if src == "data/wave1.png":
+            xml.append('<stack name="Sky &amp; Sea" visibility="hidden">')
+        xml.append(f'<layer name="{name}" src="{src}" x="{x}" y="{y}"{extra}/>')
+        if src == "data/wave2.png":
+            xml.append("</stack>")
+    xml.append("</stack></image>")
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "image/openraster", compress_type=zipfile.ZIP_STORED)
+        z.writestr("stack.xml", "".join(xml))
+        for name, src, size, *_ in ORA_STACK:
+            if size:
+                buf = io.BytesIO()
+                ora_layer(name, size).save(buf, "PNG")
+                z.writestr(src, buf.getvalue())
+        buf = io.BytesIO()
+        pattern(48, 32).save(buf, "PNG")
+        z.writestr("mergedimage.png", buf.getvalue())
+    return out.getvalue()
+
+
+def psd_predict(plane: bytes, w: int, h: int, depth: int) -> bytes:
+    """"ZIP with prediction" before the zlib: each row as differences (16-bit: of samples; 32-bit: the row's
+    bytes put in planes, byte 0 of every sample first, then differences of bytes)."""
+    out = bytearray()
+    n = w * depth // 8
+    for y in range(h):
+        row = plane[y * n:(y + 1) * n]
+        if depth == 16:
+            v = [int.from_bytes(row[2 * x:2 * x + 2], "big") for x in range(w)]
+            out += b"".join(((v[x] - (v[x - 1] if x else 0)) & 0xffff).to_bytes(2, "big") for x in range(w))
+            continue
+        if depth == 32:
+            row = bytes(row[4 * x + k] for k in range(4) for x in range(w))
+        out += bytes((row[i] - (row[i - 1] if i else 0)) & 255 for i in range(len(row)))
+    return bytes(out)
+
+
+def psd_channel(plane: bytes, w: int, h: int, depth: int, comp: int, psb=False) -> bytes:
+    """One layer channel: compression 0 raw, 1 RLE, 2 ZIP, 3 ZIP with prediction."""
+    if comp == 1:
+        n = w * depth // 8
+        rows = [packbits(plane[y * n:(y + 1) * n]) for y in range(h)]
+        return struct.pack(">H", 1) + b"".join(struct.pack(">I" if psb else ">H", len(r)) for r in rows) + b"".join(rows)
+    if comp == 2:
+        return struct.pack(">H", 2) + zlib.compress(plane)
+    if comp == 3:
+        return struct.pack(">H", 3) + zlib.compress(psd_predict(plane, w, h, depth))
+    return struct.pack(">H", 0) + plane
+
+
+def psd_layer_section(layers, *, psb=False, depth=8, tagged=None) -> bytes:
+    """A layer and mask section with real layers, stored bottom first. Each layer: name, rect (top, left,
+    bottom, right), channels {id: plane}, comp, and optional blend, opacity, flags (2: hidden), clip,
+    section (lsct), luni (a UTF-16 name), key (an extra info key: 'TySh', 'levl'), mask (top, left, bottom,
+    right) for its -2 channel."""
+    recs, data = b"", b""
+    for l in layers:
+        t, lf, bt, rt = l.get("rect", (0, 0, 0, 0))
+        w, h = rt - lf, bt - t
+        chans = b""
+        for cid, plane in l.get("channels", {}).items():
+            mw, mh = (l["mask"][3] - l["mask"][1], l["mask"][2] - l["mask"][0]) if cid == -2 else (w, h)
+            c = psd_channel(plane, mw, mh, depth, l.get("comp", 0), psb)
+            chans += struct.pack(">h", cid) + struct.pack(">Q" if psb else ">I", len(c))
+            data += c
+        name = l["name"].encode("latin-1", "replace")[:255]
+        pname = bytes([len(name)]) + name
+        pname += b"\0" * (-len(pname) % 4)
+        mask = struct.pack(">I", 0)
+        if "mask" in l:
+            mask = struct.pack(">I", 20) + struct.pack(">iiii", *l["mask"]) + bytes([0, 0, 0, 0])
+        extra = mask + struct.pack(">I", 0) + pname
+        info = []
+        if "section" in l:
+            info.append((b"lsct", struct.pack(">I", l["section"])))
+        if "luni" in l:
+            u = l["luni"].encode("utf-16-be")
+            info.append((b"luni", struct.pack(">I", len(u) // 2) + u))
+        if "key" in l:
+            info.append((l["key"].encode(), bytes(4)))
+        for k, v in info:
+            v += b"\0" * (len(v) & 1)
+            extra += b"8BIM" + k + struct.pack(">I", len(v)) + v
+        n = len(l.get("channels", {}))
+        recs += (struct.pack(">iiiiH", t, lf, bt, rt, n) + chans + b"8BIM" + l.get("blend", "norm").encode()
+                 + bytes([l.get("opacity", 255), l.get("clip", 0), l.get("flags", 0), 0]) + struct.pack(">I", len(extra)) + extra)
+    body = struct.pack(">h", len(layers)) + recs + data
+    body += b"\0" * (len(body) & 1)
+    L = ">Q" if psb else ">I"
+    if tagged:
+        return struct.pack(L, 0) + struct.pack(">I", 0) + b"8BIM" + tagged.encode() + struct.pack(L, len(body)) + body
+    return struct.pack(L, len(body)) + body + struct.pack(">I", 0)
+
+
+def rgba_planes(im, depth=8) -> dict:
+    """An RGBA picture as PSD layer channels 0, 1, 2 and -1 (alpha), at 8 bits (16: v * 257)."""
+    out = {}
+    for cid, band in ((0, "R"), (1, "G"), (2, "B"), (-1, "A")):
+        if band not in im.getbands():
+            continue
+        v = im.getchannel(band).tobytes()
+        out[cid] = v if depth == 8 else b"".join(struct.pack(">H", x * 257) for x in v)
+    return out
+
+
+def layer_fixtures() -> dict:
+    """The layered files `frames` reads: name -> (bytes, (canvas w, h), [(layer name, its picture or None
+    if it isn't drawn, x, y)]), bottom first with the merged image first, as lib/frames.js lists them."""
+    out = {"stack.ora": (ora_stack(), (48, 32), [("merged", pattern(48, 32), 0, 0)]
+                         + [(n, ora_layer(n, s) if s else None, x, y) for n, _, s, x, y, _ in reversed(ORA_STACK)])}
+    # Photoshop, RGB 8-bit, 48 x 32, bottom first: every compression, a group, a hidden layer, offsets past the
+    # edges, a mask, a text and an adjustment layer, a UTF-16 name.
+    bg, ink, wash, text = pattern(48, 32).convert("RGBA"), alpha_pattern(20, 10), alpha_pattern(16, 12).rotate(180), alpha_pattern(10, 6)
+    layers = [
+        {"name": "Background", "rect": (0, 0, 32, 48), "channels": rgba_planes(bg.convert("RGB")), "comp": 1},
+        {"name": "</Layer group>", "section": 3},
+        {"name": "Ink", "luni": "Ink \u2713", "rect": (20, 4, 30, 24), "channels": {**rgba_planes(ink), -2: bytes(range(0, 240, 3))[:8 * 10]},
+         "comp": 0, "blend": "mul ", "opacity": 191, "mask": (20, 4, 30, 12)},
+        {"name": "Wash", "rect": (24, 40, 36, 56), "channels": rgba_planes(wash), "comp": 2, "flags": 2},
+        {"name": "Shapes", "section": 1},
+        {"name": "Title", "rect": (-2, -3, 4, 7), "channels": rgba_planes(text), "comp": 3, "key": "TySh", "clip": 1},
+        {"name": "Levels", "key": "levl"},
+    ]
+    merged = [bytes(pattern(48, 32).getchannel(c).tobytes()) for c in "RGB"]
+    section = psd_layer_section(layers)
+    want = [("merged", pattern(48, 32), 0, 0), ("Background", bg, 0, 0), ("Shapes/Ink \u2713", ink, 4, 20),
+            ("Shapes/Wash", wash, 40, 24), ("Title", text, -3, -2), ("Levels", None, 0, 0)]
+    out["layers.psd"] = (psd_file(48, 32, 3, 8, merged, resources=psd_version(True), layers=section), (48, 32), want)
+    # The same without "Maximize compatibility": the merged image is white, the layers are still there.
+    white = [b"\xff" * (48 * 32)] * 3
+    out["nocompat-layers.psd"] = (psd_file(48, 32, 3, 8, white, resources=psd_version(False), layers=section), (48, 32),
+                                  [("merged", None, 0, 0)] + want[1:])
+    # PSB, 16-bit grey (layers in an Lr16 block, 8-byte lengths): RLE with 4-byte row counts, ZIP with prediction.
+    g = pattern(24, 16).convert("L")
+    g16 = b"".join(struct.pack(">H", (v * 257) ^ (x & 7)) for x, v in enumerate(g.tobytes()))
+    ga = alpha_pattern(12, 8)
+    grey = lambda im: im.convert("LA") if "A" in im.getbands() else im.convert("L")
+    gl = grey(ga)
+    l16 = [{"name": "Grey", "rect": (0, 0, 16, 24), "channels": {0: g16}, "comp": 1},
+           {"name": "Soft", "rect": (5, 6, 13, 18), "channels": {0: b"".join(struct.pack(">H", v * 257) for v in gl.getchannel("L").tobytes()),
+                                                                -1: b"".join(struct.pack(">H", v * 257) for v in gl.getchannel("A").tobytes())}, "comp": 3}]
+    g8 = Image.frombytes("L", (24, 16), bytes(round(int.from_bytes(g16[2 * i:2 * i + 2], "big") / 257) for i in range(24 * 16)))
+    out["layers16.psb"] = (psd_file(24, 16, 1, 16, [g16], psb=True, rle=True, resources=psd_version(True),
+                                    layers=psd_layer_section(l16, psb=True, depth=16, tagged="Lr16")), (24, 16),
+                           [("merged", g8, 0, 0), ("Grey", g8, 0, 0), ("Soft", gl.convert("RGBA"), 6, 5)])
+    # 32-bit float RGB (linear light: made sRGB), a layer in ZIP with prediction.
+    fl = [[x / 7 for y in range(4) for x in range(8)], [y / 3 for y in range(4) for x in range(8)], [((x + y) % 4) / 3 for y in range(4) for x in range(8)]]
+    fplanes = [b"".join(struct.pack(">f", v) for v in vals) for vals in fl]
+    srgb = lambda v: round(255 * (12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055))
+    f8 = Image.new("RGB", (8, 4))
+    f8.putdata([tuple(srgb(fl[c][i]) for c in range(3)) for i in range(32)])
+    l32 = [{"name": "Float", "rect": (0, 0, 4, 8), "channels": dict(enumerate(fplanes)), "comp": 3}]
+    out["layers32.psd"] = (psd_file(8, 4, 3, 32, fplanes, resources=psd_version(True), layers=psd_layer_section(l32, depth=32, tagged="Lr32")),
+                           (8, 4), [("merged", f8, 0, 0), ("Float", f8, 0, 0)])
+    return out
+
+
+def make_layer_fixtures(d: Path):
+    for name, (data, _, _) in layer_fixtures().items():
+        (d / name).write_bytes(data)
+
+
+def close_to(im, ref) -> tuple:
+    """(same size, alpha exact, colour off by at most where alpha > 50): the canvas premultiplies."""
+    a, b = list(im.convert("RGBA").getdata()), list(ref.convert("RGBA").getdata())
+    off = max((abs(u - v) for x, y in zip(a, b) if y[3] > 50 for u, v in zip(x[:3], y[:3])), default=0)
+    return im.size == ref.size, all(x[3] == y[3] for x, y in zip(a, b)), off
+
+
+def verify_layers(work: Path, results: list):
+    """Each layered file's layers as the browser drew them (pages-out/<file>-<n>.png, each alone on the canvas;
+    raw-<file>-<n>.png, as stored), against the layer pictures placed by Pillow."""
+    out = work / "pages-out"
+    for file, (_, canvas, want) in layer_fixtures().items():
+        for kind in ("", "raw-"):
+            bad = []
+            for i, (name, layer, x, y) in enumerate(want):
+                p = out / f"{kind}{file}-{i}.png"
+                if layer is None:
+                    if p.exists():
+                        bad.append(f"{i} drawn")
+                    continue
+                ref = layer.convert("RGBA")
+                if not kind and name != "merged":
+                    ref = Image.new("RGBA", canvas)
+                    ref.paste(layer.convert("RGBA"), (x, y))  # over a clear canvas, without a mask: the layer's own pixels, cut to the canvas
+                if not p.exists():
+                    bad.append(f"{i} missing")
+                    continue
+                size, alpha, off = close_to(Image.open(p), ref)
+                if not (size and alpha and off <= 5):
+                    bad.append(f"{i} ({name}): size {size}, alpha {alpha}, off by {off}")
+            results.append(f"{'FAIL' if bad else 'PASS'} frames: {file}'s layers {'as stored' if kind else 'each alone on the canvas'}, "
+                           f"as Pillow places them{f' ({bad})' if bad else ''}")
+
+
+def page_refs(src: Path, name: str) -> list:
+    """Pillow's reading of each page / image of a PAGE_FIXTURES file, as RGBA (None: one Pillow can't read either)."""
+    if name.endswith((".tif", ".tiff")):
+        im = Image.open(src / name)
+        out = []
+        for k in range(100):  # not n_frames: Pillow can't seek to the JPEG 2000 page to count it
+            try:
+                im.seek(k)
+                out.append(im.convert("RGBA"))
+            except EOFError:
+                break
+            except (KeyError, OSError):
+                out.append(None)
+                break
+        return out
+    # Each entry alone, as an ICO of its own: Pillow picks one image by size, not by place.
+    out = []
+    for w, h, bits, d in ico_entries(src / name):
+        one = io.BytesIO(ico_file([(w, h, bits, d)]))
+        out.append(Image.open(one).convert("RGBA"))
+    return out
+
+
+def verify_pages(work: Path, results: list):
+    """TIFF pages and ICO images the browser drew (pages-out/<file>-<n>.png) against Pillow; convert -f on them."""
+    def check(ok, msg):
+        results.append(f"{'PASS' if ok else 'FAIL'} {msg}")
+
+    if Image is None:
+        return
+    out, src = work / "pages-out", work / "img"
+    for name in PAGE_FIXTURES:
+        refs = page_refs(src, name)
+        got = {int(p.stem.rsplit("-", 1)[1]): p for p in out.glob(f"{name}-*.png")}
+        readable = [i for i, r in enumerate(refs) if r is not None]
+        same = sorted(got) == readable
+        sizes, worst, alpha_ok = [], 0, True
+        for i in readable:
+            if i not in got:
+                continue
+            im = Image.open(got[i]).convert("RGBA")
+            sizes.append(im.size)
+            if im.size != refs[i].size:
+                worst = 999
+                continue
+            a, b = list(im.getdata()), list(refs[i].getdata())
+            alpha_ok &= all(x[3] == y[3] for x, y in zip(a, b))
+            worst = max(worst, max((abs(u - v) for x, y in zip(a, b) if y[3] > 50 for u, v in zip(x[:3], y[:3])), default=0))
+        # Through the canvas, which premultiplies: a clear pixel's colour is gone, a nearly clear one's rough.
+        check(same and alpha_ok and worst <= 5,
+              f"frames: {name}: {len(got)} of {len(refs)} images drawn, as Pillow reads them ({sizes}, alpha exact: {alpha_ok}, colour off by {worst} where alpha > 50)")
+    for up, name, i in [("convert-pages.tiff-1.png", "pages.tiff", 1), ("convert-mixed.ico-2.png", "mixed.ico", 2)]:
+        p = out / up
+        if not p.exists():
+            check(False, f"convert -f: {up} wasn't made")
+            continue
+        im, ref = Image.open(p).convert("RGBA"), page_refs(src, name)[i]
+        a, b = list(im.getdata()), list(ref.getdata())
+        off = max((abs(u - v) for x, y in zip(a, b) if y[3] > 50 for u, v in zip(x[:3], y[:3])), default=0)
+        check(im.size == ref.size and all(x[3] == y[3] for x, y in zip(a, b)) and off <= 5,
+              f"convert -f: {up} is {name}'s image {i + 1} ({im.size}, colour off by {off} where alpha > 50)")
 
 
 def verify_frames(work: Path, results: list):
@@ -2656,6 +3024,8 @@ def main():
     verify_lz4(work, results)
     verify_images(work, results)
     verify_frames(work, results)
+    verify_pages(work, results)
+    verify_layers(work, results)
 
     print("\n".join(results))
     fails = sum(r.startswith("FAIL") for r in results)

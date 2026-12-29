@@ -520,7 +520,7 @@ const le24 = (b, i) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
 const le32 = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
 
 /** An ICO / CUR file (no magic number to speak of: reserved 0, type 1 or 2, a sane count and first entry). */
-function isIco(b) {
+export function isIco(b) {
   if (b.length < 22 || le16(b, 0) !== 0 || (le16(b, 2) !== 1 && le16(b, 2) !== 2)) return false;
   const n = le16(b, 4);
   return n > 0 && n <= 256 && b[9] === 0 && le32(b, 18) >= 6 + 16 * n;
@@ -926,7 +926,7 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
     if (info.width !== info.height) notes.push('padded to a square');
   }
   // info.frames / info.frame: the frame count and the one picked (convert -f, through lib/frames.js).
-  if (info.frame) notes.push(`only frame ${info.frame} of ${info.frames} is kept`);
+  if (info.frame) notes.push(`only ${info.item || 'frame'} ${info.frame} of ${info.frames} is kept`);
   else if (info.animated) notes.push(info.frames ? `only the first of ${info.frames} frames is kept (-f picks another)` : 'only the first frame is kept');
   // OpenRaster, Krita, Photoshop: a file with no layers (a flattened PSD) loses none.
   if ('layers' in info && info.layers !== 0) {
@@ -937,9 +937,9 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
   else if (info.colour === 'Lab') notes.push('Lab: made sRGB');
   else if (info.colour === 'duotone') notes.push('duotone: its grey base only, without the inks');
   if (info.format === 'psd' && info.depth === 32) notes.push('32-bit (linear light): made sRGB, clipped to 0-1');
-  if (info.pages > 1) notes.push(`${info.pages >= 1000 ? '1000 or more' : info.pages} pages: only the first is kept`);
+  if (info.pages > 1 && !info.frame) notes.push(`${info.pages >= 1000 ? '1000 or more' : info.pages} pages: only the first is kept (-f picks another)`);
   if (info.raw) notes.push('a camera raw file: only its preview image (the first in the file) is read');
-  if (info.sizes > 1) notes.push(out.id === 'ico' ? `made again from the largest of its ${info.sizes} sizes` : `${info.sizes} icon sizes: only one is kept`);
+  if (info.sizes > 1 && !info.frame) notes.push(out.id === 'ico' ? `made again from the largest of its ${info.sizes} sizes` : `${info.sizes} icon sizes: only one is kept (-f picks one)`);
   if (info.orientation > 1) notes.push(`turned upright from its ${info.format === 'tif' ? 'Orientation tag' : 'EXIF orientation'}`);
   if (info.script) notes.push("its scripts don't run");
   if (info.external) notes.push('files it links to are left out');

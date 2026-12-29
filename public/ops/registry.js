@@ -152,13 +152,15 @@ export const OPS = [
       { name: 'background', short: 'b', type: 'colour', placeholder: 'white', help: 'fill transparency with this colour (JPEG / BMP / PPM: white if not set)' },
       { name: 'colours', short: 'c', type: 'int', min: 2, max: 256, default: 256, help: 'GIF: the most colours in the palette' },
       { name: 'dither', type: 'bool', default: true, help: 'GIF: dither when colours are reduced (--no-dither: nearest colour)' },
-      { name: 'frame', short: 'f', type: 'text', what: 'n|last', remember: false, help: 'an animated GIF / APNG / WebP: the frame to keep (1 is the first)' },
+      { name: 'frame', short: 'f', type: 'text', what: 'n|last', remember: false, help: 'the frame of an animation, page of a TIFF or image of an ICO to keep (1 is the first)' },
     ],
     aliases: { topng: 'png', tojpg: 'jpeg', towebp: 'webp', togif: 'gif', toico: 'ico', totiff: 'tiff' } },
   // Like convert, takes images only while it's the running command.
-  { id: 'frames', group: 'image', title: 'Frames of an animation', description: 'List the frames of an animated GIF, APNG or WebP, and save them as PNGs.',
-    input: { accept: '.gif,.png,.apng,.webp,image/gif,image/png,image/apng,image/webp', sniff: ['gif', 'png', 'webp'] },
-    options: [{ name: 'raw', type: 'bool', default: false, help: "each frame as stored (its own rectangle), not combined with the ones before" }] },
+  { id: 'frames', group: 'image', title: 'Frames, pages and layers of an image', description: 'List the frames of an animated GIF, APNG or WebP, the pages of a TIFF, the sizes in an ICO or the layers of an OpenRaster or Photoshop file, and save them as PNGs.',
+    input: { accept: '.gif,.png,.apng,.webp,.tif,.tiff,.ico,.cur,.ora,.psd,.psb,image/gif,image/png,image/apng,image/webp,image/tiff,image/x-icon,image/vnd.microsoft.icon,image/openraster,image/vnd.adobe.photoshop',
+      sniff: ['gif', 'png', 'webp', 'tif', 'ora', 'psd'] },
+    aliases: { pages: '', layers: '' },
+    options: [{ name: 'raw', type: 'bool', default: false, help: "each frame as stored (its own rectangle), not combined with the ones before; each layer its own size" }] },
   // Takes any files while running. A checksum list dropped with them
   // (SHA256SUMS, *.md5, *.sfv, …) is read as the list to check against.
   { id: 'hash', group: 'check', title: 'Checksums', description: 'Hash files (SHA-256, MD5, …) and check them against a hash or a SHA256SUMS list.',

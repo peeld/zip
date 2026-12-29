@@ -809,8 +809,9 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   every alpha byte is 0, which some writers leave.
 - **TIFF is ours (`lib/tiff.js`, `lib/ccitt.js`)**, loaded only when a
   TIFF turns up (Firefox and Chrome don't decode TIFF; Safari does, but ours
-  is used everywhere so the result is the same). `readTiff(bytes, check)`
-  reads the first image (IFD0) of a TIFF or BigTIFF, either byte order:
+  is used everywhere so the result is the same). `readTiff(bytes, check, page)`
+  reads the first image (IFD0) of a TIFF or BigTIFF, or the page asked for
+  (`frames`, `convert -f`), either byte order:
   strips or tiles, chunky or planar, 1-32 bits a sample (unsigned, signed;
   32 / 64-bit float, clamped to 0-1), WhiteIsZero / BlackIsZero grey, RGB,
   palette (16-bit entries `>> 8`), CMYK (naive `(255 - c)(255 - k)`), YCbCr
@@ -858,6 +859,24 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   `layers`; `imageNotes` says the layers aren't kept, CMYK is rough, and so on.
   Refused before decoding (`hasRealMergedData` 0, multichannel, ZIP
   compression 2 / 3, depths a mode doesn't have).
+- **Photoshop layers** (`psdLayers`, for `frames`). `layerBlock` finds the
+  layer info (its own, or the `Lr16` / `Lr32` block), `layerRecords` reads
+  every record: bounds (signed: a layer may start left of or above the
+  canvas), channels (id 0.. colour, -1 transparency, -2 / -3 masks; lengths
+  8 bytes in a PSB), blend key, opacity, clipping, flags (bit 1 set is
+  hidden), mask data, the Pascal name (`luni` gives the UTF-16 one), and the
+  extra info keys: `lsct` / `lsdk` (1 / 2 a group, 3 its end marker),
+  `TySh` text, `SoLd` / `PlLd` smart object, adjustment and fill keys. The
+  channel data follows the records, layer by layer, in record order: each
+  channel is 2 bytes of compression then raw, PackBits (a row count table
+  first, 2 or 4 bytes a row), zlib (`DecompressionStream('deflate')`), or
+  zlib with prediction (row differences; 16-bit as 16-bit samples; 32-bit
+  with the row's bytes in four planes first). Records are stored bottom
+  first and a group's record comes after its contents, so groups are found
+  walking top first. A layer's pixels go through the same `toRgba` as the
+  merged image, but its transparency isn't matted. Masks are noted, not
+  applied. `frames` shows the merged image even when it's not real
+  (with the reason, as an entry it can't read) and the layers either way.
 - **OpenRaster (.ora) and Krita (.kra)** are zips of layers that also hold
   the flattened picture as `mergedimage.png` (required since OpenRaster
   0.0.5; Krita writes one too). `sniffFile` and `sniffImage` know them by
@@ -944,6 +963,37 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
     Offsets are stored halved; blend bit 1 means don't blend, dispose bit 0
     means clear to the background. The `ANIM` background colour is ignored
     (browsers and libwebp's own decoder ignore it).
+  - TIFF pages (`format: 'tif'`, `kind: 'pages'`): `tiffPages` in
+    `lib/tiff.js` walks the IFD chain (up to `MAX_FRAMES`) and gives each
+    page's size (after its Orientation), compression, colour, depth,
+    NewSubfileType (bit 0 thumbnail, bit 2 mask), PageName, and why it
+    won't decode. The browser can't decode TIFF, so a page has `decode()`
+    in place of `data`: `readTiff(bytes, check, page)`, from the whole file,
+    read once when the first page is asked for. SubIFDs aren't followed.
+  - ICO / CUR (`format: 'ico'`, `kind: 'icons'`): a PNG entry is the PNG as
+    it is (its own IHDR gives the size and bits; the directory's byte sizes
+    stop at 256). A BMP entry (a DIB, height doubled for the AND mask) is
+    put in an ICO of its own: the 6-byte header, one directory entry
+    (planes 1 and the DIB's bits, since a CUR keeps its hotspot there), the
+    DIB. A palette shorter than 2^bits (`biClrUsed`) is padded to full size:
+    see "Browser gotchas".
+  - OpenRaster layers (`kind: 'layers'`): `oraStack(xml)` finds `<stack>` and
+    `<layer>` by pattern (no DOMParser in a worker), unescapes attributes, and
+    gives each layer its path (groups as folders, names made safe), offset,
+    opacity, `composite-op` (`svg:` dropped, `src-over` is "normal") and
+    hidden (its own or a group's `visibility`). Listed bottom first, after
+    `mergedimage.png`; each layer's size is from its PNG's IHDR (a peek), its
+    data read from the zip when it's drawn. A missing file is an error entry.
+    Krita is refused: its layers are in its own tiled format.
+  - Photoshop layers (`format: 'psd'`): `psdLayers` in `lib/psd.js` (see
+    "Photoshop layers"); each layer has `decode()`.
+  - Layers are drawn alone at their offset on a clear canvas the image's size
+    (`placed`); `raw` gives the layer's own rectangle. Opacity, mode and
+    hidden are listed, never applied: the merged image is the combined one.
+  - Pages and icons are never combined: `framePngs` gives each as stored
+    (`raw` is forced), and `all()` leaves out one with an `error` (can't be
+    decoded, or too big). The `frames` op lists those as `special`, with the
+    reason in the Note column.
 - **Combining** (`framePngs`): one `OffscreenCanvas` the size of the
   animation. Per frame: save the frame's rectangle (`getImageData`) if it's
   disposed to "previous", clear it if it blends by replacing ("source"),
@@ -983,7 +1033,14 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   frame as the rectangle that changed, so offsets, local palettes, every
   disposal and blend, and alpha all come up. The PNGs the browser draws are
   compared with Pillow's own combined frames (`ImageSequence`): exact for GIF,
-  APNG and lossless WebP, within 3 for lossy WebP.
+  APNG and lossless WebP, within 3 for lossy WebP. TIFF pages and ICO
+  images (`make_page_fixtures`: a 5-page TIFF with a named thumbnail and a
+  JPEG 2000 page added by hand, ICOs with PNG, 32-bit and 8-bit BMP entries,
+  a CUR) are compared with Pillow's reading of each page, and of each entry
+  as an ICO of its own: alpha exact, colour within 5 where alpha is over 50.
+  Layers (`layer_fixtures`: `stack.ora`, and PSDs built by hand with every
+  layer compression, PSB 16-bit and 32-bit float) are compared the same way,
+  placed on the canvas by Pillow and as stored.
 
 ## squashfs (`lib/squashfs.js`, `lib/lzo.js`)
 - Our own, decode only (~350 lines, and ~110 for LZO1X), written from the
@@ -1104,6 +1161,13 @@ How `file` and `open` use it:
   same bytes in one piece decode, and so does the multi-part Blob through
   `<img>`. It looks as if the format is sniffed from the first part alone.
   `lib/frames.js` `joined` puts neighbouring byte arrays into one part.
+- Firefox's ICO decoder reads a BMP entry's palette as 2^bits colours
+  whatever `biClrUsed` says, so an 8-bit icon with a 226-colour palette
+  (Pillow writes those) decodes with its pixels shifted. The same DIB as a
+  BMP file decodes fine. `lib/frames.js` pads the palette to 256 and sets
+  `biClrUsed` to 0. Without `-f`, `convert` hands the whole ICO to the
+  browser, so it would show the same fault if the image the browser picks
+  is one of those (not seen or tested).
 - Firefox's `new Response(stream).blob()` turns a stream error into a bare
   AbortError. Use `streamToBlob` from `core/streams.js`.
 - `Object.assign(obj, { get x() {} })` copies the getter's value once, not

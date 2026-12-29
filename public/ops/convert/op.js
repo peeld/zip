@@ -8,6 +8,7 @@
 // An animated GIF / APNG / WebP is read through lib/frames.js here, for its
 // frame count. With -f, the worker draws that frame (frames combined up to it)
 // and converts the PNG; without it, the browser's own decode gives the first.
+// -f also picks a page of a TIFF or an image of an ICO / CUR (each as stored).
 //
 // An SVG is drawn here, on the page: through <img> from a blob: URL (secure
 // image mode: no script, nothing loaded from outside; docs/ref/formats.md,
@@ -67,12 +68,17 @@ function later(make) {
 // lib/frames.js reads these; imageInfo spots an animated AVIF or SVG too, which it doesn't.
 const ANIMATIONS = ['gif', 'png', 'webp'];
 
-/** info with frames (the count) and frame (the one -f picks, from 1) when it's an animation lib/frames.js reads. */
+/**
+ * info with frames (the count) and frame (the one -f picks, from 1) when it's
+ * an animation lib/frames.js reads. -f also picks a page of a TIFF or an image
+ * of an ICO; then `item` is 'page' or 'image', and the size is that one's.
+ */
 async function withFrames(file, info, typed) {
   const lib = await import('../../lib/frames.js');
   const pick = lib.parseFrame(typed);
   let anim = null;
-  if (info.animated && ANIMATIONS.includes(info.format)) {
+  const several = (info.format === 'tif' && info.pages > 1) || (info.format === 'ico' && info.sizes > 1);
+  if ((info.animated && ANIMATIONS.includes(info.format)) || (several && pick != null)) {
     try {
       anim = await lib.readFrames(file);
     } catch (e) {
@@ -81,9 +87,17 @@ async function withFrames(file, info, typed) {
     }
   }
   if (pick == null) return anim ? { ...info, frames: anim.frames.length } : info;
-  if (anim) return { ...info, frames: anim.frames.length, frame: lib.frameIndex(pick, anim.frames.length, anim.label) + 1 };
+  if (anim) {
+    const noun = lib.itemName(anim);
+    const k = lib.frameIndex(pick, anim.frames.length, anim.label, noun);
+    const out = { ...info, frames: anim.frames.length, frame: k + 1, item: noun };
+    if (anim.kind === 'animation') return out;
+    const f = anim.frames[k];
+    if (f.error) throw new Error(`${info.label}, ${noun} ${k + 1}: ${f.error}`);
+    return { ...out, width: f.w, height: f.h };
+  }
   if (info.animated) throw new Error(`-f picks a frame of a GIF, APNG or WebP: of an animated ${info.label}, only the first frame can be read`);
-  if (pick !== 1 && pick !== 'last') throw new Error(`-f ${pick}: this ${info.label} has one frame`);
+  if (pick !== 1 && pick !== 'last') throw new Error(`-f ${pick}: this ${info.label} has one ${info.format === 'tif' ? 'page' : info.format === 'ico' ? 'image' : 'frame'}`);
   return info;
 }
 
