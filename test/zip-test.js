@@ -2847,6 +2847,70 @@ async function run() {
         await api.setFiles([]);
         check(go.disabled && says().startsWith('no files yet'), 'animate op: an empty list');
       }
+      if (op.id === 'sheet' && manifest.images) {
+        const { sheetPlan, drawSheet, GAP, LABEL } = await import('../public/lib/sheet.js');
+        const says = () => root.querySelector('.muted').textContent;
+        const go = root.querySelector('button.primary');
+        const src = async (n, path = n) => ({ path, file: new File([await fx2(`img/${n}`)], path.split('/').pop()) });
+        const create = async (upload, count = 1) => {
+          const old = new Set(api.products.items.map((p) => p.blob));
+          const made = () => api.products.items.filter((p) => !old.has(p.blob));
+          go.click();
+          for (let i = 0; i < 150 && (made().length < count || go.disabled); i++) await sleep(100);
+          const got = made();
+          if (got.length !== count) { check(false, `sheet op: ${got.length} made for ${upload} (${root.textContent.slice(0, 200)})`); return []; }
+          await post(`/upload/img-out/${upload}`, got[0].blob);
+          return Promise.all(got.map(async (p) => { const i = await imageInfo(p.blob); return `${p.name} ${i.format} ${i.width}x${i.height}`; }));
+        };
+        const five = Array(5).fill([64, 48]);
+        const p5 = sheetPlan(five), one = sheetPlan([[100, 200], [100, 200]], { width: 50, columns: 2, labels: false }), mixed = sheetPlan([[400, 100], [100, 400]]);
+        const big = sheetPlan(Array(5000).fill([4000, 3000]));
+        check(GAP === 8 && LABEL === 18 && p5.columns === 3 && p5.tile.join() === '64,48' && p5.pages.length === 1 && p5.pages[0].width === 224 && p5.pages[0].height === 156
+          && one.tile.join() === '50,100' && one.pages[0].width === 124 && one.pages[0].height === 116 && mixed.tile.join() === '160,160',
+        `sheetPlan: tiles take the images' shape (${p5.text} | ${one.text} | ${mixed.text})`);
+        check(big.pages.length > 1 && big.pages.every((p, i) => p.from === (i ? big.pages[i - 1].to : 0) && p.width * p.height <= 64e6 && p.height <= 16383) && big.pages.at(-1).to === 5000
+          && sheetPlan(five, { width: 4096, columns: 5 }).error?.includes('too wide'), `sheetPlan: a big one is split, a too wide one refused (${big.text})`);
+        const badPlan = sheetPlan([[64, 48], [64, 48]], { labels: false });
+        const bad = await createImageBitmap(await drawSheet({ files: [new Blob(['not an image']), await fx2('img/opaque.png')], labels: ['a', 'b'] }, { plan: badPlan, page: 0 }));
+        const bctx = new OffscreenCanvas(bad.width, bad.height).getContext('2d');
+        bctx.drawImage(bad, 0, 0);
+        const at = (x, y) => [...bctx.getImageData(x, y, 1, 1).data].slice(0, 3).join();
+        check(at(8, 8) === '0,0,0' && at(71, 55) === '0,0,0' && at(12, 12) === '255,255,255' && at(80 + 60, 8 + 4) !== '255,255,255',
+          `drawSheet: a box for an image that can't be decoded, the rest drawn (${at(8, 8)} | ${at(12, 12)} | ${at(140, 12)})`);
+        // Images: 2 before 10, one that breaks half way, a text file.
+        const cut = { path: 'p/7.png', file: new File([(await fx2('img/opaque.png')).slice(0, 60)], '7.png') };
+        await api.setFiles([await src('alpha.qoi', 'p/10.qoi'), await src('opaque.png', 'p/1.png'), cut, await src('rotated.jpg', 'p/2.jpg'), { path: 'notes.txt', file: new File(['x'], 'notes.txt') }]);
+        check(says() === '4 images in name order, p/1.png to p/10.qoi; 3 across, tiles of 64 × 64; 224 × 188 in all; left out: notes.txt' && !go.disabled, `sheet op: what it will make (${says()})`);
+        api.setOptions({ columns: 2 });
+        check((await create('sheet-labels.png')).join() === 'sheet.png png 152x188', `sheet op: a PNG (${root.querySelector('.products').textContent})`);
+        const box = root.querySelector('input[type=checkbox]');
+        box.checked = false;
+        box.dispatchEvent(new Event('change'));
+        check(api.getOptions().labels === false && says().includes('152 × 152 in all'), `sheet op: the labels box (${says()})`);
+        api.setOptions({ background: '#102030', name: 'proof' });
+        check((await create('sheet-plain.png')).join() === 'proof.png png 152x152', 'sheet op: -b, --no-labels and a name');
+        api.setOptions({ to: 'jpeg', labels: true, columns: null, background: '', name: '' });
+        check(box.checked && (await create('sheet.jpg')).join() === 'sheet.jpg jpg 224x188', 'sheet op: a JPEG');
+        // One file with several pictures in it: a tile each.
+        api.setOptions({ to: 'png', labels: false, columns: 5 });
+        await api.setFiles([await src('frames.gif')]);
+        check(says().startsWith('the 5 frames of frames.gif; 5 across, tiles of 64 × 48'), `sheet op: an animation's frames (${says()})`);
+        await create('sheet-frames.png');
+        const others = [];
+        for (const n of ['pages.tiff', 'mixed.ico', 'stack.ora', 'layers.psd']) {
+          await api.setFiles([await src(n)]);
+          others.push(says().split(';')[0]);
+          check((await create(`sheet-${n}.png`)).length === 1, `sheet op: ${n} (${says()})`);
+        }
+        check(/^the \d+ pages of pages\.tiff,the \d+ images of mixed\.ico,the merged image and 4 layers of stack\.ora,the merged image and 4 layers of layers\.psd$/.test(others.join()), `sheet op: pages, icons and layers (${others})`);
+        // Too big for one image: numbered sheets.
+        api.setOptions({ width: 2048, columns: 1 });
+        await api.setFiles(await Promise.all(Array.from({ length: 12 }, (_, i) => src('opaque.png', `${i}.png`))));
+        const parts = await create('sheet-part.png', 2);
+        check(says().includes('2 sheets') && parts.join() === 'sheet-1.png png 2064x15448,sheet-2.png png 2064x3096', `sheet op: split into numbered sheets (${parts} | ${says()})`);
+        await api.setFiles([await src('opaque.png')]);
+        check(go.disabled && says().startsWith('needs two images or more'), `sheet op: a single still isn't enough (${says()})`);
+      }
       if (op.id === 'frames' && manifest.images) {
         document.body.append(root);
         const rows = () => [...root.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));

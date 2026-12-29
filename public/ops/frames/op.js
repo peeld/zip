@@ -44,7 +44,7 @@ function animation(anim, raw, num) {
     index: i,
     // The rectangle the file stores: often only the part that changed.
     cells: [at(f), n > 1 ? `${f.delay} ms` : ''],
-    label: n > 1 ? `${num(i)} · ${f.delay} ms` : num(i),
+    label: anim.lib.frameLabel(anim, i),
   }));
   const { duration, loopText } = anim.lib;
   const summary = [plural(n, 'frame'), sizeOf({ w: anim.width, h: anim.height }), n > 1 && secs(duration(anim)), loopText(anim)];
@@ -62,7 +62,7 @@ function pages(anim, num) {
     // Listed, with the reason in the table, but not viewed or extracted.
     special: f.error ? "can't read" : undefined,
     cells: [sizeOf(f), f.stored, f.error || f.note || ''],
-    label: icons ? sizeOf(f) : `${num(i)} · ${sizeOf(f)}`,
+    label: anim.lib.frameLabel(anim, i),
   }));
   const n = anim.frames.length;
   const sizes = [...new Set(anim.frames.map(sizeOf))];
@@ -85,7 +85,7 @@ function layers(anim) {
     cells: [f.merged ? sizeOf(f) : `${sizeOf(f)}${f.x || f.y ? ` at ${f.x},${f.y}` : ''}`, f.merged ? '' : percent(f.opacity), f.mode,
       f.error || [f.merged && 'all layers combined', f.kind, f.hidden && 'hidden', f.clipped && 'clipped to the layer below',
         f.mask && 'mask not applied'].filter(Boolean).join(', ')],
-    label: f.merged ? 'merged' : [f.name.split('/').pop(), f.opacity < 1 && percent(f.opacity), f.hidden && 'hidden'].filter(Boolean).join(' · '),
+    label: anim.lib.frameLabel(anim, i),
   }));
   const count = anim.frames.filter((f) => !f.merged).length;
   const hidden = anim.frames.filter((f) => f.hidden).length;

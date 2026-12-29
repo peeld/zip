@@ -9,7 +9,7 @@
 //     option: { name: 'compress', label: 'Compress', checked: true },   // optional: no checkbox without it
 //     fixName: (name, option) => …,       // the archive's file name, e.g. adds .zip
 //     save: (option) => ({ mime }),      // the download's content type
-//     make: (items, { option, options, onProgress }) => Blob or ReadableStream,
+//     make: (items, { name, option, options, onProgress }) => Blob or ReadableStream, or [{ name, data }] for several files,
 //     note: (options) => 'ustar',        // optional: said after the size in "Created …"
 //     defaultName: 'archive',            // the name box's own name
 //     choice: { option: 'to', label: 'As', options: [[value, text], …] },  // optional: a select that sets a registry option (the first is the default)
@@ -38,13 +38,18 @@ export function packOp({ verb, option, fixName: named, save, make, note, default
     let busy = false;
     let found = null, looking = 0; // what inspect() said of `sources` (null: not yet), and which look is the latest
     const extra = { ...options }; // every option; name and option.name are read from the fields
+    if (option) extra[option.name] ??= !!option.checked;
     if (choice) extra[choice.option] ??= choice.options[0][0];
     const fixName = (name, on) => named(name, on, extra);
     const t = task();
     const summary = el('div', { className: 'muted' });
     const opt = el('input', { type: 'checkbox', checked: option && options[option.name] != null ? !!options[option.name] : !!option?.checked });
     const nameInput = el('input', { value: fixName(options.name || defaultName, opt.checked), spellcheck: false });
-    opt.onchange = () => { nameInput.value = fixName(nameInput.value, opt.checked); };
+    opt.onchange = () => {
+      extra[option.name] = opt.checked;
+      nameInput.value = fixName(nameInput.value, opt.checked);
+      render();
+    };
     const pick = choice && el('select', {}, ...choice.options.map(([value, text]) => el('option', { value }, text)));
     if (pick) {
       pick.value = extra[choice.option];
@@ -130,11 +135,17 @@ export function packOp({ verb, option, fixName: named, save, make, note, default
       t.status('Creating…');
       try {
         const items = sources.map(({ path, file }) => ({ name: path, file }));
-        const data = await make(items, { option: on, options: { ...extra }, found, onProgress: (done, total) => t.progress(done, total) });
-        const blob = data instanceof Blob ? data : await streamToBlob(data);
-        made.add(name, blob, save(on, extra));
+        const data = await make(items, { name, option: on, options: { ...extra }, found, onProgress: (done, total) => t.progress(done, total) });
+        const files = Array.isArray(data) ? data : [{ name, data }];
+        const type = save(on, { ...extra });
+        let size = 0;
+        for (const f of files) {
+          const blob = f.data instanceof Blob ? f.data : await streamToBlob(f.data);
+          made.add(f.name, blob, type);
+          size += blob.size;
+        }
         const said = note?.(extra);
-        t.status(`Created ${name} (${fmtBytes(blob.size)}${said ? `, ${said}` : ''})`);
+        t.status(`Created ${files.length > 1 ? `${files[0].name} to ${files[files.length - 1].name}` : files[0].name} (${fmtBytes(size)}${said ? `, ${said}` : ''})`);
       } catch (e) {
         t.fail(e);
       } finally {

@@ -6,40 +6,29 @@
 // an image, or can't be read, is left out and named.
 import { packOp } from '../../core/pack.js';
 import { offload } from '../../lib/offload.js';
-import { output, imageInfo, imageSize, resizedSize, tooBig } from '../../lib/image.js';
+import { fewNames, listImages, output, resizedSize, tooBig } from '../../lib/image.js';
 import { imagesPlan, webpTooBig } from '../../lib/animate.js';
 
 const FORMATS = ['gif', 'webp', 'apng'].map(output);
-const byName = new Intl.Collator('en', { numeric: true }).compare; // frame-2 before frame-10
-const few = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', '));
 
-/** The images among `sources`, in order: { items ([{ path, file }]), width, height (of the canvas), mixed, first, left }. */
+/** The images among `sources`: { items, width, height (of the canvas), mixed, first, left }. */
 async function inspect(sources) {
-  const out = { items: [], width: 0, height: 0, mixed: false, first: [], left: [] };
-  for (const s of [...sources].sort((a, b) => byName(a.path, b.path))) {
-    let info, size;
-    try {
-      info = await imageInfo(s.file);
-      if (info.vector) throw new Error('an SVG: convert it to PNG first');
-      size = await imageSize(s.file, info);
-    } catch (e) {
-      // "not an image" needs no reason; an image that can't be used does.
-      out.left.push(info ? `${s.path} (${e.message})` : s.path);
-      continue;
-    }
-    if (out.items.length && (size[0] !== out.width || size[1] !== out.height)) out.mixed = true;
-    out.width = Math.max(out.width, size[0]);
-    out.height = Math.max(out.height, size[1]);
-    if (info.animated) out.first.push(s.path);
-    out.items.push(s);
-  }
-  return out;
+  const { items, left } = await listImages(sources);
+  const width = Math.max(0, ...items.map((i) => i.size[0])), height = Math.max(0, ...items.map((i) => i.size[1]));
+  return {
+    items: items.map((i) => i.source),
+    width,
+    height,
+    mixed: items.some(({ size }) => size[0] !== width || size[1] !== height),
+    first: items.filter((i) => i.info.animated).map((i) => i.source.path),
+    left,
+  };
 }
 
 /** The line above the button, or { error } when there's nothing to make. */
 function describe({ items, width, height, mixed, first, left }, options) {
   const out = output(options.to);
-  const leftOut = left.length ? `left out: ${few(left)}` : '';
+  const leftOut = left.length ? `left out: ${fewNames(left)}` : '';
   if (items.length < 2) return { error: [`needs two images or more, has ${items.length}`, leftOut].filter(Boolean).join('; ') };
   const [w, h] = resizedSize(width, height, options);
   const big = tooBig(width, height) || tooBig(w, h) || (out.id === 'webp' && webpTooBig(w, h));
@@ -48,7 +37,7 @@ function describe({ items, width, height, mixed, first, left }, options) {
     `${items.length} images in name order, ${items[0].path} to ${items[items.length - 1].path}`,
     `${w} × ${h}${mixed ? ' (the images differ in size: smaller ones are centred)' : ''}`,
     imagesPlan(items.length, options, out.id).text,
-    first.length && `only the first frame of ${few(first)}`,
+    first.length && `only the first frame of ${fewNames(first)}`,
     leftOut,
   ].filter(Boolean).join('; ');
   return { text };

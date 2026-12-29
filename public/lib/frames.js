@@ -652,6 +652,17 @@ function context(w, h) {
   return ctx;
 }
 
+/** A frame's contact sheet label: '03 · 100 ms', a page's '03 · 640 × 480', an icon's '32 × 32', a layer's name. */
+export function frameLabel(anim, i) {
+  const f = anim.frames[i];
+  const num = String(i + 1).padStart(Math.max(2, String(anim.frames.length).length), '0');
+  const size = `${f.w} × ${f.h}`;
+  if (anim.kind === 'icons') return size;
+  if (anim.kind === 'pages') return `${num} · ${size}`;
+  if (anim.kind !== 'layers') return anim.frames.length > 1 ? `${num} · ${f.delay} ms` : num;
+  return f.merged ? 'merged' : [f.name.split('/').pop(), f.opacity < 1 && `${Math.round(f.opacity * 100)}%`, f.hidden && 'hidden'].filter(Boolean).join(' · ');
+}
+
 /** A frame's noun, for messages: 'frame 3', 'page 3', 'image 3', 'layer 3'. */
 export const itemName = (anim) => ({ pages: 'page', icons: 'image', layers: 'layer' }[anim.kind] || 'frame');
 

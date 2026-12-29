@@ -296,6 +296,32 @@ export async function imageSize(blob, info) {
   }
 }
 
+const byName = new Intl.Collator('en', { numeric: true }).compare; // frame-2 before frame-10
+
+/**
+ * The images among `sources` ([{ path, file }]) in name order: { items
+ * ([{ source, info (imageInfo's), size: [w, h] }]), left (what isn't one, or
+ * can't be read: its path, with the reason if it is an image) }. Not SVG:
+ * drawing one takes the page.
+ */
+export async function listImages(sources) {
+  const items = [], left = [];
+  for (const source of [...sources].sort((a, b) => byName(a.path, b.path))) {
+    let info;
+    try {
+      info = await imageInfo(source.file);
+      if (info.vector) throw new Error('an SVG: convert it to PNG first');
+      items.push({ source, info, size: await imageSize(source.file, info) });
+    } catch (e) {
+      left.push(info ? `${source.path} (${e.message})` : source.path);
+    }
+  }
+  return { items, left };
+}
+
+/** The first three names, and how many more. */
+export const fewNames = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', '));
+
 /** Thumbnails (the contact sheet in core/grid.js) fit inside this many pixels a side. */
 export const THUMB_SIZE = 256;
 

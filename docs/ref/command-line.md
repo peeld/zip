@@ -52,7 +52,8 @@ gone on reload.
   `aliases` are other names, each standing for the op plus some words:
   `sha256sum` / `md5sum` / … / `crc32` = `hash <algo>`, `xxd` = `hex`,
   `base32` / `base32hex` / `ascii85` = `encode <format>`, `topng` /
-  `tojpg` / `towebp` / `togif` / `toico` = `convert <format>`, `unlzma` = `unxz`, `lunzip` = `unlzip`.
+  `tojpg` / `towebp` / `togif` / `toico` = `convert <format>`, `unlzma` = `unxz`, `lunzip` = `unlzip`,
+  `montage` = `sheet`.
   Words typed after an alias come after its own (`sha256sum md5` hashes
   both). The echo shows the line as typed; the popup, Tab completion and
   `help <alias>` (which shows the op, with an `also:` line) work the same
@@ -84,6 +85,7 @@ loading the op. The ops with options:
 | `convert` | `[to]`, `-q <1-100>`, `-w` / `-h <px\|%>`, `-b <colour>`, `-c <2-256>`, `--no-dither`, `-f <n\|last\|2-4\|layer>`, `--speed <x>`, `--loop <n>` (0: forever) |
 | `frames` | `--raw` (each frame as stored, not combined) |
 | `animate` | `[to]`, `-n <name>`, `-d <ms>` (each image), `--loop <n>` (0: forever), and `convert`'s `-q`, `-w`, `-h`, `-b`, `-c`, `--no-dither` |
+| `sheet` | `[to]`, `-n <name>`, `-c <columns>`, `-w <px>` (a tile), `-b <colour>`, `--no-labels`, `-q <1-100>` |
 | `encode` / `decode` | `[format]` |
 | `zip` | `[name]`, `--compress` / `-0` (store) |
 | `tar` | `[name]`, `-z` / `--no-gzip`, `-H` / `--format pax\|ustar\|gnu` |

@@ -182,6 +182,19 @@ export const OPS = [
       { name: 'loop', type: 'int', min: 0, max: 65535, default: 0, help: 'how many times it plays (0: forever)' },
       ...PICTURE,
     ] },
+  // Takes files as animate does.
+  { id: 'sheet', group: 'image', title: 'Make a contact sheet', description: 'Put images, or the frames, pages or layers of one, on a single image as labelled tiles.',
+    input: { multiple: true, folders: true },
+    options: [
+      { name: 'to', positional: true, type: 'choice', default: 'png', help: 'the format to write', values: [['png', 'PNG'], ['jpeg', 'JPEG'], ['webp', 'WebP']], aliases: { jpg: 'jpeg' } },
+      { name: 'name', short: 'n', type: 'text', placeholder: 'sheet', remember: false, help: "the file's name (the extension is added)" },
+      { name: 'columns', short: 'c', type: 'int', min: 1, max: 1000, placeholder: 'to fit', remember: false, help: 'tiles across (left out: about 3:2 in all)' },
+      { name: 'width', short: 'w', type: 'int', min: 16, max: 4096, placeholder: '160', help: "a tile's width in pixels (left out: 160, or less for small images); images are never made bigger" },
+      { name: 'background', short: 'b', type: 'colour', placeholder: 'white', help: 'the colour behind the tiles' },
+      { name: 'labels', type: 'bool', default: true, help: 'the name under each tile' },
+      { name: 'quality', short: 'q', type: 'int', min: 1, max: 100, default: 90, help: 'JPEG / WebP quality' },
+    ],
+    aliases: { montage: '' } },
   // Takes any files while running. A checksum list dropped with them
   // (SHA256SUMS, *.md5, *.sfv, …) is read as the list to check against.
   { id: 'hash', group: 'check', title: 'Checksums', description: 'Hash files (SHA-256, MD5, …) and check them against a hash or a SHA256SUMS list.',

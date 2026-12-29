@@ -1053,6 +1053,11 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   the middle of a canvas that holds the largest width and height, and goes
   through the same `encode` as an animation's frames. The files go to the worker
   in the task's args; its blob is all of them joined, only for the progress.
+- **A contact sheet** (`lib/sheet.js`, `sheet`): `sheetPlan` works from sizes
+  alone, on the page, so the panel can say what comes out; `drawSheet` draws one
+  page of it in the worker (task `sheet`), one picture decoded at a time. A page
+  stays within 16383 pixels a side (WebP's limit) and 64 megapixels. The canvas
+  is opaque. Frames come from `framePngs(anim).all()`, once per page.
 - **Memory:** the file is read whole once, to find the frames. After that,
   one canvas, the saved rectangle, and the PNG being handed on. At most
   `MAX_FRAMES` (10 000) frames; the canvas within `tooBig` (lib/image.js).

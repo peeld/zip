@@ -10,8 +10,8 @@ wanted
 [../done/2026-11-23-svg-and-background.md](../done/2026-11-23-svg-and-background.md),
 [../done/2026-11-24-gif-writing.md](../done/2026-11-24-gif-writing.md);
 how it works: [../ref/formats.md](../ref/formats.md), "Images"). The later
-phases below are open. Under way: **phase 7, frames, layers and contact
-sheets**. Its first steps are done: a thumbnail grid in every archive listing
+phases below are open, but **phase 7, frames, layers and contact
+sheets**, is done: a thumbnail grid in every archive listing
 ([../done/2026-12-26-contact-sheet.md](../done/2026-12-26-contact-sheet.md)),
 OpenRaster / Krita merged images in `convert`
 ([../done/2026-12-27-ora-kra.md](../done/2026-12-27-ora-kra.md)), and the
@@ -24,7 +24,8 @@ layers. `convert` keeps every frame of an animation as APNG
 ([../done/2026-12-29-animated-gif.md](../done/2026-12-29-animated-gif.md)), and
 `animate` makes one from separate images
 ([../done/2026-12-29-animate.md](../done/2026-12-29-animate.md)).
-See "Order" below for what's left.
+`sheet` saves a contact sheet
+([../done/2026-12-29-sheet.md](../done/2026-12-29-sheet.md)).
 
 The rule it relies on was relaxed for it: images (SVG included) may be
 decoded through `<img>` from a `blob:` URL or with `createImageBitmap`, never
@@ -158,7 +159,7 @@ To decide: the option's exact form, the output format (the file's own, or
 picked as in `convert`), whether the box can be typed as numbers too, and
 keyboard control of the box.
 
-## Phase 7: frames, layers and contact sheets (steps 1-3 and `frames` done, the rest planned)
+## Phase 7: frames, layers and contact sheets (done)
 
 Planned 2026-12-26. Then, `convert` kept the first frame of an animated GIF /
 APNG / WebP (`imageInfo` already spots the animation: APNG `acTL`, a second
@@ -424,7 +425,10 @@ work exists, so **build it first**.
   width), a setting kept like the others. Transparent images on the
   checkerboard. Keyboard: arrow keys move between tiles, Enter views.
 
-**As a saved image** (`montage`): one PNG / JPEG of the grid with labels, for
+**As a saved image**: built as `sheet`
+([../done/2026-12-29-sheet.md](../done/2026-12-29-sheet.md)), which also does what
+`frames --sheet` was for; columns are `-c`, `-n` is the name; archives aren't
+read. The plan was: one PNG / JPEG of the grid with labels, for
 sharing frames or a proof sheet of photos.
 
 ```
@@ -467,7 +471,8 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
    ~~GIF~~ (done: [../done/2026-12-29-animated-gif.md](../done/2026-12-29-animated-gif.md)),
    ~~`animate`~~ (done: [../done/2026-12-29-animate.md](../done/2026-12-29-animate.md)).
    Step 5 is done.
-6. Saved contact sheet (`frames --sheet`, `sheet`).
+6. ~~Saved contact sheet~~: done, as `sheet`
+   ([../done/2026-12-29-sheet.md](../done/2026-12-29-sheet.md)).
 7. Not planned: combining XCF layers ourselves; video out (GIF to MP4 /
    WebM through `VideoEncoder` / `MediaRecorder`); an editor (layer
    visibility toggles that redraw, a timeline, reordering frames).
@@ -498,8 +503,8 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
 
 ## Open questions
 
-- Phase 7 names: `frames` (aliases `layers`, `pages`) and `animate` are built; or
-  `un…`-style names to match the archive commands? `sheet` or `montage`?
+- Phase 7 names: `frames` (aliases `layers`, `pages`) and `animate`, and `sheet` (alias `montage`), are built; or
+  `un…`-style names to match the archive commands?
 - ~~Phase 7 `open` routing~~: layered files (PSD / ORA) to `frames`, animated
   files to `convert`, each with the other offered; KRA to `convert`.
 - Name: went with `convert`, with aliases `topng`, `tojpg`, `towebp`, `togif`, `toico`.

@@ -2674,6 +2674,41 @@ def verify_frames(work: Path, results: list):
               f"convert -f: {up} is {name}'s frame as Pillow combines it (Pillow's frame {i}; {im.format}, {im.size}, alpha: {alpha_ok}, colour off by {worst})")
 
 
+def verify_sheets(work: Path, results: list):
+    """Contact sheets the sheet op made (img-out/sheet-*): each tile where the layout puts it, against Pillow's reading of the image."""
+    def check(ok, msg):
+        results.append(f"{'PASS' if ok else 'FAIL'} {msg}")
+
+    if Image is None:
+        return
+    out, src = work / "img-out", work / "img"
+    gap, label = 8, 18
+    photos = [Image.open(src / "opaque.png"), ImageOps.exif_transpose(Image.open(src / "rotated.jpg")), None, alpha_pattern(40, 24)]
+    gif = [f.convert("RGBA") for f in ImageSequence.Iterator(Image.open(src / "frames.gif"))]
+    for up, parts, cols, (w, h), text, back in (
+            ("sheet-labels.png", photos, 2, (64, 64), label, (255, 255, 255)),
+            ("sheet-plain.png", photos, 2, (64, 64), 0, (16, 32, 48)),
+            ("sheet-frames.png", gif, 5, (64, 48), 0, (255, 255, 255))):
+        if not (out / up).exists():
+            check(False, f"sheet: {up} was not uploaded")
+            continue
+        im = Image.open(out / up).convert("RGB")
+        off, inked = [], []
+        for i, p in enumerate(parts):
+            x, y = gap + i % cols * (w + gap), gap + i // cols * (h + gap + text)
+            box = im.crop((x, y, x + w, y + h))
+            if text:
+                inked.append(sum(sum(c) < 300 for c in im.crop((x, y + h, x + w, y + h + text)).getdata()) > 5)
+            if p is None:  # cut short: whatever the browser decoded, or a box saying it couldn't
+                continue
+            p = p.convert("RGBA")
+            want = Image.new("RGBA", (w, h), back + (255,))
+            want.alpha_composite(p, ((w - p.width) // 2, (h - p.height) // 2))
+            off.append(max(abs(a - b) for u, v in zip(box.getdata(), want.convert("RGB").getdata()) for a, b in zip(u, v)))
+        edge = {im.getpixel((k, 3)) for k in range(im.width)} | {im.getpixel((3, k)) for k in range(im.height)}
+        check(max(off) <= 6 and edge == {back} and all(inked), f"sheet: {up}: every tile in its place (off by {off}, labels drawn: {inked}, background {edge})")
+
+
 def verify_animated(work: Path, results: list):
     """APNGs, WebPs and GIFs convert wrote (frames-out/apng-*.png, webp-*.webp, gif-*.gif) against the animation each was made from: both read by Pillow."""
     def check(ok, msg):
@@ -3152,6 +3187,7 @@ def main():
     verify_images(work, results)
     verify_frames(work, results)
     verify_animated(work, results)
+    verify_sheets(work, results)
     verify_pages(work, results)
     verify_layers(work, results)
     verify_convert_layers(work, results)
