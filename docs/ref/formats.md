@@ -1024,6 +1024,12 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   sequence count. A delay is 16 bits over 16 bits: thousandths of a second,
   or coarser past 65 s. `num_plays` counts plays (0: forever), where a GIF's
   loop count is the repeats after the first (`playCount`).
+- **Writing an animated WebP** (`convert webp`): the same rectangles, grown to
+  start on even pixels (offsets are stored halved), each encoded by the
+  browser. `ANMF` holds its `VP8L`, or `ALPH` and `VP8`, with the "don't
+  blend" flag. `VP8X` always says there may be alpha. Later frames are
+  compared source to source, so an area that doesn't change isn't encoded
+  twice. At most 16383 pixels a side.
 - **Memory:** the file is read whole once, to find the frames. After that,
   one canvas, the saved rectangle, and the PNG being handed on. At most
   `MAX_FRAMES` (10 000) frames; the canvas within `tooBig` (lib/image.js).

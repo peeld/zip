@@ -1,5 +1,5 @@
 // Animated output for `convert`: every frame of a GIF / APNG / WebP, combined
-// by lib/frames.js, written as an APNG. No DOM: runs in a worker (lib/tasks.js
+// by lib/frames.js, written as an APNG or an animated WebP. No DOM: runs in a worker (lib/tasks.js
 // `image`, with `animate`). See docs/todo/images.md, "Phase 7".
 //
 //   const plan = animationPlan(anim, { speed: '2', loop: 3, frames: '2-4' });  // { from, to, delays, plays, text }
@@ -11,12 +11,15 @@
 // result plays the same whatever disposal and blending the original used. One
 // frame is held at a time, plus the one before it and the compressed output.
 //
-// The pixels are 8-bit RGBA. Each row gets the PNG filter with the smallest sum
+// WebP: the browser encodes each rectangle, and the image chunks of what it
+// makes are wrapped up as frames here.
+//
+// APNG: the pixels are 8-bit RGBA. Each row gets the PNG filter with the smallest sum
 // of differences; flat drawings often compress better with no filter at all,
 // so both are deflated and the smaller is kept.
 
 import { CRC_INIT, crc32Update, crc32Final } from './crc32.js';
-import { colourRgb, resizedSize, scaled, tooBig } from './image.js';
+import { QUALITY, canWrite, colourRgb, resizedSize, scaled, tooBig } from './image.js';
 import { readFrames, frameCanvases, playCount, playedDelay, loopText } from './frames.js';
 import { zlib } from './zlib.js';
 
@@ -68,17 +71,18 @@ export function animationPlan(anim, { speed = '', loop = '', frames = '' } = {})
 }
 
 /**
- * The animation in `blob` as OUTPUTS[type] ('apng'). `width`, `height` and
- * `background` as for convertImage, on every frame; `animate`: animationPlan's
+ * The animation in `blob` as OUTPUTS[type] ('apng' or 'webp'). `width`, `height`,
+ * `background` and `quality` as for convertImage, on every frame; `animate`: animationPlan's
  * options. onBytes(n) reports progress, as a share of the file per frame.
  */
-export async function convertAnimation(blob, { type = 'apng', width: rw, height: rh, background = '', animate = {} } = {}, onBytes = () => {}) {
-  if (type !== 'apng') throw new Error(`can't write an animated ${type}`);
+export async function convertAnimation(blob, { type = 'apng', width: rw, height: rh, background = '', quality = QUALITY, animate = {} } = {}, onBytes = () => {}) {
+  if (!WRITERS[type]) throw new Error(`can't write an animated ${type}`);
+  if (type === 'webp' && !(await canWrite('image/webp'))) throw new Error("this browser can't write WebP");
   const anim = await readFrames(blob);
   if (anim.kind !== 'animation') throw new Error(`a ${anim.label} isn't an animation`);
   const plan = animationPlan(anim, animate);
   const [width, height] = resizedSize(anim.width, anim.height, { width: rw, height: rh });
-  const big = tooBig(width, height);
+  const big = tooBig(width, height) || (type === 'webp' && webpTooBig(width, height));
   if (big) throw new Error(big);
   const resize = width !== anim.width || height !== anim.height;
   const fill = background && `rgb(${colourRgb(background).join(',')})`;
@@ -87,7 +91,7 @@ export async function convertAnimation(blob, { type = 'apng', width: rw, height:
     ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error(`can't make a ${width} × ${height} canvas (out of memory?)`);
   }
-  const writer = apngWriter(width, height, plan.delays.length, plan.plays);
+  const writer = WRITERS[type](width, height, { count: plan.delays.length, plays: plan.plays, quality });
   let reported = 0;
   for await (const { index, canvas } of frameCanvases(anim, plan.to + 1)) {
     if (index >= plan.from) {
@@ -102,7 +106,7 @@ export async function convertAnimation(blob, { type = 'apng', width: rw, height:
         c = ctx.canvas;
       }
       const px = c.getContext('2d').getImageData(0, 0, width, height).data;
-      await writer.add(px, plan.delays[index - plan.from]);
+      await writer.add(px, plan.delays[index - plan.from], c);
     }
     const upTo = Math.floor(blob.size * (index + 1) / (plan.to + 1));
     onBytes(upTo - reported);
@@ -155,7 +159,7 @@ function fraction(ms) {
 }
 
 /** Write an APNG of `count` frames played `plays` times (0: forever): add(RGBA of the whole frame, ms) each, then finish(). */
-function apngWriter(width, height, count, plays) {
+function apngWriter(width, height, { count, plays }) {
   const parts = [
     new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', [...be32(width), ...be32(height), 8, 6, 0, 0, 0]),
@@ -217,3 +221,76 @@ function filterRow(row, up, [sub, upr, avg, paeth]) {
   }
   return sums.indexOf(Math.min(...sums));
 }
+
+// ---------------------------------------------------------------- WebP
+
+const WEBP_MAX_SIDE = 16383; // VP8 has 14 bits for a side
+
+/** Why a WebP can't be width × height, or null. */
+export const webpTooBig = (width, height) => (Math.max(width, height) <= WEBP_MAX_SIDE ? null
+  : `too big for WebP: ${width} × ${height} (at most ${WEBP_MAX_SIDE} pixels a side)`);
+
+/** A rectangle grown to start on even pixels: WebP stores a frame's offset halved. */
+export const evenRect = ([x, y, w, h]) => [x & ~1, y & ~1, w + (x & 1), h + (y & 1)];
+
+const le24 = (v) => [v & 255, (v >> 8) & 255, (v >> 16) & 255];
+const le32 = (v) => [...le24(v), v >>> 24];
+const fourcc = (s) => Array.from(s, (c) => c.charCodeAt(0));
+
+/** A RIFF chunk of `parts` (byte arrays), padded to an even length. */
+function riff(type, ...parts) {
+  const n = parts.reduce((s, p) => s + p.length, 0);
+  const out = new Uint8Array(8 + n + (n & 1));
+  out.set(fourcc(type));
+  out.set(le32(n), 4);
+  let at = 8;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+/** The image chunks of a still WebP, padding included: ALPH (if there) and VP8, or VP8L. */
+function webpImage(b) {
+  const parts = [];
+  for (let i = 12; i + 8 <= b.length;) {
+    const type = String.fromCharCode(...b.subarray(i, i + 4));
+    const size = (b[i + 4] | (b[i + 5] << 8) | (b[i + 6] << 16) | (b[i + 7] << 24)) >>> 0;
+    const end = i + 8 + size + (size & 1);
+    if (type === 'ALPH' || type === 'VP8 ' || type === 'VP8L') parts.push(b.subarray(i, end));
+    i = end;
+  }
+  if (!parts.length) throw new Error('the browser made a WebP with no image in it');
+  return parts;
+}
+
+/** Write an animated WebP played `plays` times (0: forever): add(RGBA of the whole frame, ms, its canvas) each, then finish(). */
+function webpWriter(width, height, { plays, quality }) {
+  const frames = [];
+  let before = null;
+  return {
+    async add(px, ms, canvas) {
+      const words = new Uint32Array(px.buffer, px.byteOffset, px.length / 4);
+      const [x, y, w, h] = before ? evenRect(changedRect(before, words, width)) : [0, 0, width, height];
+      before = words;
+      const part = new OffscreenCanvas(w, h);
+      const ctx = part.getContext('2d');
+      if (!ctx) throw new Error(`can't make a ${w} × ${h} canvas (out of memory?)`);
+      ctx.drawImage(canvas, x, y, w, h, 0, 0, w, h);
+      const still = await part.convertToBlob({ type: 'image/webp', quality });
+      if (still.type !== 'image/webp' || !still.size) throw new Error("the browser couldn't encode a frame as WebP");
+      // Flags: 2, replace what's there rather than blend with it; not disposed.
+      frames.push(riff('ANMF', [...le24(x / 2), ...le24(y / 2), ...le24(w - 1), ...le24(h - 1), ...le24(Math.min(ms, 0xffffff)), 2],
+        ...webpImage(new Uint8Array(await still.arrayBuffer()))));
+    },
+    finish() {
+      const chunks = [
+        riff('VP8X', [0x12, 0, 0, 0, ...le24(width - 1), ...le24(height - 1)]), // animated, may have alpha
+        riff('ANIM', [0, 0, 0, 0, plays & 255, (plays >> 8) & 255]),            // a clear background
+        ...frames,
+      ];
+      const size = chunks.reduce((s, c) => s + c.length, 4);
+      return new Blob([new Uint8Array([...fourcc('RIFF'), ...le32(size), ...fourcc('WEBP')]), ...chunks], { type: 'image/webp' });
+    },
+  };
+}
+
+const WRITERS = { apng: apngWriter, webp: webpWriter };

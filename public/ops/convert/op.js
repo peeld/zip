@@ -8,7 +8,7 @@
 // An animated GIF / APNG / WebP is read through lib/frames.js here, for its
 // frame count. With -f, the worker draws that frame (frames combined up to it)
 // and converts the PNG; without it, the browser's own decode gives the first.
-// As APNG every frame is kept (lib/animate.js), or a range (-f 2-4), with
+// As APNG or WebP every frame is kept (lib/animate.js), or a range (-f 2-4), with
 // --speed and --loop.
 // -f also picks a page of a TIFF or an image of an ICO / CUR (each as stored),
 // or a layer of an OpenRaster or Photoshop file, by number or name: alone at

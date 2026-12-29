@@ -58,7 +58,7 @@ public/
     tiff.js                       readTiff, tiffInfo, writeTiff, isTiff (TIFF / BigTIFF; loaded by image.js only for a TIFF)
     ccitt.js                      ccitt (fax G3 / G4 / RLE decoding, for tiff.js)
     psd.js                        readPsd, psdInfo (a Photoshop file's merged image; loaded by image.js only for one)
-    animate.js                    convertAnimation, animationPlan (every frame of an animation, as an APNG)
+    animate.js                    convertAnimation, animationPlan (every frame of an animation, as an APNG or WebP)
     frames.js                     readFrames, framePngs, duration, loopText (the frames of a GIF / APNG / WebP, combined on a canvas)
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/

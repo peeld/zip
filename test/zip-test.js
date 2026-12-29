@@ -2061,7 +2061,7 @@ async function run() {
 
     // Animated output: every frame kept as an APNG. run_tests.py compares the uploads with the originals, frame by frame.
     {
-      const { animationPlan, parseSpeed, parseRange, changedRect } = await import('../public/lib/animate.js');
+      const { animationPlan, parseSpeed, parseRange, changedRect, evenRect, webpTooBig } = await import('../public/lib/animate.js');
       const g = anims['frames.gif'];
       const plan = (o) => { try { const p = animationPlan(g, o); return `${p.from}-${p.to} ${p.delays} x${p.plays} ${p.text}`; } catch (e) { return e.message; } };
       const plans = [{}, { speed: '2' }, { speed: '10' }, { speed: '50%', loop: 3 }, { frames: '2-4' }, { frames: '4-last', loop: 1 }].map(plan);
@@ -2078,10 +2078,10 @@ async function run() {
       const px = (...at) => { const a = new Uint32Array(20); for (const i of at) a[i] = 1; return a; };
       check(changedRect(px(), px(7, 13), 5).join() === '2,1,2,2' && changedRect(px(), px(), 5).join() === '0,0,1,1'
         && changedRect(px(), px(0, 19), 5).join() === '0,0,5,4' && changedRect(px(), px(4), 5).join() === '4,0,1,1', 'changedRect: the smallest rectangle, 1 x 1 when nothing changed');
-      const reread = async (name, frames, loop, delays) => {
+      const reread = async (name, frames, loop, delays, label = 'APNG') => {
         const a = await readFrames(lastMade);
-        check(a.label === 'APNG' && a.frames.length === frames && a.loop === loop && a.frames.map((f) => f.delay).join() === delays && lastMade.type === 'image/apng',
-          `convert apng: ${name}: ${a.frames.length} frames, loop ${a.loop}, delays ${a.frames.map((f) => f.delay)}`);
+        check(a.label === label && a.frames.length === frames && a.loop === loop && a.frames.map((f) => f.delay).join() === delays && lastMade.type === `image/${label.toLowerCase()}`,
+          `convert ${label}: ${name}: ${a.frames.length} frames, loop ${a.loop}, delays ${a.frames.map((f) => f.delay)}`);
         return a;
       };
       const plain = { to: 'apng', frame: '', speed: '', loop: '', width: '', height: '', background: '' };
@@ -2102,6 +2102,30 @@ async function run() {
         await convertTo(plain, `apng-${n}.png`);
         await reread(n, delays.split(',').length, loop, delays);
       }
+      // The same as WebP: lossy, so the pixels are compared more loosely.
+      check(evenRect([3, 4, 5, 6]).join() === '2,4,6,6' && evenRect([0, 1, 1, 1]).join() === '0,0,1,2' && webpTooBig(16383, 9) === null
+        && webpTooBig(9, 16384)?.startsWith('too big for WebP'), 'evenRect, webpTooBig');
+      const webp = { ...plain, to: 'webp', quality: 90 };
+      capi.setOptions(webp);
+      await cadd('frames.gif');
+      const wkept = await convertTo(webp, 'webp-frames.gif.webp');
+      check(wkept?.includes('As WebP: 5 frames kept, 0.4 s, loops forever; lossy, quality 90'), `convert op: webp keeps every frame (${wkept})`);
+      const wrects = await reread('frames.gif', 5, 0, '100,50,0,200,70', 'WebP');
+      check(wrects.frames.slice(1).every((f) => f.w * f.h < 64 * 48 && !(f.x & 1) && !(f.y & 1)), 'convert webp: only what changed is stored, at even offsets');
+      const q90 = lastMade.size;
+      await convertTo({ ...webp, quality: 20 }, 'webp-q20.webp');
+      check(lastMade.size < q90, `convert webp: -q 20 is smaller (${lastMade.size} < ${q90})`);
+      await convertTo({ ...webp, frame: '2-4', speed: '2', loop: 3 }, 'webp-range.webp');
+      await reread('-f 2-4 --speed 2 --loop 3', 3, 3, '25,50,100', 'WebP');
+      await convertTo({ ...webp, width: '32', background: '#ff0000' }, 'webp-small.webp');
+      const wone = await convertTo({ ...webp, frame: '1' }, 'webp-one.webp');
+      check(wone?.includes('only frame 1 of 5 is kept') && (await readFrames(lastMade)).frames.length === 1, `convert webp: -f 1 is a still (${wone})`);
+      await cadd('frames.png');
+      await convertTo(webp, 'webp-frames.png.webp');
+      await reread('frames.png', 5, 0, '100,50,30,200,70', 'WebP');
+      await cadd('frames.webp');
+      await convertTo(webp, 'webp-frames.webp.webp');
+      await reread('frames.webp', 5, 2, '100,50,30,200,70', 'WebP');
       capi.setOptions({ ...plain, frame: '2-3', to: 'jpeg' });
       await sleep(150);
       check(croot.textContent.includes("-f takes a frame number (1 is the first) or last, not '2-3'") && cgo.disabled, 'convert op: a range needs an animated output');

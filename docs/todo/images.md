@@ -1,6 +1,6 @@
 # Image conversion: plan
 
-Status (2026-12-26): **phases 1, 2 and 3 done, and GIF writing and TIFF from phase
+Status (2026-12-29): **phases 1, 2 and 3 done, and GIF writing and TIFF from phase
 4**: `convert` turns one image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA,
 QOI, PNM, SVG / SVGZ) into PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM,
 in the browser, with nothing uploaded, with a background colour (`-b`) if
@@ -18,7 +18,10 @@ OpenRaster / Krita merged images in `convert`
 Photoshop merged image in `convert`
 ([../done/2026-12-27-psd.md](../done/2026-12-27-psd.md)), then `frames`:
 animated GIF / APNG / WebP, TIFF pages, ICO sizes, OpenRaster and Photoshop
-layers. See "Order" below for what's left.
+layers. `convert` keeps every frame of an animation as APNG
+([../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)) or WebP
+([../done/2026-12-29-animated-webp.md](../done/2026-12-29-animated-webp.md)).
+See "Order" below for what's left.
 
 The rule it relies on was relaxed for it: images (SVG included) may be
 decoded through `<img>` from a `blob:` URL or with `createImageBitmap`, never
@@ -89,7 +92,8 @@ only takes images while it's running. The original plan:
   - Transparency to JPEG / BMP: filled with white (say so; only if the image
     has any transparent pixel, which costs one `getImageData` pass, or just
     whenever the source format can hold alpha).
-  - Animation (GIF, animated WebP / PNG): only the first frame is kept.
+  - Animation (GIF, animated WebP / PNG): only the first frame is kept
+    (since phase 7, APNG and WebP keep them all).
   - Metadata dropped: EXIF (including GPS), ICC profile and text chunks are
     gone. Say so; it's a privacy plus. EXIF orientation is applied first.
   - 16-bit PNG comes out 8-bit, and colours are converted to sRGB.
@@ -316,8 +320,8 @@ poster.psd → poster.png  merged image · 12 layers not kept
 - `-f <n>`: one frame / page / layer; `-f last`; `-f 10-20` keeps a
   range of an animation; for PSD / ORA a layer name too. In the URL as
   `f=` like the other options.
-- `--still`: first frame only even when the output can animate.
-- `--speed <x>` / `--delay <ms>`, `--loop <n>` (0 = forever).
+- `--still` wasn't needed: `-f 1` gives a still.
+- `--speed <x>`, `--loop <n>` (0 = forever): built. `--delay <ms>` isn't.
 - `-w` / `-h` / `-b` apply to every frame; `-c` is one palette across
   all frames for GIF.
 - Animated output, once the reader exists:
@@ -327,7 +331,8 @@ poster.psd → poster.png  merged image · 12 layers not kept
     numbers), the data from native `CompressionStream('deflate')` (zlib
     framing, which is what IDAT holds) over filtered rows (filter type
     per row: try None / Sub / Up / Paeth, or just Paeth).
-  - **Animated WebP:** each frame through `convertToBlob('image/webp')`
+  - **Animated WebP:** done ([../done/2026-12-29-animated-webp.md](../done/2026-12-29-animated-webp.md)).
+    Each frame through `convertToBlob('image/webp')`
     (browser lossy or lossless per `-q`), its `VP8` / `VP8L` (+ `ALPH`)
     taken out of the RIFF and wrapped in `ANMF`, with `VP8X` + `ANIM` in
     front. Not Safari (can't encode WebP; `convert` already says so).
@@ -454,8 +459,9 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
    ([../done/2026-12-28-open-frames.md](../done/2026-12-28-open-frames.md)).
    Step 4 is done.
 5. Animated output: ~~APNG, `--speed` / `--loop`, `-f` ranges~~ (done:
-   [../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)), then WebP, then
-   GIF; then `animate`.
+   [../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)), ~~WebP~~ (done:
+   [../done/2026-12-29-animated-webp.md](../done/2026-12-29-animated-webp.md));
+   then GIF; then `animate`.
 6. Saved contact sheet (`frames --sheet`, `sheet`).
 7. Not planned: combining XCF layers ourselves; video out (GIF to MP4 /
    WebM through `VideoEncoder` / `MediaRecorder`); an editor (layer

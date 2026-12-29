@@ -37,7 +37,7 @@ export const OUTPUTS = [
   { id: 'png', label: 'PNG', mime: 'image/png', ext: 'png', alpha: true },
   { id: 'apng', label: 'APNG', mime: 'image/apng', ext: 'png', alpha: true, ours: true, animated: true },
   { id: 'jpeg', label: 'JPEG', mime: 'image/jpeg', ext: 'jpg', lossy: true },
-  { id: 'webp', label: 'WebP', mime: 'image/webp', ext: 'webp', alpha: true, lossy: true },
+  { id: 'webp', label: 'WebP', mime: 'image/webp', ext: 'webp', alpha: true, lossy: true, animated: true },
   { id: 'gif', label: 'GIF', mime: 'image/gif', ext: 'gif', alpha: true, ours: true, colours: 256 },
   { id: 'ico', label: 'ICO', mime: 'image/x-icon', ext: 'ico', alpha: true, ours: true },
   { id: 'bmp', label: 'BMP', mime: 'image/bmp', ext: 'bmp', ours: true },
@@ -935,7 +935,7 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
   }
   else if (info.kept) notes.push(info.kept); // lib/animate.js animationPlan: every frame, or a range
   else if (info.animated) notes.push(info.frames ? `only the first of ${info.frames} frames is kept (-f picks another)` : 'only the first frame is kept');
-  if (out.animated && !info.kept) notes.push('one image: a plain PNG');
+  if (out.id === 'apng' && !info.kept) notes.push('one image: a plain PNG');
   // OpenRaster, Krita, Photoshop: a file with no layers (a flattened PSD) loses none.
   if ('layers' in info && info.layers !== 0 && !info.frame) {
     notes.push(info.layers == null ? 'the merged image only: layers not kept'

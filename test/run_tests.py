@@ -2646,8 +2646,8 @@ def verify_frames(work: Path, results: list):
               f"convert -f: {up} is {name}'s frame as Pillow combines it (Pillow's frame {i}; {im.format}, {im.size}, alpha: {alpha_ok}, colour off by {worst})")
 
 
-def verify_apng(work: Path, results: list):
-    """APNGs convert wrote (frames-out/apng-*.png) against the animation each was made from: both read by Pillow."""
+def verify_animated(work: Path, results: list):
+    """APNGs and WebPs convert wrote (frames-out/apng-*.png, webp-*.webp) against the animation each was made from: both read by Pillow."""
     def check(ok, msg):
         results.append(f"{'PASS' if ok else 'FAIL'} {msg}")
 
@@ -2663,10 +2663,16 @@ def verify_apng(work: Path, results: list):
             ("apng-frames.png.png", "frames.png", range(5), [100, 50, 30, 200, 70], 0, None, 0),
             ("apng-frames.webp.png", "frames.webp", range(5), [100, 50, 30, 200, 70], 2, None, 0),
             ("apng-interlaced.gif.png", "interlaced.gif", range(3), [120] * 3, 1, None, 0),
-            ("apng-default.png.png", "default.png", range(1, 4), [90] * 3, 0, None, 0)]
+            ("apng-default.png.png", "default.png", range(1, 4), [90] * 3, 0, None, 0),
+            # Lossy, with the colours at half size: the average, not the worst pixel.
+            ("webp-frames.gif.webp", "frames.gif", range(5), gif, 0, None, 10),
+            ("webp-range.webp", "frames.gif", range(1, 4), [25, 50, 100], 3, None, 10),
+            ("webp-small.webp", "frames.gif", range(5), gif, 0, lambda im: red(im).resize((32, 24), Image.BOX), 14),
+            ("webp-frames.png.webp", "frames.png", range(5), [100, 50, 30, 200, 70], 0, None, 10),
+            ("webp-frames.webp.webp", "frames.webp", range(5), [100, 50, 30, 200, 70], 2, None, 10)]
     for up, name, keep, delays, loop, change, tol in jobs:
         if not (out / up).exists():
-            check(False, f"convert apng: {up} was not uploaded")
+            check(False, f"convert to an animation: {up} was not uploaded")
             continue
         im, orig = Image.open(out / up), Image.open(src / name)
         ref = [f.convert("RGBA") for f in ImageSequence.Iterator(orig)]
@@ -2682,9 +2688,9 @@ def verify_apng(work: Path, results: list):
             ok &= all(abs(x[3] - y[3]) <= 1 for x, y in zip(a, b))
             diffs = [abs(u - v) for x, y in zip(a, b) if y[3] > 50 for u, v in zip(x[:3], y[:3])]
             # Resized: other filters blur edges differently, so the average; else the worst pixel.
-            worst = max(worst, sum(diffs) / len(diffs) if change else max(diffs))
-        check(im.format == "PNG" and ok and worst <= tol and times == delays and im.info.get("loop") == loop,
-              f"convert apng: {up}: {len(got)} frames of {name} (sizes and alpha: {ok}, colour off by {round(worst, 1)}, delays {times}, loop {im.info.get('loop')})")
+            worst = max(worst, sum(diffs) / len(diffs) if tol else max(diffs))
+        check(im.format == ("WEBP" if up.endswith(".webp") else "PNG") and ok and worst <= tol and times == delays and im.info.get("loop") == loop,
+              f"convert to an animation: {up}: {len(got)} frames of {name} (sizes and alpha: {ok}, colour off by {round(worst, 1)}, delays {times}, loop {im.info.get('loop')})")
     for up in ("apng-one.png", "apng-still.png"):
         p = out / up
         check(p.exists() and not getattr(Image.open(p), "is_animated", False), f"convert apng: {up} is a plain PNG")
@@ -3087,7 +3093,7 @@ def main():
     verify_lz4(work, results)
     verify_images(work, results)
     verify_frames(work, results)
-    verify_apng(work, results)
+    verify_animated(work, results)
     verify_pages(work, results)
     verify_layers(work, results)
     verify_convert_layers(work, results)
