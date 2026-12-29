@@ -1,6 +1,6 @@
 # ZipMedia
 
-File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, frames, animate, sheet). Files are never uploaded: all the
+File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet). Files are never uploaded: all the
 work happens in the user's tab. The site is plain static files with no build
 step. Third-party code is allowed only when it's light and earns its place,
 and it's vendored under `public/vendor/` (see
@@ -27,7 +27,8 @@ the sizes in an ICO / CUR the same way, and `-f` picks one of them too, or a
 layer (`convert -f 2`, `convert -f "Layer 1"`). `animate` is the reverse: it
 packs the images on the list into one GIF, WebP or APNG, in name order
 (`animate webp -d 80`). `sheet` puts them on one image as labelled tiles, or the
-frames, pages or layers of a single file (`sheet jpeg -c 6`).
+frames, pages or layers of a single file (`sheet jpeg -c 6`). `crop` cuts an image, or
+every frame of an animation, down to a box you drag on its preview (`crop 16:9` keeps the shape).
 `frames` (or `layers`) lists the layers of an OpenRaster or Photoshop file,
 even a PSD saved without "Maximize compatibility". In the viewer an animated GIF / APNG / WebP plays,
 with Pause and ◀ / ▶ under it to step through its frames. Commands with
@@ -57,7 +58,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, wasm)
-  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, psd.js, frames.js, animate.js, sheet.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
+  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, psd.js, frames.js, animate.js, sheet.js, crop.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -137,6 +138,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | frames (GIF / APNG / WebP, TIFF pages, ICO sizes, ORA / PSD layers) | untested | yes | untested |
 | animate (images to GIF / WebP / APNG) | untested | yes | untested |
 | sheet (contact sheet as an image) | untested | yes | untested |
+| crop | untested | yes | untested |
 | open / file | untested | yes | untested |
 | unxz / unzstd / bunzip2 / unlz4 / lz4 / unlzip | untested | yes | untested |
 | un7z / uniso / unsquashfs | untested | yes | untested |

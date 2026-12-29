@@ -1053,6 +1053,11 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   the middle of a canvas that holds the largest width and height, and goes
   through the same `encode` as an animation's frames. The files go to the worker
   in the task's args; its blob is all of them joined, only for the progress.
+- **A crop** (`crop`: { x, y, width, height } in `convertImage` and
+  `convertAnimation`) is taken before resizing, from the upright image (after EXIF
+  rotation). From our own readers it's a copy of the pixels; from the browser's, a
+  `createImageBitmap` of the part. An animation is combined whole and each frame
+  cut afterwards, as a frame's stored rectangle may lie partly outside.
 - **A contact sheet** (`lib/sheet.js`, `sheet`): `sheetPlan` works from sizes
   alone, on the page, so the panel can say what comes out; `drawSheet` draws one
   page of it in the worker (task `sheet`), one picture decoded at a time. A page

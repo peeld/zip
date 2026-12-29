@@ -174,6 +174,24 @@ async function bitmapOf(src) {
   return src.bitmap;
 }
 
+/** The part of a decoded image (load's) inside `box`; lets go of the whole. */
+async function cropped(src, { x, y, width, height }) {
+  if (x + width > src.width || y + height > src.height) throw new Error(`the area goes past the image (${src.width} × ${src.height})`);
+  if (src.pixels) {
+    const pixels = new Uint8ClampedArray(width * height * 4);
+    for (let r = 0; r < height; r++) {
+      const from = ((y + r) * src.width + x) * 4;
+      pixels.set(src.pixels.subarray(from, from + width * 4), r * width * 4);
+    }
+    return { width, height, pixels };
+  }
+  try {
+    return { width, height, bitmap: await createImageBitmap(src.bitmap, x, y, width, height) };
+  } finally {
+    src.bitmap.close();
+  }
+}
+
 /** rows(top, n) -> RGBA of n rows: straight from a reader's pixels, or read back from a canvas. */
 function rowsOf(src) {
   const { width, height } = src;
@@ -237,17 +255,19 @@ function flatRows(rows, bg) {
  * nothing is left transparent. Without it, formats that can't hold alpha
  * (JPEG, BMP, PPM) get white.
  * `width` / `height`: resize (see resizedSize), through scaled().
+ * `crop` ({ x, y, width, height }): only that part, before any resizing. Exact, as above.
  * `colours` (2-256) / `dither` (default true): GIF's palette (lib/imagefmt.js).
  */
-export async function convertImage(blob, { type = 'png', quality = QUALITY, background = '', width: rw, height: rh, colours, dither } = {}) {
+export async function convertImage(blob, { type = 'png', quality = QUALITY, background = '', width: rw, height: rh, colours, dither, crop } = {}) {
   const out = output(type === 'apng' ? 'png' : type); // one image as an APNG is a plain PNG
   if (!out.ours) needCanvas();
   if (!(await canWrite(out.mime))) throw new Error(`this browser can't write ${out.label}`);
   const bg = colourRgb(background || '#ffffff');
   const flatten = !!background || !out.alpha;
-  const src = await load(blob);
+  let src = await load(blob);
   try {
     checkSize(src.width, src.height);
+    if (crop) src = await cropped(src, crop);
     const [width, height] = resizedSize(src.width, src.height, { width: rw, height: rh });
     checkSize(width, height);
     // Resized: from here on the image is a canvas of the new size.

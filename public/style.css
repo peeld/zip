@@ -188,6 +188,27 @@ td:first-child { word-break: break-all; width: 100%; }
   background: repeating-conic-gradient(#2a2f2a 0 25%, #1a1e1a 0 50%) 0 0 / 16px 16px; }
 .viewer img.tiny { width: 8rem; image-rendering: pixelated; }
 
+/* crop: the preview with the box on it. The box's place is in % of the image, so it
+   follows when the page is resized. Handles sit across the border, 20px to hit. */
+.crop { position: relative; margin: 14px auto; user-select: none; }
+.crop img { display: block; width: 100%; height: 100%;
+  background: repeating-conic-gradient(#2a2f2a 0 25%, #1a1e1a 0 50%) 0 0 / 16px 16px; }
+.crop img.tiny { image-rendering: pixelated; }
+.crop-shade { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.crop-shade div { position: absolute; box-shadow: 0 0 0 200vmax #000a; }
+.crop-box { position: absolute; cursor: move; outline: 1px dashed var(--hi); touch-action: none; }
+.crop-box:focus-visible { outline: 2px solid var(--hi); outline-offset: 0; }
+.crop-box span { position: absolute; width: 20px; height: 20px; margin: -10px; }
+.crop-box span::after { content: ""; position: absolute; inset: 5px; background: var(--hi); border: 1px solid var(--bg); }
+.crop-n, .crop-s { left: 50%; cursor: ns-resize; }
+.crop-w, .crop-e { top: 50%; cursor: ew-resize; }
+.crop-nw, .crop-se { cursor: nwse-resize; }
+.crop-ne, .crop-sw { cursor: nesw-resize; }
+.crop-n, .crop-nw, .crop-ne { top: 0; }
+.crop-s, .crop-sw, .crop-se { top: 100%; }
+.crop-w, .crop-nw, .crop-sw { left: 0; }
+.crop-e, .crop-ne, .crop-se { left: 100%; }
+
 /* Contact sheet (core/grid.js): an archive's images as tiles, in place of the table. */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr)); gap: .75rem 1.5ch;
   max-height: 32rem; overflow: auto; padding: 2px; --tile: 9rem; }

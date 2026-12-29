@@ -25,7 +25,7 @@ export const TASKS = {
   /** One 7z folder's whole output; `blob` is the .7z, args the folder from read7z. */
   '7z': async (blob, folder) => (await import('./7z.js')).folderStream(blob, folder),
   /**
-   * An image converted to another format; args { type, quality, … } for lib/image.js convertImage, and
+   * An image converted to another format; args { type, quality, crop, … } for lib/image.js convertImage, and
    * `frame` (from 1, or 'last'): that frame of an animated GIF / APNG / WebP, combined, or that
    * page of a TIFF / image of an ICO / layer of an ORA or PSD (lib/frames.js);
    * or `animate` ({ speed, loop, frames }): every frame, as an animation (lib/animate.js).

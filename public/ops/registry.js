@@ -165,6 +165,19 @@ export const OPS = [
       { name: 'loop', type: 'int', min: 0, max: 65535, placeholder: 'as it is', remember: false, help: 'APNG / WebP / GIF: how many times it plays (0: forever)' },
     ],
     aliases: { topng: 'png', tojpg: 'jpeg', towebp: 'webp', toapng: 'apng', togif: 'gif', toico: 'ico', totiff: 'tiff' } },
+  // Takes images only while it's the running command, like convert; an SVG just to say it can't.
+  { id: 'crop', group: 'image', title: 'Crop an image', description: 'Cut an image, or every frame of an animation, down to a box you drag on its preview.',
+    input: { accept: '.png,.apng,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.avif,.qoi,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.tif,.tiff,.ora,.kra,.psd,.psb',
+      sniff: ['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'ora', 'kra', 'psd'], running: ['svg', 'svgz'] },
+    options: [
+      { name: 'ratio', positional: true, type: 'text', what: 'w:h', placeholder: 'free', remember: false, help: 'the shape the box keeps: 16:9, 1:1, … (free: any shape)' },
+      { name: 'area', short: 'a', type: 'text', what: 'WxH+X+Y', placeholder: '800x600+10+20', remember: false, help: 'the box in pixels: width x height + left + top (800x600: in the middle)' },
+      { name: 'to', short: 't', type: 'choice', default: 'same', help: "the format to write (same: the file's own, or PNG if there's no writer for it)",
+        values: [['same', 'the same format'], ['png', 'PNG'], ['apng', 'APNG'], ['jpeg', 'JPEG'], ['webp', 'WebP'], ['gif', 'GIF'], ['bmp', 'BMP'], ['tiff', 'TIFF'], ['tga', 'TGA'], ['qoi', 'QOI'], ['ppm', 'PPM']],
+        aliases: { jpg: 'jpeg', tif: 'tiff', pnm: 'ppm' } },
+      { name: 'quality', short: 'q', type: 'int', min: 1, max: 100, default: 90, help: 'JPEG / WebP quality' },
+      { name: 'background', short: 'b', type: 'colour', placeholder: 'white', help: 'fill transparency with this colour (JPEG / BMP / PPM: white if not set)' },
+    ] },
   // Like convert, takes images only while it's the running command.
   { id: 'frames', group: 'image', title: 'Frames, pages and layers of an image', description: 'List the frames of an animated GIF, APNG or WebP, the pages of a TIFF, the sizes in an ICO or the layers of an OpenRaster or Photoshop file, and save them as PNGs.',
     input: { accept: '.gif,.png,.apng,.webp,.tif,.tiff,.ico,.cur,.ora,.psd,.psb,image/gif,image/png,image/apng,image/webp,image/tiff,image/x-icon,image/vnd.microsoft.icon,image/openraster,image/vnd.adobe.photoshop',

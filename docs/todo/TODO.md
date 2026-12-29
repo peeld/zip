@@ -3,8 +3,9 @@
 ## Next up
 Image phase 7 is done: contact sheets, layered files, `frames`, animated output,
 `animate` and `sheet` ([../done/2026-12-29-sheet.md](../done/2026-12-29-sheet.md);
-the others are in [../done/](../done/) from 2026-12-26 on). Next for images:
-`crop` ("New ops" below, and [images.md](images.md), "`crop` op").
+the others are in [../done/](../done/) from 2026-12-26 on), and so is `crop`
+([../done/2026-12-29-crop.md](../done/2026-12-29-crop.md)). Nothing is picked as next:
+see "New ops" below.
 
 ## Zip
 - [ ] Test ZIP64 writing with a file over 4 GB (only the >65535-entries path is tested now).
@@ -24,7 +25,7 @@ the others are in [../done/](../done/) from 2026-12-26 on). Next for images:
 - [ ] URL follow-ups: a fetched file is held whole in memory (stream a big one straight to a save dialog?); servers without CORS can't be read at all (a proxy would see the files, so no). Done: [../done/2026-12-26-url-sources.md](../done/2026-12-26-url-sources.md).
 
 ## New ops
-- [ ] `crop`: a new command that crops an image. Drag and resize a box on the preview to set the border; an option fixes the aspect ratio. See [images.md](images.md), "`crop` op".
+- [ ] `crop` follow-ups: picking a frame, page or layer, SVG, several images with one box. See [../done/2026-12-29-crop.md](../done/2026-12-29-crop.md).
 - [ ] Image follow-ups: phase 7 is done (see "Next up"). `convert` (the browser's codecs, our own GIF (with `-c` colours and `--no-dither`) / ICO / TGA / QOI / PNM / TIFF (in and out, fax too), SVG in, resize, quality, a background colour) is done. See [images.md](images.md).
 - [ ] More archive / compression / encoding commands (Tier 2 left: uncompress (.Z), unlzop, unxar, uncab, unlha, unrar for stored entries; then rar), in tiers by difficulty, plus follow-ups on gzip/brotli/xz/zstd/bzip2/lz4/lzip/7z/iso/squashfs/base64/tar/ar/cpio/uu/hex/hash/encode. `unlzip` and `unsquashfs` (AppImages too) are done. See [new-ops.md](new-ops.md).
 - [ ] `file` / `open` follow-ups: `file` names many more formats than any op reads (executables, fonts, databases, video, .Z, lzop, xar, CAB, …), from the first 4 KB; deeper looks (an ELF's PIE flag from its dynamic section, video codecs, zip contents past the names) aren't done. `open` with several files (a split 7z) isn't. See [../done/2026-12-26-file-and-open.md](../done/2026-12-26-file-and-open.md).

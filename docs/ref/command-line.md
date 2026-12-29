@@ -83,6 +83,7 @@ loading the op. The ops with options:
 | op | options |
 |---|---|
 | `convert` | `[to]`, `-q <1-100>`, `-w` / `-h <px\|%>`, `-b <colour>`, `-c <2-256>`, `--no-dither`, `-f <n\|last\|2-4\|layer>`, `--speed <x>`, `--loop <n>` (0: forever) |
+| `crop` | `[w:h]` (or `free`), `-a <WxH+X+Y>`, `-t <format>` (`same`: the file's own), `-q <1-100>`, `-b <colour>` |
 | `frames` | `--raw` (each frame as stored, not combined) |
 | `animate` | `[to]`, `-n <name>`, `-d <ms>` (each image), `--loop <n>` (0: forever), and `convert`'s `-q`, `-w`, `-h`, `-b`, `-c`, `--no-dither` |
 | `sheet` | `[to]`, `-n <name>`, `-c <columns>`, `-w <px>` (a tile), `-b <colour>`, `--no-labels`, `-q <1-100>` |

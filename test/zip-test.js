@@ -2911,6 +2911,145 @@ async function run() {
         await api.setFiles([await src('opaque.png')]);
         check(go.disabled && says().startsWith('needs two images or more'), `sheet op: a single still isn't enough (${says()})`);
       }
+      if (op.id === 'crop' && manifest.images) {
+        const { parseRatio, parseArea, areaText, fitRatio, moveBox, resizeBox } = await import('../public/lib/crop.js');
+        const fails = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+        check(parseRatio('16:9') === 16 / 9 && parseRatio('16/9') === 16 / 9 && parseRatio('4x3') === 4 / 3 && parseRatio('1.5') === 1.5 && parseRatio('') === null && parseRatio('free') === null
+          && ['0:1', '1:0', 'wide', '16:', '-1:1'].every((t) => fails(() => parseRatio(t)).includes('a ratio like 16:9')), 'parseRatio: 16:9, 16/9, 4x3, 1.5, free; not 0:1');
+        const area = (t) => areaText(parseArea(t, 100, 50));
+        check(area('20x10+5+6') === '20x10+5+6' && area('20×10') === '20x10+40+20' && area('80x80+50+0') === '50x50+50+0' && fails(() => area('5x5+100+0')).includes('outside the image (100 × 50)')
+          && ['0x5', '5', '5x5+1', 'a'].every((t) => fails(() => area(t)).includes('like 800x600+10+20')), 'parseArea: a place, the middle, cut off at the edge, refused outside');
+        const fit = (t, r) => areaText(fitRatio(parseArea(t, 100, 50), r));
+        check(fit('100x50+0+0', 1) === '50x50+25+0' && fit('100x50+0+0', 4) === '100x25+0+12' && fit('33x19+1+1', 16 / 9) === '33x19+1+1', `fitRatio: the largest inside (${fit('33x19+1+1', 16 / 9)})`);
+        const im = { width: 100, height: 50 };
+        const b0 = { x: 20, y: 10, width: 40, height: 20 };
+        const rs = (sides, dx, dy, ratio) => areaText(resizeBox(b0, sides, dx, dy, { ...im, ratio }));
+        check(areaText(moveBox(b0, -50, 100, im)) === '40x20+0+30' && rs('nw', -5, -5) === '45x25+15+5' && rs('e', 999, 9) === '80x20+20+10' && rs('w', 999, 0) === '1x20+59+10',
+          `moveBox, resizeBox: inside the image, never empty (${rs('w', 999, 0)})`);
+        check(rs('se', 20, 0, 2) === '50x25+20+10' && rs('nw', -99, -99, 2) === '60x30+0+0' && rs('se', 99, 99, 2) === '80x40+20+10' && rs('e', 20, 0, 2) === '60x30+20+5' && rs('n', 0, -5, 2) === '50x25+15+5',
+          `resizeBox: keeps the shape (${[rs('se', 20, 0, 2), rs('nw', -99, -99, 2), rs('se', 99, 99, 2), rs('e', 20, 0, 2), rs('n', 0, -5, 2)]})`);
+        let odd = '';
+        for (let i = 0; i < 4000; i++) { // any drag, any shape: whole pixels, in the image, the right shape
+          const size = { width: 1 + (i * 7) % 97, height: 1 + (i * 13) % 89 };
+          const ratio = [null, 1, 16 / 9, 9 / 16, 3][i % 5];
+          const from = fitRatio({ x: 0, y: 0, ...size }, ratio);
+          const b = resizeBox(from, ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se'][(i >> 2) % 8], (i * 31) % 160 - 80, (i * 17) % 160 - 80, { ...size, ratio });
+          const inside = Object.values(b).every(Number.isInteger) && b.x >= 0 && b.y >= 0 && b.width > 0 && b.height > 0 && b.x + b.width <= size.width && b.y + b.height <= size.height;
+          if (!inside || (ratio && Math.abs(b.width - b.height * ratio) > Math.max(1, ratio))) odd ||= `${JSON.stringify(size)} ${ratio} ${areaText(b)}`;
+        }
+        check(!odd, `resizeBox: 4000 drags stay inside and in shape (${odd || 'all'})`);
+
+        const css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/public/style.css' });
+        await new Promise((res) => { css.onload = res; document.head.append(css); });
+        document.body.append(root);
+        const text = () => root.querySelector('.muted').textContent;
+        const go = root.querySelector('button.primary');
+        const box = root.querySelector('.crop-box');
+        const stage = root.querySelector('.crop');
+        const field = [...root.querySelectorAll('label')].find((l) => l.textContent.startsWith('Area')).querySelector('input');
+        const nameBox = [...root.querySelectorAll('label')].find((l) => l.textContent.startsWith('Name')).querySelector('input');
+        const add = async (n) => api.addFiles([{ path: n, file: new File([await fx2(`img/${n}`)], n) }]);
+        const set = async (v) => { api.setOptions(v); for (let i = 0; i < 100 && go.disabled; i++) await sleep(20); };
+        const create = async (upload) => {
+          const old = new Set(api.products.items.map((p) => p.blob));
+          const made = () => api.products.items.find((p) => !old.has(p.blob));
+          go.click();
+          for (let i = 0; i < 100 && (!made() || go.disabled); i++) await sleep(50);
+          if (!made()) { check(false, `crop op: nothing made for ${upload} (${root.textContent.slice(0, 200)})`); return ''; }
+          await post(`/upload/img-out/${upload}`, made().blob);
+          const i = await imageInfo(made().blob);
+          return `${made().name} ${made().blob.type} ${i.format} ${i.width}x${i.height}`;
+        };
+        await add('opaque.png');
+        const shown = stage.getBoundingClientRect();
+        check(text() === 'PNG, 64 × 48. As PNG: lossless.' && field.value === '64x48+0+0' && nameBox.value === 'opaque-crop.png' && !go.disabled && api.getOptions().area === ''
+          && Math.abs(shown.width / shown.height - 64 / 48) < 0.02 && root.textContent.includes('the whole image: drag'), `crop op: starts with the whole image (${text()} | ${field.value} | ${shown.width} x ${shown.height})`);
+        // Synthetic pointers can't be captured, so that part is stubbed.
+        box.setPointerCapture = () => {};
+        const drag = (target, dx, dy) => {
+          const k = stage.getBoundingClientRect().width / 64;
+          const ev = (type, x, y) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, clientX: 100 + x * k, clientY: 100 + y * k }));
+          ev('pointerdown', 0, 0); ev('pointermove', dx / 2, dy / 2); ev('pointermove', dx, dy); ev('lostpointercapture', dx, dy); ev('pointermove', 0, 0);
+        };
+        drag(root.querySelector('.crop-nw'), 10, 6);
+        const d1 = field.value;
+        drag(root.querySelector('.crop-e'), -14, 30);
+        const d2 = field.value;
+        drag(box, 5, 100);
+        const d3 = field.value;
+        const r = box.getBoundingClientRect(), s = stage.getBoundingClientRect(), k = s.width / 64;
+        check(d1 === '54x42+10+6' && d2 === '40x42+10+6' && d3 === '40x42+15+6' && Math.abs(r.left - s.left - 15 * k) < 1 && Math.abs(r.width - 40 * k) < 1 && Math.abs(r.top - s.top - 6 * k) < 1,
+          `crop op: dragging a corner, a side and the box (${d1}, ${d2}, ${d3})`);
+        const key = (k2, shiftKey = false) => box.dispatchEvent(new KeyboardEvent('keydown', { key: k2, shiftKey, bubbles: true, cancelable: true }));
+        key('ArrowLeft'); key('ArrowUp'); key('ArrowUp'); key('ArrowRight', true); key('ArrowUp', true);
+        check(field.value === '41x41+14+4' && api.getOptions().area === '41x41+14+4', `crop op: arrow keys move, with Shift resize (${field.value})`);
+        const c1 = await create('crop-opaque.png');
+        check(c1 === 'opaque-crop.png image/png png 41x41', `crop op: a PNG stays one (${c1})`);
+        field.value = 'nonsense';
+        field.dispatchEvent(new Event('change'));
+        check(field.value === '41x41+14+4' && root.textContent.includes("not 'nonsense'"), `crop op: a wrong area is refused (${field.value})`);
+        field.value = '30x20+30+20';
+        field.dispatchEvent(new Event('change'));
+        const sel = root.querySelector('select');
+        sel.value = 'bmp';
+        sel.dispatchEvent(new Event('change'));
+        for (let i = 0; i < 100 && go.disabled; i++) await sleep(20);
+        const c2 = await create('crop-opaque.bmp');
+        check(c2 === 'opaque-crop.bmp image/bmp bmp 30x20' && api.getOptions().to === 'bmp', `crop op: another format keeps the box (${c2})`);
+        await set({ to: 'same', ratio: '1:1' });
+        const q1 = field.value;
+        await set({ area: '', ratio: '16:9' });
+        const q2 = field.value;
+        drag(root.querySelector('.crop-se'), -32, 0);
+        const q3 = field.value;
+        check(q1 === '20x20+35+20' && q2 === '64x36+0+6' && q3 === '48x27+0+6', `crop op: a shape (${q1}, ${q2}, dragged ${q3})`);
+        await set({ area: '20x20+1+2', ratio: 'free' }); // typed while a box is on show
+        check(field.value === '20x20+1+2', `crop op: a typed area beats the box on show (${field.value})`);
+        await add('photo.webp');
+        const pj = await imageInfo(await fx2('img/photo.webp'));
+        check(nameBox.value === 'photo-crop.webp' && text().includes('lossy, quality 90')
+          && field.value === (pj.width === 64 && pj.height === 48 ? '20x20+1+2' : `${pj.width}x${pj.height}+0+0`), `crop op: the box stays only for an image of the same size (${pj.width} × ${pj.height}: ${field.value})`);
+        // As it's seen: a photo stored on its side, and formats the browser can't show.
+        await add('rotated.jpg');
+        await set({ area: '10x30+5+8' });
+        const c3 = await create('crop-rotated.jpg');
+        check(c3 === 'rotated-crop.jpg image/jpeg jpg 10x30' && text().includes('turned upright'), `crop op: a turned photo, as seen (${c3})`);
+        await add('alpha.qoi');
+        await set({ area: '20x10+13+7' });
+        const c4 = await create('crop-alpha.qoi');
+        check(c4 === 'alpha-crop.qoi image/qoi qoi 20x10' && root.querySelector('.crop img').src.startsWith('blob:'), `crop op: a QOI (${c4})`);
+        await set({ to: 'jpeg', background: '#ff0000' });
+        check((await create('crop-alpha.jpg')) === 'alpha-crop.jpg image/jpeg jpg 20x10', 'crop op: -t jpeg -b red');
+        await set({ to: 'same', background: '' });
+        // Every frame of an animation.
+        for (const [n, out] of [['frames.gif', 'image/gif gif'], ['frames.png', 'image/apng png'], ['frames.webp', 'image/webp webp']]) {
+          await add(n);
+          await set({ area: '31x21+9+11' });
+          const c = await create(`crop-${n}`);
+          check(c === `${n.replace('.', '-crop.')} ${out} 31x21` && text().includes('5 frames kept') && !text().includes('-f '), `crop op: every frame of ${n} (${c} | ${text()})`);
+        }
+        await set({ to: 'png' });
+        check(text().includes('only the first frame is kept') && !text().includes('-f '), `crop op: one frame as a PNG (${text()})`);
+        await set({ to: 'same' });
+        await add('stack.ora');
+        check(nameBox.value === 'stack-crop.png' && text().includes('As PNG') && !text().includes('-f '), `crop op: a layered file becomes a PNG (${text()})`);
+        const status = () => root.querySelector('[role=status]').textContent;
+        await api.addFiles([{ path: 'a.svg', file: new File(['<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'], 'a.svg') }]);
+        check(status() === 'a.svg: an SVG: convert it to PNG first' && go.disabled && stage.parentElement.hidden, `crop op: not an SVG (${status()})`);
+        await add('opaque.png');
+        api.setOptions({ ratio: 'wide' });
+        for (let i = 0; i < 100 && !status().includes('ratio'); i++) await sleep(20);
+        check(status().includes("a ratio like 16:9 or 1:1, or free, not 'wide'") && go.disabled, `crop op: a wrong shape (${status()})`);
+        await set({ ratio: '', area: '' });
+        const [f1, f2] = await Promise.all(['rotated.jpg', 'opaque.png'].map(async (n) => ({ path: n, file: new File([await fx2(`img/${n}`)], n) })));
+        await Promise.all([api.addFiles([f1]), api.addFiles([f2])]);
+        check(field.value === '64x48+0+0' && status().startsWith('opaque.png'), `crop op: the latest file wins (${field.value})`);
+        const { convertImage: conv } = await import('../public/lib/image.js');
+        const past = await conv(await fx2('img/opaque.png'), { crop: { x: 60, y: 0, width: 5, height: 5 } }).catch((e) => e.message);
+        check(past === 'the area goes past the image (64 × 48)', `convertImage: a crop past the image is refused (${past})`);
+        root.remove();
+        css.remove();
+      }
       if (op.id === 'frames' && manifest.images) {
         document.body.append(root);
         const rows = () => [...root.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));

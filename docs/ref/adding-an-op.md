@@ -60,11 +60,12 @@ public/
     psd.js                        readPsd, psdInfo (a Photoshop file's merged image; loaded by image.js only for one)
     animate.js                    convertAnimation, animationPlan (every frame of an animation, as an APNG, WebP or GIF), animateImages, imagesPlan (separate images as one)
     sheet.js                      sheetPlan, drawSheet (images or frames as labelled tiles on one image)
+    crop.js                       parseRatio, parseArea, areaText, fitRatio, moveBox, resizeBox (the crop box's arithmetic)
     frames.js                     readFrames, frameLabel, framePngs, duration, loopText (the frames of a GIF / APNG / WebP, combined on a canvas)
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ frames/ animate/ sheet/   one op.js each
+    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/   one op.js each
 ```
 
 Rules:
@@ -136,6 +137,11 @@ Rules:
    when a file arrives. `option` names the registry option it is, so the
    prompt sets it. See `ops/decode/op.js`. Other registry options reach
    `transform` as `options` (`ops/hex/op.js`).
+
+   **Controls of its own?** `panel: () => ({ el, show(info, options), hide(), options() })`
+   puts them between the file's description and the name. `show` runs after each
+   `inspect`; `options()` gives the registry options they set, so the popup
+   and `transform` see them. See `ops/crop/op.js`.
 
    **Opening an archive?** `core/archive.js` `archiveOp({ noun, open })` is
    the whole unzip/untar UI (list, view, save one, extract all). `open(file)`

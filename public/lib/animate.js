@@ -89,7 +89,7 @@ export function animationPlan(anim, { speed = '', loop = '', frames = '' } = {},
 
 /**
  * The animation in `blob` as OUTPUTS[type] ('apng', 'webp' or 'gif'). `width`, `height`,
- * `background`, `quality`, `colours` and `dither` as for convertImage, on every frame; `animate`: animationPlan's
+ * `crop`, `background`, `quality`, `colours` and `dither` as for convertImage, on every frame; `animate`: animationPlan's
  * options. onBytes(n) reports progress, as a share of the file per frame.
  */
 export async function convertAnimation(blob, { type = 'apng', animate = {}, ...options } = {}, onBytes = () => {}) {
@@ -152,31 +152,40 @@ export async function animateImages(files, { type = 'gif', canvas: [width, heigh
 
 /**
  * An animation of what `frames()` yields: canvases the size of `source`, each
- * shown until the next is asked for (null: one that isn't kept). Resized and
+ * shown until the next is asked for (null: one that isn't kept). Cropped, resized and
  * laid over the background here. `frames` is called once for each time the
  * writer goes over them. onFrame(n): n frames' worth of the work is done.
  */
-async function encode(type, source, { width: rw, height: rh, background = '', quality = QUALITY, colours, dither, delays, plays }, frames, onFrame) {
+async function encode(type, source, { width: rw, height: rh, background = '', quality = QUALITY, colours, dither, delays, plays, crop }, frames, onFrame) {
   if (!WRITERS[type]) throw new Error(`can't write an animated ${type}`);
   if (type === 'webp' && !(await canWrite('image/webp'))) throw new Error("this browser can't write WebP");
-  const [width, height] = resizedSize(source.width, source.height, { width: rw, height: rh });
+  if (crop && (crop.x + crop.width > source.width || crop.y + crop.height > source.height)) throw new Error(`the area goes past the image (${source.width} × ${source.height})`);
+  const from = crop || source;
+  const [width, height] = resizedSize(from.width, from.height, { width: rw, height: rh });
   const big = tooBig(width, height) || (type === 'webp' && webpTooBig(width, height));
   if (big) throw new Error(big);
-  const resize = width !== source.width || height !== source.height;
+  const resize = width !== from.width || height !== from.height;
   const fill = background && `rgb(${colourRgb(background).join(',')})`;
   let ctx = null; // the frame as it's written, when that isn't the source canvas itself
   if (resize || fill) {
     ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error(`can't make a ${width} × ${height} canvas (out of memory?)`);
   }
+  const part = crop && new OffscreenCanvas(crop.width, crop.height).getContext('2d', { willReadFrequently: true });
   const writer = WRITERS[type](width, height, { count: delays.length, plays, quality, colours, dither });
   // A writer with look() sees every frame once before the first add().
   const passes = writer.look ? [writer.look, writer.add] : [writer.add];
   let step = 0;
   for (const use of passes) {
     let kept = 0;
-    for await (const canvas of frames()) {
-      if (canvas) {
+    for await (const whole of frames()) {
+      if (whole) {
+        let canvas = whole;
+        if (part) {
+          part.clearRect(0, 0, crop.width, crop.height);
+          part.drawImage(whole, -crop.x, -crop.y);
+          canvas = part.canvas;
+        }
         let c = canvas;
         if (ctx) {
           ctx.clearRect(0, 0, width, height);

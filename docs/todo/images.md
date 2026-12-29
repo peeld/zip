@@ -120,7 +120,7 @@ only takes images while it's running. The original plan:
    ([../done/2026-11-21-command-options.md](../done/2026-11-21-command-options.md)).
    ~~A background colour~~: done, `convert -b <colour>`
    ([../done/2026-11-23-svg-and-background.md](../done/2026-11-23-svg-and-background.md)).
-   Left: crop, as a command of its own ("`crop` op", below).
+   Crop is a command of its own ("`crop` op", below).
 2. ~~**Our own writers in pure JS**: ICO, QOI, PPM / PGM, TGA, and readers.~~
    Done: `lib/imagefmt.js`. Left: PGM / PAM output (grey, 16-bit), RLE TGA
    output, ICO with BMP entries for Windows XP, .cur hotspots.
@@ -146,18 +146,12 @@ only takes images while it's running. The original plan:
    ([../done/2026-11-20-image-preview.md](../done/2026-11-20-image-preview.md)).
    SVG preview works through `<img>` already, which phase 3 (SVG to PNG) can build on.
 
-## `crop` op (planned)
+## `crop` op (done)
 
-Asked for 2026-12-29. A new command, `crop`, that crops an image.
-
-- The image is shown as a preview with a box on it. Drag the box to move it,
-  drag its edges or corners to resize it: that's where the border will be.
-- An option gives the aspect ratio (`crop 16:9`, `crop 1:1`). The box then
-  keeps that shape while it's resized. Without it, any shape.
-
-To decide: the option's exact form, the output format (the file's own, or
-picked as in `convert`), whether the box can be typed as numbers too, and
-keyboard control of the box.
+Asked for 2026-12-29 and built: [../done/2026-12-29-crop.md](../done/2026-12-29-crop.md).
+The shape is typed as `crop 16:9`; the format is the file's own unless `-t` says
+another; the box can be typed too (`-a 800x600+10+20`), and the arrow keys move it.
+Left: picking a frame, page or layer; SVG; several images with one box.
 
 ## Phase 7: frames, layers and contact sheets (done)
 

@@ -2709,6 +2709,48 @@ def verify_sheets(work: Path, results: list):
         check(max(off) <= 6 and edge == {back} and all(inked), f"sheet: {up}: every tile in its place (off by {off}, labels drawn: {inked}, background {edge})")
 
 
+def verify_crops(work: Path, results: list):
+    """What the crop op made (img-out/crop-*): the same part of the original as Pillow cuts out, frame by frame."""
+    def check(ok, msg):
+        results.append(f"{'PASS' if ok else 'FAIL'} {msg}")
+
+    if Image is None:
+        return
+    out, src = work / "img-out", work / "img"
+    red = Image.new("RGBA", (40, 24), (255, 0, 0, 255))
+    turned = ImageOps.exif_transpose(Image.open(src / "rotated.jpg"))
+    # upload, original, the box (left, top, right, bottom), how far a colour may be off
+    for up, ref, (x, y, r, b), most in (
+            ("crop-opaque.png", Image.open(src / "opaque.png"), (14, 4, 55, 45), 0),
+            ("crop-opaque.bmp", Image.open(src / "opaque.png"), (30, 20, 60, 40), 0),
+            ("crop-rotated.jpg", turned, (5, 8, 15, 38), 40),
+            ("crop-alpha.qoi", alpha_pattern(40, 24), (13, 7, 33, 17), 0),
+            ("crop-alpha.jpg", Image.alpha_composite(red, alpha_pattern(40, 24)), (13, 7, 33, 17), None),
+            ("crop-frames.gif", Image.open(src / "frames.gif"), (9, 11, 40, 32), 0),
+            ("crop-frames.png", Image.open(src / "frames.png"), (9, 11, 40, 32), 0),
+            ("crop-frames.webp", Image.open(src / "frames.webp"), (9, 11, 40, 32), None)):
+        if not (out / up).exists():
+            check(False, f"crop: {up} was not uploaded")
+            continue
+        im = Image.open(out / up)
+        n = getattr(ref, "n_frames", 1)
+        frames = [f.convert("RGBA") for f in ImageSequence.Iterator(im)]
+        whole = [f.convert("RGBA") for f in ImageSequence.Iterator(ref)] if n > 1 else [ref.convert("RGBA")]
+        wants = [f.crop((x, y, r, b)) for f in whole]
+        same_size = len(frames) == n and all(f.size == w.size for f, w in zip(frames, wants))
+        # Clear pixels have no colour to compare.
+        def differ(wants):
+            off = [[max(abs(p - q) for p, q in zip(u, v)) if u[3] or v[3] else 0 for u, v in zip(f.getdata(), w.getdata())] for f, w in zip(frames, wants)]
+            return max(map(max, off)), max(sum(o) / len(o) for o in off)
+        worst, mean = differ(wants)
+        if most is None:  # lossy: closer to this part than to the ones a pixel away
+            near = [differ([f.crop((x + i, y + j, r + i, b + j)) for f in whole])[1] for i, j in ((-1, 0), (1, 0), (0, -1), (0, 1))]
+            close = mean <= 20 and mean < min(near)
+        else:
+            close = worst <= most
+        check(same_size and close, f"crop: {up} is that part of the image, {n} frame(s) (off by {worst} at most, {mean:.1f} on average)")
+
+
 def verify_animated(work: Path, results: list):
     """APNGs, WebPs and GIFs convert wrote (frames-out/apng-*.png, webp-*.webp, gif-*.gif) against the animation each was made from: both read by Pillow."""
     def check(ok, msg):
@@ -3188,6 +3230,7 @@ def main():
     verify_frames(work, results)
     verify_animated(work, results)
     verify_sheets(work, results)
+    verify_crops(work, results)
     verify_pages(work, results)
     verify_layers(work, results)
     verify_convert_layers(work, results)
