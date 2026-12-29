@@ -1,11 +1,11 @@
 # TODO
 
 ## Next up
-Image phase 7, step 5: animated output ([images.md](images.md), "Phase 7",
+Image phase 7, step 5: `animate`, the last of animated output ([images.md](images.md), "Phase 7",
 "Order"): APNG is done, with `--speed`, `--loop` and `-f` ranges
-([../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)), and so is WebP
-([../done/2026-12-29-animated-webp.md](../done/2026-12-29-animated-webp.md)).
-Next GIF, then `animate`. Step 4 is done: `frames`, `convert -f`, the viewer's
+([../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)), and so are WebP
+([../done/2026-12-29-animated-webp.md](../done/2026-12-29-animated-webp.md)) and GIF
+([../done/2026-12-29-animated-gif.md](../done/2026-12-29-animated-gif.md)). Step 4 is done: `frames`, `convert -f`, the viewer's
 stepper, pages, icons and layers, and `open` / `file` offering `frames`
 ([../done/2026-12-28-open-frames.md](../done/2026-12-28-open-frames.md)).
 Steps 1-3 (contact sheet; ORA / KRA / PSD merged images) are done too: see
@@ -30,7 +30,7 @@ Steps 1-3 (contact sheet; ORA / KRA / PSD merged images) are done too: see
 
 ## New ops
 - [ ] `crop`: a new command that crops an image. Drag and resize a box on the preview to set the border; an option fixes the aspect ratio. See [images.md](images.md), "`crop` op".
-- [ ] Image follow-ups: phase 7 (the thumbnail grid in every archive listing, ORA / KRA / PSD merged images in `convert`, `frames` and `convert -f`, and the viewer's stepper for animated GIF / APNG / WebP are done): animated GIF output, `animate`, a saved contact sheet. `convert` (the browser's codecs, our own GIF (with `-c` colours and `--no-dither`) / ICO / TGA / QOI / PNM / TIFF (in and out, fax too), SVG in, resize, quality, a background colour) is done. See [images.md](images.md).
+- [ ] Image follow-ups: phase 7 (the thumbnail grid in every archive listing, ORA / KRA / PSD merged images in `convert`, `frames` and `convert -f`, and the viewer's stepper for animated GIF / APNG / WebP, and animated APNG / WebP / GIF output are done): `animate`, a saved contact sheet. `convert` (the browser's codecs, our own GIF (with `-c` colours and `--no-dither`) / ICO / TGA / QOI / PNM / TIFF (in and out, fax too), SVG in, resize, quality, a background colour) is done. See [images.md](images.md).
 - [ ] More archive / compression / encoding commands (Tier 2 left: uncompress (.Z), unlzop, unxar, uncab, unlha, unrar for stored entries; then rar), in tiers by difficulty, plus follow-ups on gzip/brotli/xz/zstd/bzip2/lz4/lzip/7z/iso/squashfs/base64/tar/ar/cpio/uu/hex/hash/encode. `unlzip` and `unsquashfs` (AppImages too) are done. See [new-ops.md](new-ops.md).
 - [ ] `file` / `open` follow-ups: `file` names many more formats than any op reads (executables, fonts, databases, video, .Z, lzop, xar, CAB, …), from the first 4 KB; deeper looks (an ELF's PIE flag from its dynamic section, video codecs, zip contents past the names) aren't done. `open` with several files (a split 7z) isn't. See [../done/2026-12-26-file-and-open.md](../done/2026-12-26-file-and-open.md).
 

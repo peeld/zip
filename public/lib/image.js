@@ -38,7 +38,7 @@ export const OUTPUTS = [
   { id: 'apng', label: 'APNG', mime: 'image/apng', ext: 'png', alpha: true, ours: true, animated: true },
   { id: 'jpeg', label: 'JPEG', mime: 'image/jpeg', ext: 'jpg', lossy: true },
   { id: 'webp', label: 'WebP', mime: 'image/webp', ext: 'webp', alpha: true, lossy: true, animated: true },
-  { id: 'gif', label: 'GIF', mime: 'image/gif', ext: 'gif', alpha: true, ours: true, colours: 256 },
+  { id: 'gif', label: 'GIF', mime: 'image/gif', ext: 'gif', alpha: true, ours: true, colours: 256, animated: true },
   { id: 'ico', label: 'ICO', mime: 'image/x-icon', ext: 'ico', alpha: true, ours: true },
   { id: 'bmp', label: 'BMP', mime: 'image/bmp', ext: 'bmp', ours: true },
   { id: 'tiff', label: 'TIFF', mime: 'image/tiff', ext: 'tif', alpha: true, ours: true },
@@ -956,7 +956,7 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
   if (meta.length) notes.push(`${meta.join(', ')} dropped`);
   // The browser's decoders convert to sRGB; ours (TIFF) leave the numbers as they are.
   if (info.meta.includes('ICC profile')) notes.push(`ICC colour profile dropped (colours ${info.format === 'tif' || info.format === 'psd' ? 'not converted' : 'converted to sRGB'})`);
-  if (out.colours) notes.push(`${Math.min(out.colours, colours || out.colours)} colours at most: more are reduced, ${dither ? 'with' : 'without'} dithering`);
+  if (out.colours) notes.push(`${Math.min(out.colours, colours || out.colours)} colours${info.kept ? ' a frame' : ''} at most: more are reduced, ${dither ? 'with' : 'without'} dithering`);
   else if (out.id !== 'ico') notes.push(out.lossy ? `lossy, quality ${quality}` : 'lossless');
   return notes;
 }

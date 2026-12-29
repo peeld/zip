@@ -2177,6 +2177,26 @@ def frame_pattern(w: int, h: int, k: int):
 FRAME_FIXTURES = ["frames.gif", "interlaced.gif", "frames.png", "default.png", "frames.webp", "lossy.webp"]
 
 
+def write_apng(path: Path, frames: list, ms: int):
+    """An APNG of whole RGBA frames, by hand: Pillow joins two frames that are the same into one."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    w, h = frames[0].size
+    out = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"acTL", struct.pack(">II", len(frames), 0))
+    seq = 0
+    for k, f in enumerate(frames):
+        out += chunk(b"fcTL", struct.pack(">IIIIIHHBB", seq, w, h, 0, 0, ms, 1000, 0, 0))
+        seq += 1
+        raw = f.tobytes()
+        data = zlib.compress(b"".join(b"\0" + raw[y * w * 4:(y + 1) * w * 4] for y in range(h)))
+        if k:
+            data = struct.pack(">I", seq) + data
+            seq += 1
+        out += chunk(b"fdAT" if k else b"IDAT", data)
+    path.write_bytes(out + chunk(b"IEND", b""))
+
+
 def make_frame_fixtures(d: Path):
     """img/frames.* and friends: animations whose frames are a pattern with a patch moving over it, one with
     a transparent hole. Pillow writes each frame as the rectangle that changed, so offsets, local palettes,
@@ -2198,6 +2218,14 @@ def make_frame_fixtures(d: Path):
     first.save(d / "frames.png", save_all=True, append_images=rest, duration=[100, 50, 30, 200, 70],
                disposal=[0, 1, 2, 0, 1], blend=[0, 1, 0, 1, 0], default_image=False)
     Image.new("RGBA", (64, 48), (255, 0, 255, 255)).save(d / "default.png", save_all=True, append_images=frames[:3], duration=90, default_image=True)
+    # Three flat colours, a square that moves, stays, then moves on: one small palette holds every frame.
+    flat = []
+    for x in (4, 12, 12, 30):
+        f = Image.new("RGBA", (64, 48), (0, 0, 128, 255))
+        f.paste((255, 200, 0, 255), (x, 10, x + 16, 26))
+        f.paste((255, 255, 255, 255), (x + 4, 14, x + 8, 18))
+        flat.append(f)
+    write_apng(d / "flat.png", flat, 40)
     # WebP: lossless, plays twice; lossy, with alpha in one frame (ALPH + VP8).
     first.save(d / "frames.webp", save_all=True, append_images=rest, duration=[100, 50, 30, 200, 70], lossless=True, loop=2)
     first.save(d / "lossy.webp", save_all=True, append_images=rest, duration=80, quality=80)
@@ -2647,7 +2675,7 @@ def verify_frames(work: Path, results: list):
 
 
 def verify_animated(work: Path, results: list):
-    """APNGs and WebPs convert wrote (frames-out/apng-*.png, webp-*.webp) against the animation each was made from: both read by Pillow."""
+    """APNGs, WebPs and GIFs convert wrote (frames-out/apng-*.png, webp-*.webp, gif-*.gif) against the animation each was made from: both read by Pillow."""
     def check(ok, msg):
         results.append(f"{'PASS' if ok else 'FAIL'} {msg}")
 
@@ -2669,7 +2697,17 @@ def verify_animated(work: Path, results: list):
             ("webp-range.webp", "frames.gif", range(1, 4), [25, 50, 100], 3, None, 10),
             ("webp-small.webp", "frames.gif", range(5), gif, 0, lambda im: red(im).resize((32, 24), Image.BOX), 14),
             ("webp-frames.png.webp", "frames.png", range(5), [100, 50, 30, 200, 70], 0, None, 10),
-            ("webp-frames.webp.webp", "frames.webp", range(5), [100, 50, 30, 200, 70], 2, None, 10)]
+            ("webp-frames.webp.webp", "frames.webp", range(5), [100, 50, 30, 200, 70], 2, None, 10),
+            # GIF: exact where a frame's changes have at most 256 colours; the loop count is the repeats, none if it plays once.
+            ("gif-frames.gif.gif", "frames.gif", range(5), gif, 0, None, 0),
+            ("gif-range.gif", "frames.gif", range(1, 4), [30, 50, 100], 2, None, 0),
+            ("gif-small.gif", "frames.gif", range(5), gif, 0, lambda im: red(im).resize((32, 24), Image.BOX), 14),
+            ("gif-c16.gif", "frames.gif", range(5), gif, 0, None, 30),
+            ("gif-c16-plain.gif", "frames.gif", range(5), gif, 0, None, 30),
+            ("gif-frames.png.gif", "frames.png", range(5), [100, 50, 30, 200, 70], 0, None, 10),
+            ("gif-frames.webp.gif", "frames.webp", range(5), [100, 50, 30, 200, 70], 1, None, 10),
+            ("gif-interlaced.gif.gif", "interlaced.gif", range(3), [120] * 3, None, None, 0),
+            ("gif-flat.png.gif", "flat.png", range(4), [40] * 4, 0, None, 0)]
     for up, name, keep, delays, loop, change, tol in jobs:
         if not (out / up).exists():
             check(False, f"convert to an animation: {up} was not uploaded")
@@ -2689,7 +2727,7 @@ def verify_animated(work: Path, results: list):
             diffs = [abs(u - v) for x, y in zip(a, b) if y[3] > 50 for u, v in zip(x[:3], y[:3])]
             # Resized: other filters blur edges differently, so the average; else the worst pixel.
             worst = max(worst, sum(diffs) / len(diffs) if tol else max(diffs))
-        check(im.format == ("WEBP" if up.endswith(".webp") else "PNG") and ok and worst <= tol and times == delays and im.info.get("loop") == loop,
+        check(im.format == {".webp": "WEBP", ".png": "PNG", ".gif": "GIF"}[up[up.rindex("."):]] and ok and worst <= tol and times == delays and im.info.get("loop") == loop,
               f"convert to an animation: {up}: {len(got)} frames of {name} (sizes and alpha: {ok}, colour off by {round(worst, 1)}, delays {times}, loop {im.info.get('loop')})")
     for up in ("apng-one.png", "apng-still.png"):
         p = out / up

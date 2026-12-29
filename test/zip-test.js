@@ -2061,7 +2061,7 @@ async function run() {
 
     // Animated output: every frame kept as an APNG. run_tests.py compares the uploads with the originals, frame by frame.
     {
-      const { animationPlan, parseSpeed, parseRange, changedRect, evenRect, webpTooBig } = await import('../public/lib/animate.js');
+      const { animationPlan, parseSpeed, parseRange, changedRect, evenRect, webpTooBig, gifDelays } = await import('../public/lib/animate.js');
       const g = anims['frames.gif'];
       const plan = (o) => { try { const p = animationPlan(g, o); return `${p.from}-${p.to} ${p.delays} x${p.plays} ${p.text}`; } catch (e) { return e.message; } };
       const plans = [{}, { speed: '2' }, { speed: '10' }, { speed: '50%', loop: 3 }, { frames: '2-4' }, { frames: '4-last', loop: 1 }].map(plan);
@@ -2126,6 +2126,41 @@ async function run() {
       await cadd('frames.webp');
       await convertTo(webp, 'webp-frames.webp.webp');
       await reread('frames.webp', 5, 2, '100,50,30,200,70', 'WebP');
+      // And as GIF: 256 colours a frame, delays in 10 ms steps, one frame's pixels made clear by the frame before's disposal.
+      check(gifDelays([100, 50, 0, 10]).join() === '100,50,0,10' && gifDelays([25, 25, 25, 25]).join() === '30,20,30,20'
+        && gifDelays([17, 17, 17]).join() === '20,20,20' && gifDelays([11, 1000]).join() === '20,1000' && gifDelays([1e6]).join() === '655350',
+      `gifDelays: rounded, made up for later, never down to 10 ms (${gifDelays([25, 25, 25, 25])} | ${gifDelays([17, 17, 17])} | ${gifDelays([11, 1000])})`);
+      const gifPlan = animationPlan(g, { speed: '2' }, 'gif');
+      check(gifPlan.delays.join() === '50,30,50,100,30' && gifPlan.text.endsWith('delays rounded to 10 ms') && !animationPlan(g, {}, 'gif').text.includes('rounded'),
+        `animationPlan: a GIF's delays (${gifPlan.delays}, ${gifPlan.text})`);
+      const gif = { ...plain, to: 'gif', colours: 256, dither: true };
+      capi.setOptions(gif);
+      await cadd('frames.gif');
+      const gkept = await convertTo(gif, 'gif-frames.gif.gif');
+      check(gkept?.includes('; 5 frames kept, 0.4 s, loops forever; ') && gkept.includes('256 colours a frame at most'), `convert op: gif keeps every frame (${gkept})`);
+      const grects = await reread('frames.gif', 5, 0, '100,50,0,200,70', 'GIF');
+      check(grects.frames[0].w === 64 && grects.frames.slice(1).some((f) => f.w * f.h < 64 * 48), `convert gif: only what changed is stored (${grects.frames.map((f) => `${f.w}x${f.h}`)})`);
+      check(grects.frames.map((f) => f.dispose).join() === 'none,background,background,none,none', `convert gif: a frame is cleared before each one with a new hole (${grects.frames.map((f) => f.dispose)})`);
+      await convertTo({ ...gif, frame: '2-4', speed: '2', loop: 3 }, 'gif-range.gif');
+      await reread('-f 2-4 --speed 2 --loop 3', 3, 2, '30,50,100', 'GIF'); // a GIF's loop count is the repeats
+      await convertTo({ ...gif, width: '32', background: '#ff0000' }, 'gif-small.gif');
+      await convertTo({ ...gif, colours: 16 }, 'gif-c16.gif');
+      const c16 = lastMade.size;
+      await convertTo({ ...gif, colours: 16, dither: false }, 'gif-c16-plain.gif');
+      check(lastMade.size < c16, `convert gif: --no-dither is smaller (${lastMade.size} < ${c16})`);
+      const gone = await convertTo({ ...gif, frame: '1' }, 'gif-one.gif');
+      check(gone?.includes('only frame 1 of 5 is kept') && (await readFrames(lastMade)).frames.length === 1, `convert gif: -f 1 is a still (${gone})`);
+      for (const [n, loop, delays] of [['frames.png', 0, '100,50,30,200,70'], ['frames.webp', 1, '100,50,30,200,70'], ['interlaced.gif', null, '120,120,120'], ['flat.png', 0, '40,40,40,40']]) {
+        capi.setOptions(gif);
+        await cadd(n);
+        capi.setOptions(gif);
+        await convertTo(gif, `gif-${n}.gif`);
+        const a = await reread(n, delays.split(',').length, loop, delays, 'GIF');
+        if (n === 'flat.png') {
+          const b = await bytes(lastMade);
+          check(b[10] === 0x91 && a.frames[2].w === 1 && a.frames[2].h === 1, `convert gif: few colours share one palette, a frame with no change is 1 x 1 (${b[10]}, ${a.frames.map((f) => `${f.w}x${f.h}`)})`);
+        }
+      }
       capi.setOptions({ ...plain, frame: '2-3', to: 'jpeg' });
       await sleep(150);
       check(croot.textContent.includes("-f takes a frame number (1 is the first) or last, not '2-3'") && cgo.disabled, 'convert op: a range needs an animated output');

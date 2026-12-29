@@ -778,7 +778,8 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   pixels; `convertImage` writes them straight out with one of ours (exact,
   transparent pixels' colours included) or turns them into an ImageBitmap
   for the browser's encoders. A cut-off file decodes as far as it goes.
-- **GIF is ours** (GIF89a, one frame, a global palette): `rows` is read
+- **GIF is ours** (GIF89a, one frame, a global palette; animations: "Writing
+  an animated GIF" below, from the same `gifColours` and `gifData`): `rows` is read
   twice. First pass: the exact colours (up to `colours`, 256 unless `-c`
   says fewer; transparent counted as one) and a 5-bit-a-channel histogram.
   That many or fewer: that palette, every pixel exact. More: `medianCut` on
@@ -1030,6 +1031,23 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   blend" flag. `VP8X` always says there may be alpha. Later frames are
   compared source to source, so an area that doesn't change isn't encoded
   twice. At most 16383 pixels a side.
+- **Writing an animated GIF** (`convert gif`): two passes over the frames.
+  `look` counts the colours of what changed (not of whole frames, or a still
+  background would take the palette). If they fit in one palette with a
+  transparent colour, it's the global one and every frame uses it. If not, a
+  frame whose changed pixels fit in a local palette gets that, exact, and any
+  other uses the reduced global palette (left out of the file if unused).
+  Unchanged pixels in the rectangle are the transparent index; if that index is
+  the one colour too many, they're written as they are.
+  Transparent can't undo a pixel, so each frame waits for the next: if that one
+  has clear pixels where this one doesn't, this one's rectangle grows to cover
+  them and it's disposed to the background (2, else 1), and the next is compared
+  with the screen after that. Frames are compared with alpha already on or off,
+  source to source, so dithering doesn't shimmer where nothing changed.
+  Delays are hundredths of a second (`gifDelays` carries the rounding over).
+  The loop count is the repeats, so plays − 1, and no `NETSCAPE2.0` for one play.
+  Pillow keeps an RGB canvas, with no holes later on, if the first frame has no
+  transparent colour, so it gets one when any frame has clear pixels.
 - **Memory:** the file is read whole once, to find the frames. After that,
   one canvas, the saved rectangle, and the PNG being handed on. At most
   `MAX_FRAMES` (10 000) frames; the canvas within `tooBig` (lib/image.js).

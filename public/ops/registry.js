@@ -139,7 +139,7 @@ export const OPS = [
   { id: 'encode', group: 'encode', title: 'Encode as text', description: 'Encode one file as base32, ascii85, quoted-printable or URL-encoded text.',
     input: {}, options: [textFormat('the text format')], aliases: { base32: 'base32', base32hex: 'base32hex', ascii85: 'ascii85' } },
   // Takes images, but only while it's the running command: a dropped image still goes to zip.
-  { id: 'convert', group: 'image', title: 'Convert an image', description: 'Convert an image (SVG, TIFF, Photoshop, OpenRaster, Krita too) to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM, or an animation to APNG or WebP.',
+  { id: 'convert', group: 'image', title: 'Convert an image', description: 'Convert an image (SVG, TIFF, Photoshop, OpenRaster, Krita too) to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM, or an animation to APNG, WebP or GIF.',
     input: { accept: '.png,.apng,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.avif,.qoi,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.svg,.svgz,.tif,.tiff,.ora,.kra,.psd,.psb,'
       + 'image/png,image/jpeg,image/gif,image/webp,image/bmp,image/x-icon,image/vnd.microsoft.icon,image/avif,image/qoi,image/x-tga,'
       + 'image/x-portable-bitmap,image/x-portable-graymap,image/x-portable-pixmap,image/x-portable-anymap,image/svg+xml,image/tiff,'
@@ -155,9 +155,9 @@ export const OPS = [
       { name: 'background', short: 'b', type: 'colour', placeholder: 'white', help: 'fill transparency with this colour (JPEG / BMP / PPM: white if not set)' },
       { name: 'colours', short: 'c', type: 'int', min: 2, max: 256, default: 256, help: 'GIF: the most colours in the palette' },
       { name: 'dither', type: 'bool', default: true, help: 'GIF: dither when colours are reduced (--no-dither: nearest colour)' },
-      { name: 'frame', short: 'f', type: 'text', what: 'n|last|2-4|layer', remember: false, help: 'the frame of an animation, page of a TIFF, image of an ICO or layer of an OpenRaster / Photoshop file to keep (1 is the first, or the bottom layer; a layer by name too); 2-4: those frames (APNG / WebP)' },
-      { name: 'speed', type: 'text', what: 'x', placeholder: '1', remember: false, help: 'APNG / WebP: play faster (2) or slower (0.5)' },
-      { name: 'loop', type: 'int', min: 0, max: 65535, placeholder: 'as it is', remember: false, help: 'APNG / WebP: how many times it plays (0: forever)' },
+      { name: 'frame', short: 'f', type: 'text', what: 'n|last|2-4|layer', remember: false, help: 'the frame of an animation, page of a TIFF, image of an ICO or layer of an OpenRaster / Photoshop file to keep (1 is the first, or the bottom layer; a layer by name too); 2-4: those frames (APNG / WebP / GIF)' },
+      { name: 'speed', type: 'text', what: 'x', placeholder: '1', remember: false, help: 'APNG / WebP / GIF: play faster (2) or slower (0.5)' },
+      { name: 'loop', type: 'int', min: 0, max: 65535, placeholder: 'as it is', remember: false, help: 'APNG / WebP / GIF: how many times it plays (0: forever)' },
     ],
     aliases: { topng: 'png', tojpg: 'jpeg', towebp: 'webp', toapng: 'apng', togif: 'gif', toico: 'ico', totiff: 'tiff' } },
   // Like convert, takes images only while it's the running command.

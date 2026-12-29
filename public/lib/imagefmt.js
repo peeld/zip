@@ -320,58 +320,59 @@ function lzwWriter(minSize) {
 }
 
 /**
- * A GIF89a: one frame, a global palette of up to `colours` (2-256, default
- * 256). An image with at most that many colours (counting "transparent" as
- * one) keeps them exactly; one with more gets a median-cut palette and,
- * unless `dither` is false, Floyd-Steinberg dithering (otherwise each pixel
- * takes the nearest colour). Transparency is on or off: a pixel under half
- * alpha is clear, any other is opaque in its own colour. Reads rows() twice:
- * colours, then pixels.
+ * Counts the colours of an image, or of many: add(RGBA) as often as needed
+ * (a pixel under half alpha is clear), then pick(most) for a GIF palette.
  */
-function gif(rows, width, height, bg, { colours: most = 256, dither = true } = {}) {
-  if (width > 65535 || height > 65535) throw new Error('too big for a GIF (at most 65535 pixels a side)');
-  most = Math.min(256, Math.max(2, Math.round(most) || 256));
+export function gifColours() {
   const HB = HIST_BITS, HS = 8 - HB;
   const count = new Float64Array(1 << (3 * HB)), sum = new Float64Array(3 << (3 * HB));
   let exact = new Map(), clear = false, last = -1;
-  strips(height, (top, n) => {
-    const px = rows(top, n);
-    for (let i = 0; i < px.length; i += 4) {
-      if (px[i + 3] < 128) { clear = true; continue; }
-      const r = px[i], g = px[i + 1], b = px[i + 2];
-      const h = ((r >> HS) << (2 * HB)) | ((g >> HS) << HB) | (b >> HS);
-      count[h]++;
-      sum[h * 3] += r; sum[h * 3 + 1] += g; sum[h * 3 + 2] += b;
-      const c = (r << 16) | (g << 8) | b;
-      if (exact && c !== last) {
-        last = c;
-        if (!exact.has(c)) {
-          if (exact.size === 256) exact = null;
-          else exact.set(c, exact.size);
+  return {
+    add(px) {
+      for (let i = 0; i < px.length; i += 4) {
+        if (px[i + 3] < 128) { clear = true; continue; }
+        const r = px[i], g = px[i + 1], b = px[i + 2];
+        const h = ((r >> HS) << (2 * HB)) | ((g >> HS) << HB) | (b >> HS);
+        count[h]++;
+        sum[h * 3] += r; sum[h * 3 + 1] += g; sum[h * 3 + 2] += b;
+        const c = (r << 16) | (g << 8) | b;
+        if (exact && c !== last) {
+          last = c;
+          if (!exact.has(c)) {
+            if (exact.size === 256) exact = null;
+            else exact.set(c, exact.size);
+          }
         }
       }
-    }
-  });
-  if (exact && exact.size + clear > most) exact = null;
-  const palette = exact ? [...exact.keys()].map((c) => [c >> 16, (c >> 8) & 255, c & 255]) : medianCut(count, sum, most - clear);
-  const clearIndex = clear ? palette.length : -1;
-  const colours = palette.length + clear;
-  let bits = 1;
-  while (1 << bits < colours) bits++;
-  const minSize = Math.max(2, bits);
+    },
+    /**
+     * A palette of at most `most` colours, "transparent" counted as one if
+     * there are clear pixels (or `needClear`): { palette, exact (colour -> index,
+     * or null when colours had to be reduced), clearIndex (-1: none), bits, table }.
+     * `exactOnly`: null rather than a reduced palette.
+     */
+    pick(most, { needClear = false, exactOnly = false } = {}) {
+      const extra = clear || needClear ? 1 : 0;
+      const fits = exact && exact.size + extra <= most;
+      if (!fits && exactOnly) return null;
+      const palette = fits ? [...exact.keys()].map((c) => [c >> 16, (c >> 8) & 255, c & 255]) : medianCut(count, sum, most - extra);
+      let bits = 1;
+      while (1 << bits < palette.length + extra) bits++;
+      const table = new Uint8Array(3 << bits);
+      palette.forEach((c, i) => table.set(c, i * 3));
+      return { palette, exact: fits ? exact : null, clearIndex: extra ? palette.length : -1, bits, table };
+    },
+  };
+}
 
-  const head = [...ascii('GIF89a'), width & 255, width >> 8, height & 255, height >> 8,
-    0x80 | ((bits - 1) << 4) | (bits - 1), 0, 0];
-  const table = new Uint8Array(3 << bits);
-  palette.forEach((c, i) => table.set(c, i * 3));
-  const gce = clear ? [0x21, 0xf9, 4, 1, 0, 0, clearIndex, 0] : [];
-  const desc = [0x2c, 0, 0, 0, 0, width & 255, width >> 8, height & 255, height >> 8, 0, minSize];
-  const parts = [new Uint8Array(head), table, new Uint8Array([...gce, ...desc])];
+/** -c as a palette size: 2-256, 256 if it isn't a number. */
+export const gifMost = (n) => Math.min(256, Math.max(2, Math.round(n) || 256));
 
-  // Nearest palette colour, cached by 6 bits a channel.
+/** palette index nearest to r, g, b: looked up once per colour of 6 bits a channel. */
+function nearestIn(palette) {
   const MS = 8 - MAP_BITS;
   const cache = new Int16Array(1 << (3 * MAP_BITS)).fill(-1);
-  const nearest = (r, g, b) => {
+  return (r, g, b) => {
     const key = ((r >> MS) << (2 * MAP_BITS)) | ((g >> MS) << MAP_BITS) | (b >> MS);
     let best = cache[key];
     if (best >= 0) return best;
@@ -385,7 +386,19 @@ function gif(rows, width, height, bg, { colours: most = 256, dither = true } = {
     cache[key] = best;
     return best;
   };
+}
 
+/**
+ * A GIF image's data (the LZW code size, the sub-blocks, the terminator) as
+ * byte arrays: rows() in the colours gifColours().pick() gave, exact ones as
+ * they are, others by Floyd-Steinberg dithering or, without `dither`, the
+ * nearest colour.
+ */
+export function gifData(rows, width, height, colours, dither = true) {
+  const { palette, exact, clearIndex, bits } = colours;
+  const nearest = exact ? null : (colours.nearest ??= nearestIn(palette)); // kept: animation frames share a palette
+  const minSize = Math.max(2, bits);
+  const parts = [new Uint8Array([minSize])];
   const lzw = lzwWriter(minSize);
   const line = new Uint8Array(width);
   // Error carried to this row and the next: (width + 2) × RGB, one pixel of margin each side.
@@ -429,8 +442,30 @@ function gif(rows, width, height, bg, { colours: most = 256, dither = true } = {
       parts.push(...lzw.write(line));
     }
   });
-  parts.push(...lzw.end(), new Uint8Array([0x3b]));
-  return new Blob(parts, { type: 'image/gif' });
+  parts.push(...lzw.end());
+  return parts;
+}
+
+/**
+ * A GIF89a: one frame, a global palette of up to `colours` (2-256, default
+ * 256). An image with at most that many colours (counting "transparent" as
+ * one) keeps them exactly; one with more gets a median-cut palette and,
+ * unless `dither` is false, Floyd-Steinberg dithering (otherwise each pixel
+ * takes the nearest colour). Transparency is on or off: a pixel under half
+ * alpha is clear, any other is opaque in its own colour. Reads rows() twice:
+ * colours, then pixels. (An animation: lib/animate.js, from the same parts.)
+ */
+function gif(rows, width, height, bg, { colours: most = 256, dither = true } = {}) {
+  if (width > 65535 || height > 65535) throw new Error('too big for a GIF (at most 65535 pixels a side)');
+  const counter = gifColours();
+  strips(height, (top, n) => counter.add(rows(top, n)));
+  const colours = counter.pick(gifMost(most));
+  const { bits, clearIndex, table } = colours;
+  const size = [width & 255, width >> 8, height & 255, height >> 8];
+  const head = [...ascii('GIF89a'), ...size, 0x80 | ((bits - 1) << 4) | (bits - 1), 0, 0];
+  const gce = clearIndex >= 0 ? [0x21, 0xf9, 4, 1, 0, 0, clearIndex, 0] : [];
+  return new Blob([new Uint8Array(head), table, new Uint8Array([...gce, 0x2c, 0, 0, 0, 0, ...size, 0]),
+    ...gifData(rows, width, height, colours, dither), new Uint8Array([0x3b])], { type: 'image/gif' });
 }
 
 /** writer(rows, width, height, bg [r, g, b], options) -> Blob, for the formats written here (options: GIF's { colours, dither }). */

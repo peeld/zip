@@ -8,7 +8,7 @@
 // An animated GIF / APNG / WebP is read through lib/frames.js here, for its
 // frame count. With -f, the worker draws that frame (frames combined up to it)
 // and converts the PNG; without it, the browser's own decode gives the first.
-// As APNG or WebP every frame is kept (lib/animate.js), or a range (-f 2-4), with
+// As APNG, WebP or GIF every frame is kept (lib/animate.js), or a range (-f 2-4), with
 // --speed and --loop.
 // -f also picks a page of a TIFF or an image of an ICO / CUR (each as stored),
 // or a layer of an OpenRaster or Photoshop file, by number or name: alone at
@@ -109,21 +109,21 @@ async function layersOnly(file, typed, why) {
  * info with frames (the count) and frame (the one -f picks, from 1) when it's
  * an animation lib/frames.js reads. -f also picks a page of a TIFF or an image
  * of an ICO; then `item` is 'page' or 'image', and the size is that one's; or
- * a layer (withLayer). When the output holds an animation (`animates`), and -f
+ * a layer (withLayer). When the output (an OUTPUTS entry) holds an animation, and -f
  * doesn't pick one frame, `kept` says what's kept and `animate` is lib/animate.js's options.
  */
-async function withFrames(file, info, { frame: typed, speed, loop }, animates) {
+async function withFrames(file, info, { frame: typed, speed, loop }, out) {
   const lib = await import('../../lib/frames.js');
   if (LAYERED.includes(info.format)) {
     if (!String(typed ?? '').trim()) return info;
     const anim = await lib.readFrames(file).catch((e) => { throw new Error(`${info.label}: ${e.message}`); });
     return withLayer(lib, anim, info, typed);
   }
-  if (animates && info.animated && ANIMATIONS.includes(info.format) && (!String(typed ?? '').trim() || String(typed).includes('-'))) {
+  if (out.animated && info.animated && ANIMATIONS.includes(info.format) && (!String(typed ?? '').trim() || String(typed).includes('-'))) {
     const { animationPlan } = await import('../../lib/animate.js');
     const anim = await lib.readFrames(file).catch((e) => { throw new Error(`${info.label}: ${e.message}`); });
     const animate = { speed, loop, frames: typed };
-    if (anim.frames.length > 1) return { ...info, frames: anim.frames.length, kept: animationPlan(anim, animate).text, animate };
+    if (anim.frames.length > 1) return { ...info, frames: anim.frames.length, kept: animationPlan(anim, animate, out.id).text, animate };
   }
   const pick = lib.parseFrame(typed);
   let anim = null;
@@ -167,7 +167,7 @@ export const mount = transformOp({
     if (why) info = await layersOnly(file, options.frame, why);
     const to = arrived ? pickFor(info, choice) : choice;
     const out = output(to);
-    if (!why) info = await withFrames(file, info, options, out.animated);
+    if (!why) info = await withFrames(file, info, options, out);
     const size = info.width != null ? `${info.width} × ${info.height}` : 'size unknown';
     const limit = info.vector ? svgTooBig : tooBig;
     const big = info.width != null && (limit(info.width, info.height)

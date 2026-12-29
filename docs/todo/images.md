@@ -19,8 +19,9 @@ Photoshop merged image in `convert`
 ([../done/2026-12-27-psd.md](../done/2026-12-27-psd.md)), then `frames`:
 animated GIF / APNG / WebP, TIFF pages, ICO sizes, OpenRaster and Photoshop
 layers. `convert` keeps every frame of an animation as APNG
-([../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)) or WebP
-([../done/2026-12-29-animated-webp.md](../done/2026-12-29-animated-webp.md)).
+([../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)), WebP
+([../done/2026-12-29-animated-webp.md](../done/2026-12-29-animated-webp.md)) or GIF
+([../done/2026-12-29-animated-gif.md](../done/2026-12-29-animated-gif.md)).
 See "Order" below for what's left.
 
 The rule it relies on was relaxed for it: images (SVG included) may be
@@ -129,8 +130,7 @@ only takes images while it's running. The original plan:
    ([../done/2026-11-24-gif-writing.md](../done/2026-11-24-gif-writing.md)).
    Options: `-c <2-256>` colours and `--no-dither`
    ([../done/2026-12-26-gif-options.md](../done/2026-12-26-gif-options.md)).
-   Left: animated GIF out (planned in phase 7: frame reader, then
-   animated writers); interlaced output.
+   Animated GIF out came with phase 7. Left: interlaced output.
    ~~**TIFF reading**~~: done, and TIFF writing (LZW)
    ([../done/2026-12-26-tiff.md](../done/2026-12-26-tiff.md)); its other
    pages through `frames` and `convert -f` (phase 7). Left: ICC
@@ -322,8 +322,8 @@ poster.psd → poster.png  merged image · 12 layers not kept
   `f=` like the other options.
 - `--still` wasn't needed: `-f 1` gives a still.
 - `--speed <x>`, `--loop <n>` (0 = forever): built. `--delay <ms>` isn't.
-- `-w` / `-h` / `-b` apply to every frame; `-c` is one palette across
-  all frames for GIF.
+- `-w` / `-h` / `-b` apply to every frame; `-c` is the most
+  colours in each GIF frame.
 - Animated output, once the reader exists:
   - **APNG:** done ([../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)),
     as the format `apng`; `--speed`, `--loop` and `-f 2-4` with it. Left: a
@@ -336,12 +336,10 @@ poster.psd → poster.png  merged image · 12 layers not kept
     (browser lossy or lossless per `-q`), its `VP8` / `VP8L` (+ `ALPH`)
     taken out of the RIFF and wrapped in `ANMF`, with `VP8X` + `ANIM` in
     front. Not Safari (can't encode WebP; `convert` already says so).
-  - **Animated GIF:** extend `lib/imagefmt.js`'s writer. Palette: one
-    global one from the histogram over all frames (needs a pass over every
-    frame first: decode twice, or keep only the histogram), or a local
-    palette per frame when that's better. Shrink each frame to the
-    rectangle that changed since the last one, with unchanged pixels as the
-    transparent index (most of the size win). NETSCAPE2.0 loop extension.
+  - **Animated GIF:** done ([../done/2026-12-29-animated-gif.md](../done/2026-12-29-animated-gif.md)).
+    One palette if it holds every frame's colours, else a frame's own if
+    that's exact, else one median-cut palette they share. Left: a reduced
+    palette per scene, for a long animation whose colours change a lot.
   - A still output format (JPEG, PNG, BMP, …) keeps `-f`'s frame, default
     the first, as now. PNG out stays one frame (decided: most tools that aren't browsers show only frame 1 of an APNG, which is
     a reason to keep plain PNG the default and make APNG `apng`).
@@ -460,8 +458,9 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
    Step 4 is done.
 5. Animated output: ~~APNG, `--speed` / `--loop`, `-f` ranges~~ (done:
    [../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)), ~~WebP~~ (done:
-   [../done/2026-12-29-animated-webp.md](../done/2026-12-29-animated-webp.md));
-   then GIF; then `animate`.
+   [../done/2026-12-29-animated-webp.md](../done/2026-12-29-animated-webp.md)),
+   ~~GIF~~ (done: [../done/2026-12-29-animated-gif.md](../done/2026-12-29-animated-gif.md));
+   then `animate`.
 6. Saved contact sheet (`frames --sheet`, `sheet`).
 7. Not planned: combining XCF layers ourselves; video out (GIF to MP4 /
    WebM through `VideoEncoder` / `MediaRecorder`); an editor (layer

@@ -1,6 +1,6 @@
 // Animated output for `convert`: every frame of a GIF / APNG / WebP, combined
-// by lib/frames.js, written as an APNG or an animated WebP. No DOM: runs in a worker (lib/tasks.js
-// `image`, with `animate`). See docs/todo/images.md, "Phase 7".
+// by lib/frames.js, written as an APNG, an animated WebP or an animated GIF. No DOM: runs in a
+// worker (lib/tasks.js `image`, with `animate`). See docs/todo/images.md, "Phase 7".
 //
 //   const plan = animationPlan(anim, { speed: '2', loop: 3, frames: '2-4' });  // { from, to, delays, plays, text }
 //   const blob = await convertAnimation(file, { type: 'apng', width: '50%', animate: { speed: '2' } });
@@ -17,10 +17,18 @@
 // APNG: the pixels are 8-bit RGBA. Each row gets the PNG filter with the smallest sum
 // of differences; flat drawings often compress better with no filter at all,
 // so both are deflated and the smaller is kept.
+//
+// GIF: the frames are read twice, first for the colours. If one palette holds
+// them all it's used for every frame; otherwise a frame with few enough
+// colours gets its own, exact, and the rest share a reduced one. Unchanged
+// pixels are written as transparent, which compresses best. So a GIF frame
+// can't make a pixel clear again: the frame before it is disposed to the
+// background instead.
 
 import { CRC_INIT, crc32Update, crc32Final } from './crc32.js';
 import { QUALITY, canWrite, colourRgb, resizedSize, scaled, tooBig } from './image.js';
 import { readFrames, frameCanvases, playCount, playedDelay, loopText } from './frames.js';
+import { gifColours, gifData, gifMost } from './imagefmt.js';
 import { zlib } from './zlib.js';
 
 /** `--speed` as typed: '2', '0.5', '2x' or '50%' -> a factor; '' -> 1. */
@@ -50,13 +58,15 @@ const SHORTEST = 20;
  * What the output plays: { from, to (frame indexes), delays (ms), plays (0:
  * forever), text ('5 frames kept, 0.4 s, loops forever') }. Delays stay as
  * stored unless `speed` changes them; then a 0 counts as the 100 ms browsers play.
+ * `type` 'gif': delays in the 10 ms steps a GIF has (gifDelays).
  */
-export function animationPlan(anim, { speed = '', loop = '', frames = '' } = {}) {
+export function animationPlan(anim, { speed = '', loop = '', frames = '' } = {}, type = '') {
   const count = anim.frames.length;
   const [from, to] = parseRange(frames, count, anim.label) || [0, count - 1];
   const k = parseSpeed(speed);
   const kept = anim.frames.slice(from, to + 1);
-  const delays = kept.map((f) => (k === 1 ? f.delay : Math.max(SHORTEST, Math.round(playedDelay(f) / k))));
+  const wanted = kept.map((f) => (k === 1 ? f.delay : Math.max(SHORTEST, Math.round(playedDelay(f) / k))));
+  const delays = type === 'gif' ? gifDelays(wanted) : wanted;
   const n = playCount(anim);
   const plays = loop === '' || loop == null ? (n === Infinity ? 0 : n) : Number(loop);
   const ms = delays.reduce((a, b) => a + b, 0);
@@ -66,21 +76,22 @@ export function animationPlan(anim, { speed = '', loop = '', frames = '' } = {})
     `${(ms / 1000).toFixed(ms % 1000 && ms < 10000 ? 1 : 0)} s`,
     loopText({ frames: kept, format: 'png', loop: plays }),
     held && `no frame under ${SHORTEST} ms (browsers slow those down)`,
+    delays.some((d, i) => d !== wanted[i]) && 'delays rounded to 10 ms',
   ].filter(Boolean).join(', ');
   return { from, to, delays, plays, text };
 }
 
 /**
- * The animation in `blob` as OUTPUTS[type] ('apng' or 'webp'). `width`, `height`,
- * `background` and `quality` as for convertImage, on every frame; `animate`: animationPlan's
+ * The animation in `blob` as OUTPUTS[type] ('apng', 'webp' or 'gif'). `width`, `height`,
+ * `background`, `quality`, `colours` and `dither` as for convertImage, on every frame; `animate`: animationPlan's
  * options. onBytes(n) reports progress, as a share of the file per frame.
  */
-export async function convertAnimation(blob, { type = 'apng', width: rw, height: rh, background = '', quality = QUALITY, animate = {} } = {}, onBytes = () => {}) {
+export async function convertAnimation(blob, { type = 'apng', width: rw, height: rh, background = '', quality = QUALITY, colours, dither, animate = {} } = {}, onBytes = () => {}) {
   if (!WRITERS[type]) throw new Error(`can't write an animated ${type}`);
   if (type === 'webp' && !(await canWrite('image/webp'))) throw new Error("this browser can't write WebP");
   const anim = await readFrames(blob);
   if (anim.kind !== 'animation') throw new Error(`a ${anim.label} isn't an animation`);
-  const plan = animationPlan(anim, animate);
+  const plan = animationPlan(anim, animate, type);
   const [width, height] = resizedSize(anim.width, anim.height, { width: rw, height: rh });
   const big = tooBig(width, height) || (type === 'webp' && webpTooBig(width, height));
   if (big) throw new Error(big);
@@ -91,26 +102,31 @@ export async function convertAnimation(blob, { type = 'apng', width: rw, height:
     ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error(`can't make a ${width} × ${height} canvas (out of memory?)`);
   }
-  const writer = WRITERS[type](width, height, { count: plan.delays.length, plays: plan.plays, quality });
-  let reported = 0;
-  for await (const { index, canvas } of frameCanvases(anim, plan.to + 1)) {
-    if (index >= plan.from) {
-      let c = canvas;
-      if (ctx) {
-        ctx.clearRect(0, 0, width, height);
-        if (fill) {
-          ctx.fillStyle = fill;
-          ctx.fillRect(0, 0, width, height);
+  const writer = WRITERS[type](width, height, { count: plan.delays.length, plays: plan.plays, quality, colours, dither });
+  // A writer with look() sees every frame once before the first add().
+  const passes = writer.look ? [writer.look, writer.add] : [writer.add];
+  const steps = passes.length * (plan.to + 1);
+  let step = 0, reported = 0;
+  for (const use of passes) {
+    for await (const { index, canvas } of frameCanvases(anim, plan.to + 1)) {
+      if (index >= plan.from) {
+        let c = canvas;
+        if (ctx) {
+          ctx.clearRect(0, 0, width, height);
+          if (fill) {
+            ctx.fillStyle = fill;
+            ctx.fillRect(0, 0, width, height);
+          }
+          ctx.drawImage(resize ? scaled(canvas, width, height) : canvas, 0, 0);
+          c = ctx.canvas;
         }
-        ctx.drawImage(resize ? scaled(canvas, width, height) : canvas, 0, 0);
-        c = ctx.canvas;
+        const px = c.getContext('2d').getImageData(0, 0, width, height).data;
+        await use(px, plan.delays[index - plan.from], c);
       }
-      const px = c.getContext('2d').getImageData(0, 0, width, height).data;
-      await writer.add(px, plan.delays[index - plan.from], c);
+      const upTo = Math.floor(blob.size * ++step / steps);
+      onBytes(upTo - reported);
+      reported = upTo;
     }
-    const upTo = Math.floor(blob.size * (index + 1) / (plan.to + 1));
-    onBytes(upTo - reported);
-    reported = upTo;
   }
   return writer.finish();
 }
@@ -293,4 +309,129 @@ function webpWriter(width, height, { plays, quality }) {
   };
 }
 
-const WRITERS = { apng: apngWriter, webp: webpWriter };
+// ---------------------------------------------------------------- GIF
+
+/**
+ * Delays (ms) in the 10 ms steps a GIF stores. What rounding adds or drops is
+ * made up in the next frames, so 25 ms frames don't play a fifth too slow.
+ * Over 10 ms never becomes 10: browsers would play that as 100.
+ */
+export function gifDelays(delays) {
+  let owed = 0;
+  return delays.map((ms) => {
+    if (ms <= 10) return Math.round(ms / 10) * 10;
+    const d = Math.min(655350, Math.max(SHORTEST, Math.round((ms + owed) / 10) * 10));
+    owed = Math.max(-5, Math.min(5, ms + owed - d));
+    return d;
+  });
+}
+
+/** An RGBA frame as words with alpha on or off, as a GIF shows it: a pixel under half alpha is 0. */
+function solid(px) {
+  const out = new Uint8ClampedArray(px);
+  const words = new Uint32Array(out.buffer);
+  for (let i = 0, a = 3; i < words.length; i++, a += 4) {
+    if (out[a] < 128) words[i] = 0;
+    else out[a] = 255;
+  }
+  return words;
+}
+
+/** The rectangle around both. */
+const around = ([ax, ay, aw, ah], [bx, by, bw, bh]) => {
+  const x = Math.min(ax, bx), y = Math.min(ay, by);
+  return [x, y, Math.max(ax + aw, bx + bw) - x, Math.max(ay + ah, by + bh) - y];
+};
+
+/** A rectangle of a frame as RGBA bytes; with `shown` (what's on the screen), pixels it already has are left clear. */
+function cut(words, width, [x, y, w, h], shown = null) {
+  const out = new Uint32Array(w * h);
+  for (let r = 0, o = 0; r < h; r++) {
+    for (let i = (y + r) * width + x, end = i + w; i < end; i++, o++) if (!shown || words[i] !== shown[i]) out[o] = words[i];
+  }
+  return new Uint8Array(out.buffer);
+}
+
+const le16 = (v) => [v & 255, v >> 8];
+
+/** Write an animated GIF played `plays` times (0: forever): look(RGBA of the whole frame) for every frame, then add(RGBA, ms) each, then finish(). */
+function gifWriter(width, height, { plays, colours: most, dither = true }) {
+  most = gifMost(most);
+  const all = [0, 0, width, height];
+  const counter = gifColours();
+  let seen = null; // the last frame looked at
+  let holes = false; // does any frame have clear pixels?
+  let shared = null, usedShared = false;
+  const parts = [];
+  // What's on the screen before `held`, the frame waiting to be written: how it's disposed depends on the next one.
+  let screen = new Uint32Array(width * height);
+  let held = null;
+
+  /**
+   * Colours and pixels for a rectangle: the shared palette if it's exact, else the frame's own if that is, else
+   * the shared one. `needClear`: with a transparent colour, unless that would cost the frame a real one.
+   */
+  const colour = (words, rect, needClear) => {
+    const changed = cut(words, width, rect, screen);
+    if (shared.exact) return [shared, changed];
+    const own = (px) => {
+      const c = gifColours();
+      c.add(px);
+      return c.pick(most, { needClear, exactOnly: true }) || c.pick(most, { exactOnly: true });
+    };
+    let c = own(changed);
+    if (c) return [c, changed];
+    // One colour too many may be the "transparent" of unchanged pixels: try writing those too.
+    const whole = cut(words, width, rect);
+    c = own(whole);
+    return c ? [c, whole] : [shared, changed];
+  };
+
+  const write = (next) => {
+    const { words, ms } = held;
+    let rect = held.first ? all : changedRect(screen, words, width);
+    // Pixels the next frame makes clear: put them in this one's rectangle, and clear that when it's over.
+    const gone = next && words.some((v, i) => v && !next[i])
+      ? changedRect(words, words.map((v, i) => (next[i] ? v : 0)), width) : null;
+    if (gone) rect = around(rect, gone);
+    const [x, y, w, h] = rect;
+    // Some programs (Pillow) only show clear pixels in later frames if the first one has a transparent colour,
+    // and only clear a frame to transparent if it has one itself.
+    const [c, px] = colour(words, rect, !!gone || (held.first && holes));
+    if (c === shared) usedShared = true;
+    const clear = c.clearIndex >= 0;
+    parts.push(new Uint8Array([0x21, 0xf9, 4, ((gone ? 2 : 1) << 2) | (clear ? 1 : 0), ...le16(Math.round(ms / 10)), clear ? c.clearIndex : 0, 0,
+      0x2c, ...le16(x), ...le16(y), ...le16(w), ...le16(h), c === shared ? 0 : 0x80 | (c.bits - 1)]));
+    if (c !== shared) parts.push(c.table);
+    parts.push(...gifData((top, n) => px.subarray(top * w * 4, (top + n) * w * 4), w, h, c, dither));
+    screen = words;
+    if (gone) for (let r = y; r < y + h; r++) screen.fill(0, r * width + x, r * width + x + w);
+  };
+
+  return {
+    look(px) {
+      // Only what changed counts, or a still background would take the whole palette.
+      const words = solid(px);
+      counter.add(cut(words, width, all, seen));
+      holes ||= words.includes(0);
+      seen = words;
+    },
+    add(px, ms) {
+      seen = null;
+      shared ??= counter.pick(most, { needClear: true });
+      const words = solid(px);
+      if (held) write(words);
+      held = { words, ms, first: !held };
+    },
+    finish() {
+      write(null);
+      const bits = shared.bits - 1;
+      const head = [...fourcc('GIF89a'), ...le16(width), ...le16(height), (usedShared ? 0x80 | bits : 0) | (bits << 4), 0, 0];
+      // The loop count is the repeats after the first play; a GIF without one plays once.
+      const loop = plays === 1 ? [] : [0x21, 0xff, 11, ...fourcc('NETSCAPE2.0'), 3, 1, ...le16(plays ? plays - 1 : 0), 0];
+      return new Blob([new Uint8Array(head), ...(usedShared ? [shared.table] : []), new Uint8Array(loop), ...parts, new Uint8Array([0x3b])], { type: 'image/gif' });
+    },
+  };
+}
+
+const WRITERS = { apng: apngWriter, webp: webpWriter, gif: gifWriter };

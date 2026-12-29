@@ -18,7 +18,7 @@ together with its `SHA256SUMS` (or paste the expected hash). To convert an
 image (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PBM / PGM / PPM / PAM, SVG, and
 Photoshop / OpenRaster / Krita for their merged image in;
 PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out, and an animation to
-APNG or WebP with every frame: `convert webp --speed 2`), run
+APNG, WebP or GIF with every frame: `convert webp --speed 2`), run
 `convert` first: a dropped image goes to `zip` otherwise. `frames` lists the
 frames of an animated GIF, APNG or WebP, each as a PNG of the whole picture at
 that moment (`--raw`: as stored), to view, save or extract; `convert -f 12`
@@ -262,13 +262,13 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 - The browser does the decoding, so what it reads depends on the browser
   (AVIF: recent ones; HEIC, TIFF, JPEG XL: not Firefox or Chrome). PNG, JPEG
   and WebP are written by the browser. `lib/imagefmt.js` reads TGA, QOI and
-  PNM and writes GIF (one frame, 256 colours), BMP (24-bit), TGA (32-bit,
+  PNM and writes GIF (256 colours a frame), BMP (24-bit), TGA (32-bit,
   uncompressed), QOI and PPM (P6);
   `lib/image.js` makes ICOs (PNG inside: 16, 32, 48 and 256 px, as far as
   the image is big enough; padded to a square). A
   browser that can't write the picked format (Safari: WebP) is told so
   rather than given a PNG with the wrong name.
-- As APNG (8-bit RGBA) or WebP every frame of a GIF / PNG / WebP is kept, or a
+- As APNG (8-bit RGBA), WebP or GIF every frame of a GIF / PNG / WebP is kept, or a
   range (`-f 2-4`; `lib/animate.js`); as any other format one frame: the first, or the one `-f`
   picks (`-f 3`, `-f last`), drawn with the frames before it the way a
   browser plays them (`lib/frames.js`). An animated AVIF or SVG gives only
@@ -282,7 +282,8 @@ the first page of a TIFF (or `-f`'s), the merged image of a layered file (or
   gets a 256-colour median-cut palette with Floyd-Steinberg dithering.
   `-c <2-256>` sets fewer colours, and `--no-dither` maps each pixel to the
   nearest one instead. Transparency is on or off (a pixel under half alpha
-  is clear).
+  is clear). In an animation that's per frame: a frame that doesn't fit uses a
+  palette shared by all of those. Delays are in steps of 10 ms.
 - Transparency becomes white in JPEG, BMP and PPM. JPEG / WebP quality is
   90 unless set (`-q`). Resizing (`-w` / `-h`) shrinks by halves, then a
   last high-quality `drawImage` step; it goes through the canvas, so a
