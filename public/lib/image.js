@@ -278,6 +278,24 @@ export async function convertImage(blob, { type = 'png', quality = QUALITY, back
   }
 }
 
+/** The image in `blob` as an ImageBitmap, whatever reads it. Works in a worker; the caller closes it. */
+export async function loadBitmap(blob) {
+  const src = await load(blob);
+  checkSize(src.width, src.height);
+  return bitmapOf(src);
+}
+
+/** [width, height] as decoded: from the header (`info`: imageInfo's), or by decoding when that doesn't say. */
+export async function imageSize(blob, info) {
+  if (info.width && info.height) return [info.width, info.height];
+  const bitmap = await loadBitmap(blob);
+  try {
+    return [bitmap.width, bitmap.height];
+  } finally {
+    bitmap.close();
+  }
+}
+
 /** Thumbnails (the contact sheet in core/grid.js) fit inside this many pixels a side. */
 export const THUMB_SIZE = 256;
 

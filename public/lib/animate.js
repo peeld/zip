@@ -1,9 +1,10 @@
-// Animated output for `convert`: every frame of a GIF / APNG / WebP, combined
+// Animated output for `convert` and `animate`: every frame of a GIF / APNG / WebP, combined
 // by lib/frames.js, written as an APNG, an animated WebP or an animated GIF. No DOM: runs in a
 // worker (lib/tasks.js `image`, with `animate`). See docs/todo/images.md, "Phase 7".
 //
 //   const plan = animationPlan(anim, { speed: '2', loop: 3, frames: '2-4' });  // { from, to, delays, plays, text }
 //   const blob = await convertAnimation(file, { type: 'apng', width: '50%', animate: { speed: '2' } });
+//   const blob = await animateImages(files, { type: 'gif', canvas: [64, 48], delay: 100, loop: 0 });
 //
 // Each frame is drawn whole, resized and laid over the background if asked,
 // then compared with the one before: only the rectangle that changed is
@@ -26,8 +27,8 @@
 // background instead.
 
 import { CRC_INIT, crc32Update, crc32Final } from './crc32.js';
-import { QUALITY, canWrite, colourRgb, resizedSize, scaled, tooBig } from './image.js';
-import { readFrames, frameCanvases, playCount, playedDelay, loopText } from './frames.js';
+import { QUALITY, canWrite, colourRgb, loadBitmap, resizedSize, scaled, tooBig } from './image.js';
+import { MAX_FRAMES, readFrames, frameCanvases, playCount, playedDelay, loopText } from './frames.js';
 import { gifColours, gifData, gifMost } from './imagefmt.js';
 import { zlib } from './zlib.js';
 
@@ -51,6 +52,12 @@ export function parseRange(text, count, label) {
   return [from - 1, to - 1];
 }
 
+/** How long delays (ms) last: '0.4 s'. */
+function seconds(delays) {
+  const ms = delays.reduce((a, b) => a + b, 0);
+  return `${(ms / 1000).toFixed(ms % 1000 && ms < 10000 ? 1 : 0)} s`;
+}
+
 // Browsers play a delay of 10 ms or less as 100 ms, so a faster animation stops here.
 const SHORTEST = 20;
 
@@ -69,11 +76,10 @@ export function animationPlan(anim, { speed = '', loop = '', frames = '' } = {},
   const delays = type === 'gif' ? gifDelays(wanted) : wanted;
   const n = playCount(anim);
   const plays = loop === '' || loop == null ? (n === Infinity ? 0 : n) : Number(loop);
-  const ms = delays.reduce((a, b) => a + b, 0);
   const held = k > 1 && kept.some((f) => playedDelay(f) / k < SHORTEST);
   const text = [
     kept.length === count ? `${count} frames kept` : `frames ${from + 1} to ${to + 1} of ${count} kept`,
-    `${(ms / 1000).toFixed(ms % 1000 && ms < 10000 ? 1 : 0)} s`,
+    seconds(delays),
     loopText({ frames: kept, format: 'png', loop: plays }),
     held && `no frame under ${SHORTEST} ms (browsers slow those down)`,
     delays.some((d, i) => d !== wanted[i]) && 'delays rounded to 10 ms',
@@ -86,30 +92,91 @@ export function animationPlan(anim, { speed = '', loop = '', frames = '' } = {},
  * `background`, `quality`, `colours` and `dither` as for convertImage, on every frame; `animate`: animationPlan's
  * options. onBytes(n) reports progress, as a share of the file per frame.
  */
-export async function convertAnimation(blob, { type = 'apng', width: rw, height: rh, background = '', quality = QUALITY, colours, dither, animate = {} } = {}, onBytes = () => {}) {
-  if (!WRITERS[type]) throw new Error(`can't write an animated ${type}`);
-  if (type === 'webp' && !(await canWrite('image/webp'))) throw new Error("this browser can't write WebP");
+export async function convertAnimation(blob, { type = 'apng', animate = {}, ...options } = {}, onBytes = () => {}) {
   const anim = await readFrames(blob);
   if (anim.kind !== 'animation') throw new Error(`a ${anim.label} isn't an animation`);
   const plan = animationPlan(anim, animate, type);
-  const [width, height] = resizedSize(anim.width, anim.height, { width: rw, height: rh });
+  let reported = 0;
+  return encode(type, anim, { ...options, ...plan }, async function* () {
+    for await (const { index, canvas } of frameCanvases(anim, plan.to + 1)) yield index >= plan.from ? canvas : null;
+  }, (share) => {
+    const upTo = Math.floor(blob.size * share / (plan.to + 1));
+    onBytes(upTo - reported);
+    reported = upTo;
+  });
+}
+
+/** What `count` images make: { delays (ms), plays (0: forever), text ('0.5 s (100 ms each), loops forever') }. */
+export function imagesPlan(count, { delay = 100, loop = 0 } = {}, type = '') {
+  const wanted = Array(count).fill(Number(delay) || 100);
+  const delays = type === 'gif' ? gifDelays(wanted) : wanted;
+  const plays = Number(loop) || 0;
+  const text = [`${seconds(delays)} (${wanted[0]} ms each)`, loopText({ frames: delays, format: 'png', loop: plays }),
+    delays.some((d, i) => d !== wanted[i]) && 'delays rounded to 10 ms'].filter(Boolean).join(', ');
+  return { delays, plays, text };
+}
+
+/**
+ * Image files as one animation, a frame each, in the order given. `canvas`:
+ * [width, height], big enough for all; a smaller image is centred on it, on
+ * nothing unless there's a `background`. `delay` (ms) and `loop` (plays, 0:
+ * forever); the rest as for convertAnimation. onBytes(n) as each file is done.
+ */
+export async function animateImages(files, { type = 'gif', canvas: [width, height], delay, loop, ...options }, onBytes = () => {}) {
+  if (files.length > MAX_FRAMES) throw new Error(`too many images: ${files.length} (at most ${MAX_FRAMES})`);
+  const ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error(`can't make a ${width} × ${height} canvas (out of memory?)`);
+  const ends = [0]; // bytes up to and including each file
+  for (const f of files) ends.push(ends[ends.length - 1] + f.size);
+  let reported = 0;
+  return encode(type, { width, height }, { ...options, ...imagesPlan(files.length, { delay, loop }, type) }, async function* () {
+    for (const file of files) {
+      let bitmap;
+      try {
+        bitmap = await loadBitmap(file);
+      } catch (e) {
+        throw new Error(`${file.name}: ${e.message}`);
+      }
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(bitmap, Math.floor((width - bitmap.width) / 2), Math.floor((height - bitmap.height) / 2));
+      bitmap.close();
+      yield ctx.canvas;
+    }
+  }, (share) => {
+    const k = Math.floor(share);
+    const upTo = Math.floor(ends[k] + (share - k) * ((files[k]?.size) || 0));
+    onBytes(upTo - reported);
+    reported = upTo;
+  });
+}
+
+/**
+ * An animation of what `frames()` yields: canvases the size of `source`, each
+ * shown until the next is asked for (null: one that isn't kept). Resized and
+ * laid over the background here. `frames` is called once for each time the
+ * writer goes over them. onFrame(n): n frames' worth of the work is done.
+ */
+async function encode(type, source, { width: rw, height: rh, background = '', quality = QUALITY, colours, dither, delays, plays }, frames, onFrame) {
+  if (!WRITERS[type]) throw new Error(`can't write an animated ${type}`);
+  if (type === 'webp' && !(await canWrite('image/webp'))) throw new Error("this browser can't write WebP");
+  const [width, height] = resizedSize(source.width, source.height, { width: rw, height: rh });
   const big = tooBig(width, height) || (type === 'webp' && webpTooBig(width, height));
   if (big) throw new Error(big);
-  const resize = width !== anim.width || height !== anim.height;
+  const resize = width !== source.width || height !== source.height;
   const fill = background && `rgb(${colourRgb(background).join(',')})`;
-  let ctx = null; // the frame as it's written, when that isn't the combined frame itself
+  let ctx = null; // the frame as it's written, when that isn't the source canvas itself
   if (resize || fill) {
     ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error(`can't make a ${width} × ${height} canvas (out of memory?)`);
   }
-  const writer = WRITERS[type](width, height, { count: plan.delays.length, plays: plan.plays, quality, colours, dither });
+  const writer = WRITERS[type](width, height, { count: delays.length, plays, quality, colours, dither });
   // A writer with look() sees every frame once before the first add().
   const passes = writer.look ? [writer.look, writer.add] : [writer.add];
-  const steps = passes.length * (plan.to + 1);
-  let step = 0, reported = 0;
+  let step = 0;
   for (const use of passes) {
-    for await (const { index, canvas } of frameCanvases(anim, plan.to + 1)) {
-      if (index >= plan.from) {
+    let kept = 0;
+    for await (const canvas of frames()) {
+      if (canvas) {
         let c = canvas;
         if (ctx) {
           ctx.clearRect(0, 0, width, height);
@@ -121,11 +188,9 @@ export async function convertAnimation(blob, { type = 'apng', width: rw, height:
           c = ctx.canvas;
         }
         const px = c.getContext('2d').getImageData(0, 0, width, height).data;
-        await use(px, plan.delays[index - plan.from], c);
+        await use(px, delays[kept++], c);
       }
-      const upTo = Math.floor(blob.size * ++step / steps);
-      onBytes(upTo - reported);
-      reported = upTo;
+      onFrame(++step / passes.length);
     }
   }
   return writer.finish();

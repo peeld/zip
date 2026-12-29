@@ -83,6 +83,7 @@ loading the op. The ops with options:
 |---|---|
 | `convert` | `[to]`, `-q <1-100>`, `-w` / `-h <px\|%>`, `-b <colour>`, `-c <2-256>`, `--no-dither`, `-f <n\|last\|2-4\|layer>`, `--speed <x>`, `--loop <n>` (0: forever) |
 | `frames` | `--raw` (each frame as stored, not combined) |
+| `animate` | `[to]`, `-n <name>`, `-d <ms>` (each image), `--loop <n>` (0: forever), and `convert`'s `-q`, `-w`, `-h`, `-b`, `-c`, `--no-dither` |
 | `encode` / `decode` | `[format]` |
 | `zip` | `[name]`, `--compress` / `-0` (store) |
 | `tar` | `[name]`, `-z` / `--no-gzip`, `-H` / `--format pax\|ustar\|gnu` |

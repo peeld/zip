@@ -21,7 +21,9 @@ animated GIF / APNG / WebP, TIFF pages, ICO sizes, OpenRaster and Photoshop
 layers. `convert` keeps every frame of an animation as APNG
 ([../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)), WebP
 ([../done/2026-12-29-animated-webp.md](../done/2026-12-29-animated-webp.md)) or GIF
-([../done/2026-12-29-animated-gif.md](../done/2026-12-29-animated-gif.md)).
+([../done/2026-12-29-animated-gif.md](../done/2026-12-29-animated-gif.md)), and
+`animate` makes one from separate images
+([../done/2026-12-29-animate.md](../done/2026-12-29-animate.md)).
 See "Order" below for what's left.
 
 The rule it relies on was relaxed for it: images (SVG included) may be
@@ -346,7 +348,10 @@ poster.psd → poster.png  merged image · 12 layers not kept
 - `inspect` / `imageNotes` grow: frame count, duration, loop count; layer
   count; "merged image only" for PSD / ORA / KRA.
 
-### `animate` op (the reverse; name open)
+### `animate` op (the reverse)
+
+**Built** ([../done/2026-12-29-animate.md](../done/2026-12-29-animate.md)): images
+on the list, not in an archive; centred on a canvas that holds them all. The plan was:
 
 A `pack.js` op: drop images (or an archive's images: decide), ordered by
 name, out comes one GIF / APNG / WebP. Takes `--delay` (default 100 ms),
@@ -459,8 +464,9 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
 5. Animated output: ~~APNG, `--speed` / `--loop`, `-f` ranges~~ (done:
    [../done/2026-12-29-apng.md](../done/2026-12-29-apng.md)), ~~WebP~~ (done:
    [../done/2026-12-29-animated-webp.md](../done/2026-12-29-animated-webp.md)),
-   ~~GIF~~ (done: [../done/2026-12-29-animated-gif.md](../done/2026-12-29-animated-gif.md));
-   then `animate`.
+   ~~GIF~~ (done: [../done/2026-12-29-animated-gif.md](../done/2026-12-29-animated-gif.md)),
+   ~~`animate`~~ (done: [../done/2026-12-29-animate.md](../done/2026-12-29-animate.md)).
+   Step 5 is done.
 6. Saved contact sheet (`frames --sheet`, `sheet`).
 7. Not planned: combining XCF layers ourselves; video out (GIF to MP4 /
    WebM through `VideoEncoder` / `MediaRecorder`); an editor (layer
@@ -492,7 +498,7 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
 
 ## Open questions
 
-- Phase 7 names: `frames` (aliases `layers`, `pages`) and `animate`, or
+- Phase 7 names: `frames` (aliases `layers`, `pages`) and `animate` are built; or
   `un…`-style names to match the archive commands? `sheet` or `montage`?
 - ~~Phase 7 `open` routing~~: layered files (PSD / ORA) to `frames`, animated
   files to `convert`, each with the other offered; KRA to `convert`.

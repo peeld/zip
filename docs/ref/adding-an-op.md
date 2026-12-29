@@ -58,12 +58,12 @@ public/
     tiff.js                       readTiff, tiffInfo, writeTiff, isTiff (TIFF / BigTIFF; loaded by image.js only for a TIFF)
     ccitt.js                      ccitt (fax G3 / G4 / RLE decoding, for tiff.js)
     psd.js                        readPsd, psdInfo (a Photoshop file's merged image; loaded by image.js only for one)
-    animate.js                    convertAnimation, animationPlan (every frame of an animation, as an APNG, WebP or GIF)
+    animate.js                    convertAnimation, animationPlan (every frame of an animation, as an APNG, WebP or GIF), animateImages, imagesPlan (separate images as one)
     frames.js                     readFrames, framePngs, duration, loopText (the frames of a GIF / APNG / WebP, combined on a canvas)
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ frames/   one op.js each
+    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ frames/ animate/   one op.js each
 ```
 
 Rules:
@@ -165,6 +165,9 @@ Rules:
    checkbox the bool option `option.name` (`tar backup --no-gzip`). Any other
    options (`tar -H ustar`) have no field in the panel: they reach `make` as
    `options`, and `note(options)` can add a word to the "Created" line. See `ops/tar/op.js`.
+   `choice` adds a select for a format, `inspect(files)` looks at the list when
+   it changes, and `describe(found, options)` says what will be made, or the
+   `error` that stops it. See `ops/animate/op.js`.
 
    **Results go on the right.** An op that makes files lists them with
    `core/products.js` (`made.add(name, blob, { mime })`) rather than saving

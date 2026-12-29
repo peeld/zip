@@ -2369,6 +2369,8 @@ async function run() {
       && both('a.psd', 'psd', 'layers') === 'frames,convert' && both('a.kra', 'kra', null) === 'convert' && both('a.zip', 'zip', null) === 'unzip'
       && both('a.txt', null, null) === '' && both('icon.dat', null, 'sizes') === 'frames',
       'openersFor: layers open in frames, then convert; an animation, pages or sizes in convert, then frames');
+    check(pickOp(OPS, [f('a.png'), f('a.txt')], 'animate', ['png', null])?.id === 'animate' && pickOp(OPS, [f('a.png'), f('b.png')], null, ['png', 'png'])?.id === 'zip'
+      && opener('a.png', 'png') === 'convert', 'pickOp: animate takes a mixed list, but only while running');
     check(pickOp(OPS, [f('a.txt')], 'open')?.id === 'open' && pickOp(OPS, [f('a.txt')])?.id === 'zip' && pickOp(OPS, [f('a.txt'), f('b')], 'file')?.id === 'file',
       'pickOp: open and file take files only while running');
 
@@ -2787,6 +2789,63 @@ async function run() {
         }
         check(cutMiddle('IMG_20231224_183012.jpg', 17) === 'IMG_20…183012.jpg' && cutMiddle('a.png', 17) === 'a.png'
           && isImageName('x/Y.JPEG') && isImageName('a.svg') && isImageName('art.KRA') && isImageName('a.psd') && isImageName('big.psb') && !isImageName('a.svgz') && !isImageName('a.txt'), 'grid: cutMiddle, isImageName');
+      }
+      if (op.id === 'animate' && manifest.images) {
+        const { readFrames, framePngs } = await import('../public/lib/frames.js');
+        const says = () => root.querySelector('.muted').textContent;
+        const go = root.querySelector('button.primary');
+        const nameBox = root.querySelector('input:not([type])');
+        const src = async (n, path = n) => ({ path, file: new File([await fx2(`img/${n}`)], path.split('/').pop()) });
+        const create = async (upload) => {
+          const old = new Set(api.products.items.map((p) => p.blob));
+          const made = () => api.products.items.find((p) => !old.has(p.blob));
+          go.click();
+          for (let i = 0; i < 100 && !made(); i++) await sleep(100);
+          if (!made()) { check(false, `animate op: nothing made for ${upload} (${root.textContent.slice(0, 200)})`); return null; }
+          await post(`/upload/frames-out/${upload}`, made().blob);
+          return { name: made().name, blob: made().blob, anim: await readFrames(made().blob) };
+        };
+        const told = (m) => m && `${m.name} ${m.blob.type} ${m.anim.label} ${m.anim.frames.length} loop ${m.anim.loop} delays ${m.anim.frames.map((f) => f.delay)}`;
+        // The frames of an animation, unpacked and packed again. Names that sort wrongly as text, and given in the wrong order.
+        const names = ['f-1.png', 'f-2.png', 'f-3.png', 'f-10.png', 'f-20.png'];
+        const pngs = [];
+        for await (const { index, blob } of framePngs(await readFrames(await fx2('img/frames.gif'))).all()) pngs.push({ path: names[index], file: new File([blob], names[index]) });
+        const text = { path: 'notes.txt', file: new File(['hello'], 'notes.txt') };
+        await api.setFiles([pngs[3], pngs[0], text, pngs[4], pngs[2], pngs[1]]);
+        check(says() === '5 images in name order, f-1.png to f-20.png; 64 × 48; 0.5 s (100 ms each), loops forever; left out: notes.txt' && !go.disabled && nameBox.value === 'animation.gif',
+          `animate op: what it will make (${says()} | ${nameBox.value})`);
+        const g = await create('gif-animate.gif');
+        check(told(g) === 'animation.gif image/gif GIF 5 loop 0 delays 100,100,100,100,100', `animate op: a GIF (${told(g)})`);
+        const pick = root.querySelector('select');
+        pick.value = 'webp';
+        pick.dispatchEvent(new Event('change'));
+        check(nameBox.value === 'animation.webp' && api.getOptions().to === 'webp' && api.getOptions().name === '', `animate op: the format select renames it (${nameBox.value})`);
+        api.setOptions({ delay: 85, loop: 3, name: 'dance' });
+        const w = await create('webp-animate.webp');
+        check(told(w) === 'dance.webp image/webp WebP 5 loop 3 delays 85,85,85,85,85', `animate op: --delay, --loop and a name (${told(w)})`);
+        api.setOptions({ to: 'gif' });
+        check(says().includes('0.4 s (85 ms each), plays 3 times, delays rounded to 10 ms') && nameBox.value === 'dance.gif', `animate op: a GIF's delays are rounded (${says()})`);
+        api.setOptions({ to: 'apng', loop: 0, delay: 40, width: '50%' });
+        check(says().includes('; 32 × 24; ') && nameBox.value === 'dance.png', `animate op: -w (${says()})`);
+        await create('apng-animate-small.png');
+        // Different sizes, centred; other formats, an EXIF rotation, an animation's first frame; what can't be read is named.
+        api.setOptions({ width: '', delay: 100, name: '', background: '' });
+        const broken = { path: 'x/broken.png', file: new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, ...new Array(40).fill(0)])], 'broken.png') };
+        const svg = { path: 'logo.svg', file: new File(['<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'], 'logo.svg') };
+        await api.setFiles([await src('opaque.png', 'x/1.png'), await src('rotated.jpg', 'x/2.jpg'), await src('alpha.qoi', 'x/3.qoi'), await src('frames.gif', 'x/4.gif'), broken, svg]);
+        check(says().includes('4 images in name order, x/1.png to x/4.gif; 64 × 48 (the images differ in size: smaller ones are centred)') && says().includes('only the first frame of x/4.gif')
+          && says().includes('left out: logo.svg (an SVG: convert it to PNG first), x/broken.png'), `animate op: images of different sizes (${says()})`);
+        const m = await create('animate-mixed.png');
+        check(m?.anim.frames.length === 4 && m.anim.width === 64 && m.anim.height === 48, `animate op: mixed images (${told(m)})`);
+        api.setOptions({ background: '#ff0000' });
+        await create('animate-mixed-red.png');
+        await api.setFiles([pngs[0], text]);
+        check(go.disabled && says() === 'needs two images or more, has 1; left out: notes.txt', `animate op: one image isn't enough (${says()})`);
+        const slow = api.setFiles(pngs), fast = api.setFiles(pngs.slice(0, 2));
+        await Promise.all([slow, fast]);
+        check(says().startsWith('2 images'), `animate op: the latest list wins (${says()})`);
+        await api.setFiles([]);
+        check(go.disabled && says().startsWith('no files yet'), 'animate op: an empty list');
       }
       if (op.id === 'frames' && manifest.images) {
         document.body.append(root);

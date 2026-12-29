@@ -11,7 +11,13 @@
 //     save: (option) => ({ mime }),      // the download's content type
 //     make: (items, { option, options, onProgress }) => Blob or ReadableStream,
 //     note: (options) => 'ustar',        // optional: said after the size in "Created …"
+//     defaultName: 'archive',            // the name box's own name
+//     choice: { option: 'to', label: 'As', options: [[value, text], …] },  // optional: a select that sets a registry option (the first is the default)
+//     inspect: async (sources) => found, // optional: looks at the files when the list changes; make() gets it as `found`
+//     describe: (found, options) => ({ text } or { error }),  // with inspect: the line above the name; an error stops [ Create ]
 //   });
+//
+// fixName, save and note get the registry options too, as their last argument.
 //
 // items are [{ name, file }] with `/`-separated paths. onProgress(done, total).
 //
@@ -26,23 +32,35 @@ import { el, button, row, fmtBytes, task } from './ui.js';
 import { streamToBlob } from './streams.js';
 import { products } from './products.js';
 
-export function packOp({ verb, option, fixName, save, make, note }) {
+export function packOp({ verb, option, fixName: named, save, make, note, defaultName = 'archive', choice, inspect, describe }) {
   return function mount(root, { options = {}, openOptions } = {}) {
     let sources = []; // [{ path, file }]
     let busy = false;
+    let found = null, looking = 0; // what inspect() said of `sources` (null: not yet), and which look is the latest
     const extra = { ...options }; // every option; name and option.name are read from the fields
+    if (choice) extra[choice.option] ??= choice.options[0][0];
+    const fixName = (name, on) => named(name, on, extra);
     const t = task();
     const summary = el('div', { className: 'muted' });
     const opt = el('input', { type: 'checkbox', checked: option && options[option.name] != null ? !!options[option.name] : !!option?.checked });
-    const nameInput = el('input', { value: fixName(options.name || 'archive', opt.checked), spellcheck: false });
+    const nameInput = el('input', { value: fixName(options.name || defaultName, opt.checked), spellcheck: false });
     opt.onchange = () => { nameInput.value = fixName(nameInput.value, opt.checked); };
+    const pick = choice && el('select', {}, ...choice.options.map(([value, text]) => el('option', { value }, text)));
+    if (pick) {
+      pick.value = extra[choice.option];
+      pick.onchange = () => {
+        extra[choice.option] = pick.value;
+        nameInput.value = fixName(nameInput.value, opt.checked);
+        render();
+      };
+    }
     const go = button(verb, create, { primary: true, disabled: true });
     const made = products();
     const optionsBtn = openOptions && button('options', () => openOptions(), { link: true });
 
     root.append(
       summary,
-      row(el('label', {}, 'Name ', nameInput), ...(option ? [el('label', {}, opt, ` ${option.label}`)] : []), go, optionsBtn),
+      row(...(pick ? [el('label', {}, `${choice.label} `, pick)] : []), el('label', {}, 'Name ', nameInput), ...(option ? [el('label', {}, opt, ` ${option.label}`)] : []), go, optionsBtn),
       t.el,
       made.el,
     );
@@ -52,30 +70,50 @@ export function packOp({ verb, option, fixName, save, make, note }) {
       /** { name, [option.name] }: name is '' while the box has the default name. */
       getOptions() {
         const name = nameInput.value.trim();
-        return { ...extra, name: name === fixName('archive', opt.checked) ? '' : name, ...(option ? { [option.name]: opt.checked } : {}) };
+        return { ...extra, name: name === fixName(defaultName, opt.checked) ? '' : name, ...(option ? { [option.name]: opt.checked } : {}) };
       },
       setOptions(values) {
         Object.assign(extra, values);
+        if (pick && values[choice.option] != null) pick.value = values[choice.option];
         if (option && values[option.name] != null) opt.checked = !!values[option.name];
-        const name = values.name != null ? values.name || 'archive' : nameInput.value;
+        const name = values.name != null ? values.name || defaultName : nameInput.value;
         nameInput.value = fixName(name, opt.checked);
+        render();
       },
       /** Replace the files to pack (the shell sends the whole list on the left). */
       setFiles(files) {
         sources = [...files];
-        render();
+        return look();
       },
       /** Add files to pack (same path replaces). */
       addFiles(files) {
         const byPath = new Map(sources.map((f) => [f.path, f]));
         for (const f of files) byPath.set(f.path, f);
         sources = [...byPath.values()];
-        render();
+        return look();
       },
       products: made,
     };
 
+    /** The list changed: inspect it (the latest list wins), then show what was found. */
+    async function look() {
+      const mine = ++looking;
+      found = null;
+      render();
+      if (!inspect || !sources.length) return;
+      const f = await inspect(sources);
+      if (mine !== looking) return;
+      found = f;
+      render();
+    }
+
     function render() {
+      if (inspect && sources.length) {
+        const { text, error } = found ? describe(found, extra) : { text: 'looking at the files…' };
+        summary.textContent = error || text;
+        go.disabled = busy || !found || !!error;
+        return;
+      }
       const total = sources.reduce((n, f) => n + f.file.size, 0);
       summary.textContent = sources.length
         ? `packs the ${sources.length} file${sources.length === 1 ? '' : 's'} on the list (${fmtBytes(total)})`
@@ -92,9 +130,9 @@ export function packOp({ verb, option, fixName, save, make, note }) {
       t.status('Creating…');
       try {
         const items = sources.map(({ path, file }) => ({ name: path, file }));
-        const data = await make(items, { option: on, options: { ...extra }, onProgress: (done, total) => t.progress(done, total) });
+        const data = await make(items, { option: on, options: { ...extra }, found, onProgress: (done, total) => t.progress(done, total) });
         const blob = data instanceof Blob ? data : await streamToBlob(data);
-        made.add(name, blob, save(on));
+        made.add(name, blob, save(on, extra));
         const said = note?.(extra);
         t.status(`Created ${name} (${fmtBytes(blob.size)}${said ? `, ${said}` : ''})`);
       } catch (e) {

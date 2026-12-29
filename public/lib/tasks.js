@@ -37,6 +37,8 @@ export const TASKS = {
     onBytes(blob.size); // decoding has no progress to report: all at once
     return out.stream();
   },
+  /** Images as one animation; args { files, canvas, type, delay, loop, … } for lib/animate.js animateImages (`blob`: all of them, for progress). */
+  animate: async (blob, { files, ...args }, onBytes) => (await (await import('./animate.js')).animateImages(files, args, onBytes)).stream(),
   /** A small PNG of an image, for a contact sheet tile; args { size, maxPixels } for lib/image.js thumbnail. */
   thumb: async (blob, args, onBytes) => {
     const out = await (await import('./image.js')).thumbnail(blob, args || {});

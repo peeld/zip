@@ -2707,7 +2707,11 @@ def verify_animated(work: Path, results: list):
             ("gif-frames.png.gif", "frames.png", range(5), [100, 50, 30, 200, 70], 0, None, 10),
             ("gif-frames.webp.gif", "frames.webp", range(5), [100, 50, 30, 200, 70], 1, None, 10),
             ("gif-interlaced.gif.gif", "interlaced.gif", range(3), [120] * 3, None, None, 0),
-            ("gif-flat.png.gif", "flat.png", range(4), [40] * 4, 0, None, 0)]
+            ("gif-flat.png.gif", "flat.png", range(4), [40] * 4, 0, None, 0),
+            # animate: the same frames, unpacked to PNGs and packed again.
+            ("gif-animate.gif", "frames.gif", range(5), [100] * 5, 0, None, 0),
+            ("webp-animate.webp", "frames.gif", range(5), [85] * 5, 3, None, 10),
+            ("apng-animate-small.png", "frames.gif", range(5), [40] * 5, 0, lambda im: im.resize((32, 24), Image.BOX), 12)]
     for up, name, keep, delays, loop, change, tol in jobs:
         if not (out / up).exists():
             check(False, f"convert to an animation: {up} was not uploaded")
@@ -2729,6 +2733,22 @@ def verify_animated(work: Path, results: list):
             worst = max(worst, sum(diffs) / len(diffs) if tol else max(diffs))
         check(im.format == {".webp": "WEBP", ".png": "PNG", ".gif": "GIF"}[up[up.rindex("."):]] and ok and worst <= tol and times == delays and im.info.get("loop") == loop,
               f"convert to an animation: {up}: {len(got)} frames of {name} (sizes and alpha: {ok}, colour off by {round(worst, 1)}, delays {times}, loop {im.info.get('loop')})")
+    # animate: images of different sizes, each centred on a 64 x 48 canvas.
+    parts = [Image.open(src / "opaque.png"), ImageOps.exif_transpose(Image.open(src / "rotated.jpg")), alpha_pattern(40, 24),
+             next(ImageSequence.Iterator(Image.open(src / "frames.gif")))]
+    for up, back in (("animate-mixed.png", (0, 0, 0, 0)), ("animate-mixed-red.png", (255, 0, 0, 255))):
+        if not (out / up).exists():
+            check(False, f"animate: {up} was not uploaded")
+            continue
+        got = [f.convert("RGBA") for f in ImageSequence.Iterator(Image.open(out / up))]
+        off = []
+        for g, p in zip(got, parts):
+            want = Image.new("RGBA", (64, 48), back)
+            p = p.convert("RGBA")
+            want.alpha_composite(p, ((64 - p.width) // 2, (48 - p.height) // 2))
+            pairs = list(zip(g.getdata(), want.getdata()))
+            off.append((max(abs(a[3] - b[3]) for a, b in pairs), max(abs(u - v) for a, b in pairs if b[3] > 50 for u, v in zip(a[:3], b[:3]))))
+        check(len(got) == 4 and all(a <= 1 and c <= 6 for a, c in off), f"animate: {up}: each image centred (alpha, colour off by: {off})")
     for up in ("apng-one.png", "apng-still.png"):
         p = out / up
         check(p.exists() and not getattr(Image.open(p), "is_animated", False), f"convert apng: {up} is a plain PNG")

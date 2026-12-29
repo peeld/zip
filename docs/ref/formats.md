@@ -1048,6 +1048,11 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   The loop count is the repeats, so plays − 1, and no `NETSCAPE2.0` for one play.
   Pillow keeps an RGB canvas, with no holes later on, if the first frame has no
   transparent colour, so it gets one when any frame has clear pixels.
+- **Separate images as one animation** (`animateImages`, for `animate`): each
+  file is decoded as `convert` would (`loadBitmap` in `lib/image.js`), drawn in
+  the middle of a canvas that holds the largest width and height, and goes
+  through the same `encode` as an animation's frames. The files go to the worker
+  in the task's args; its blob is all of them joined, only for the progress.
 - **Memory:** the file is read whole once, to find the frames. After that,
   one canvas, the saved rectangle, and the PNG being handed on. At most
   `MAX_FRAMES` (10 000) frames; the canvas within `tooBig` (lib/image.js).

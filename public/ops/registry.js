@@ -43,6 +43,16 @@ const textFormat = (help, remember = true) => ({ name: 'format', positional: tru
 const archiveName = { name: 'name', positional: true, type: 'text', placeholder: 'archive', remember: false, help: "the archive's name (the extension is added)" };
 const gzipOption = (on, ext) => ({ name: 'gzip', short: 'z', type: 'bool', default: on, help: `gzip it (${ext})` });
 
+// How a picture is written: convert and animate.
+const PICTURE = [
+  { name: 'quality', short: 'q', type: 'int', min: 1, max: 100, default: 90, help: 'JPEG / WebP quality' },
+  { name: 'width', short: 'w', type: 'size', remember: false, help: 'resize: pixels or %' },
+  { name: 'height', short: 'h', type: 'size', remember: false, help: 'resize: pixels or % (with width: fit inside both)' },
+  { name: 'background', short: 'b', type: 'colour', placeholder: 'white', help: 'fill transparency with this colour (JPEG / BMP / PPM: white if not set)' },
+  { name: 'colours', short: 'c', type: 'int', min: 2, max: 256, default: 256, help: 'GIF: the most colours in the palette' },
+  { name: 'dither', type: 'bool', default: true, help: 'GIF: dither when colours are reduced (--no-dither: nearest colour)' },
+];
+
 // `group` is the heading the op is listed under in `help` (GROUPS gives the
 // heading order); `help <group>` lists just that group.
 export const GROUPS = { general: 'any file', archive: 'archives', compress: 'compression', encode: 'encoding', image: 'images', check: 'checksums' };
@@ -149,12 +159,7 @@ export const OPS = [
       { name: 'to', positional: true, type: 'choice', default: 'png', help: 'the format to write',
         values: [['png', 'PNG'], ['apng', 'APNG'], ['jpeg', 'JPEG'], ['webp', 'WebP'], ['gif', 'GIF'], ['ico', 'ICO'], ['bmp', 'BMP'], ['tiff', 'TIFF'], ['tga', 'TGA'], ['qoi', 'QOI'], ['ppm', 'PPM']],
         aliases: { jpg: 'jpeg', jpe: 'jpeg', jfif: 'jpeg', pnm: 'ppm', tif: 'tiff' } },
-      { name: 'quality', short: 'q', type: 'int', min: 1, max: 100, default: 90, help: 'JPEG / WebP quality' },
-      { name: 'width', short: 'w', type: 'size', remember: false, help: 'resize: pixels or %' },
-      { name: 'height', short: 'h', type: 'size', remember: false, help: 'resize: pixels or % (with width: fit inside both)' },
-      { name: 'background', short: 'b', type: 'colour', placeholder: 'white', help: 'fill transparency with this colour (JPEG / BMP / PPM: white if not set)' },
-      { name: 'colours', short: 'c', type: 'int', min: 2, max: 256, default: 256, help: 'GIF: the most colours in the palette' },
-      { name: 'dither', type: 'bool', default: true, help: 'GIF: dither when colours are reduced (--no-dither: nearest colour)' },
+      ...PICTURE,
       { name: 'frame', short: 'f', type: 'text', what: 'n|last|2-4|layer', remember: false, help: 'the frame of an animation, page of a TIFF, image of an ICO or layer of an OpenRaster / Photoshop file to keep (1 is the first, or the bottom layer; a layer by name too); 2-4: those frames (APNG / WebP / GIF)' },
       { name: 'speed', type: 'text', what: 'x', placeholder: '1', remember: false, help: 'APNG / WebP / GIF: play faster (2) or slower (0.5)' },
       { name: 'loop', type: 'int', min: 0, max: 65535, placeholder: 'as it is', remember: false, help: 'APNG / WebP / GIF: how many times it plays (0: forever)' },
@@ -167,6 +172,16 @@ export const OPS = [
       several: { layers: 'first', frames: 'also', pages: 'also', sizes: 'also' } },
     aliases: { pages: '', layers: '' },
     options: [{ name: 'raw', type: 'bool', default: false, help: "each frame as stored (its own rectangle), not combined with the ones before; each layer its own size" }] },
+  // Takes any files, only while running, and leaves out what isn't an image: a folder with something else in it still works.
+  { id: 'animate', group: 'image', title: 'Make an animation from images', description: 'Pack images into one animated GIF, WebP or APNG, in name order.',
+    input: { multiple: true, folders: true },
+    options: [
+      { name: 'to', positional: true, type: 'choice', default: 'gif', help: 'the format to write', values: [['gif', 'GIF'], ['webp', 'WebP'], ['apng', 'APNG']] },
+      { name: 'name', short: 'n', type: 'text', placeholder: 'animation', remember: false, help: "the file's name (the extension is added)" },
+      { name: 'delay', short: 'd', type: 'int', min: 20, max: 600000, default: 100, help: 'how long each image shows, in ms' },
+      { name: 'loop', type: 'int', min: 0, max: 65535, default: 0, help: 'how many times it plays (0: forever)' },
+      ...PICTURE,
+    ] },
   // Takes any files while running. A checksum list dropped with them
   // (SHA256SUMS, *.md5, *.sfv, …) is read as the list to check against.
   { id: 'hash', group: 'check', title: 'Checksums', description: 'Hash files (SHA-256, MD5, …) and check them against a hash or a SHA256SUMS list.',
