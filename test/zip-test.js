@@ -24,6 +24,8 @@ import { unzstd, zstdInfo, unzstdName, isZstd, xxh64 } from '../public/lib/zstd.
 import { unlz4, lz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block } from '../public/lib/lz4.js';
 import { uncompress, uncompressName, compressBits } from '../public/lib/compress.js';
 import { unlzop, lzopInfo, unlzopName } from '../public/lib/lzop.js';
+import { readXar, xarFile } from '../public/lib/xar.js';
+import { unpbzx } from '../public/lib/pbzx.js';
 import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/lib/lzip.js';
 import { compression } from '../public/lib/decompress.js';
 import { read7z, open7zEntry, sevenZipWalk, is7z } from '../public/lib/7z.js';
@@ -765,6 +767,90 @@ async function run() {
     const d = [await what('real.lzo'), await what('multi.lzo'), await what('python.tar.lzo'), await what('cut.lzo')];
     check(d.join(' | ') === 'lzop compressed data, LZO1X-999, was "hello.txt", 50 bytes uncompressed | lzop compressed data, LZO1X-1, 3 files, 18 bytes uncompressed | tar archive, lzop-compressed | lzop compressed data',
       `describeFile: lzop (${d.join(' | ')})`);
+  }
+
+  // 6l5. xar (lib/xar.js) and pbzx (lib/pbzx.js): real files, and ones built by xar_file / pbzx_file in run_tests.py.
+  {
+    const read = async (s) => bytes(await streamToBlob(s));
+    const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+    for (const x of manifest.xars) {
+      const blob = await fx2(x.file);
+      const bad = [];
+      let r = null;
+      try {
+        r = await readXar(blob);
+        const files = r.entries.filter((e) => e.data);
+        if (files.map((e) => e.name).sort().join('|') !== Object.keys(x.files).sort().join('|')) bad.push(`names: ${files.map((e) => e.name)}`);
+        for (const e of files) {
+          if (x.files[e.name] && !same(await read(xarFile(blob, e.data)), await bytes(await fx2(x.files[e.name])))) bad.push(e.name);
+        }
+        const others = Object.fromEntries(r.entries.filter((e) => e.link || e.special).map((e) => [e.name, e.link || e.special]));
+        if (Object.keys(others).length !== Object.keys(x.others).length || Object.entries(x.others).some(([n, v]) => others[n] !== v)) bad.push(JSON.stringify(others));
+      } catch (e) { bad.push(e.message); }
+      check(!bad.length && r.checksum === x.checksum && !r.missing, `readXar: ${x.file}: ${Object.keys(x.files).length} files match, ${r?.checksum} checksum ${bad.join(', ')}`);
+    }
+    const s1 = await fx2('sha1.xar');
+    const r1 = await readXar(s1);
+    const nested = r1.entries.find((e) => e.name === 'dir/sub/nested.csv');
+    check(r1.entries.filter((e) => e.dir).map((e) => e.name).join() === 'dir,dir/sub' && nested.mtime.toISOString() === '2024-05-06T12:53:20.000Z' && nested.mode === 0o644
+      && r1.created.toISOString() === '2024-05-06T12:53:20.000Z' && r1.encodings.join() === 'gzip,bzip2' && !r1.signed && !r1.pkg, 'readXar: folders, times, modes, compression');
+    check(same(await read(offload('xar', s1, nested.data, { size: nested.size })), await bytes(await fx2('src/dir/sub/nested.csv'))), 'xarFile: through the worker task');
+    const start = await readStart(xarFile(s1, r1.entries.find((e) => e.name === 'hello.txt').data), 100);
+    check(start.bytes.length === 100 && !start.done, 'xarFile: readStart stops early');
+    const pkg = await readXar(await fx2('hello.pkg'));
+    check(pkg.pkg && pkg.signed && !pkg.xip, 'readXar: a signed installer package');
+    // A download that stopped: what's there is listed, and the rest says why it can't be read.
+    const cutPkg = await fx2('cut.pkg');
+    const cut = await readXar(cutPkg);
+    check(cut.missing === 1 && cut.entries.length === pkg.entries.length
+      && await err(async () => read(xarFile(cutPkg, cut.entries.find((e) => e.name.endsWith('Payload')).data))) === 'xar archive is cut off'
+      && same(await read(xarFile(cutPkg, cut.entries[0].data)), await bytes(await fx2('xar-dist.txt'))), `readXar: cut off in the data (${cut.missing} missing)`);
+    const wrong = {
+      'badtocsum.xar': "corrupt xar archive: the table of contents doesn't match its checksum", 'cuttoc.xar': 'xar archive is cut off',
+      'version.xar': "xar version 2 isn't supported (only version 1 is)", 'hugetoc.xar': 'the table of contents is too big to read (1048576 MB; the limit is 128 MB)',
+      'smalltoc.xar': 'corrupt xar archive: the table of contents: it unpacks to more than the header says', 'badtoc.xar': /^corrupt xar archive: the table of contents/,
+      'offset.xar': "corrupt xar archive: <offset> isn't a number", 'xml.xar': /^corrupt xar archive: the table of contents isn't valid XML, near character \d+$/,
+      'doctype.xar': /isn't valid XML, near character 0$/, 'deep.xar': 'corrupt xar archive: folders more than 256 deep',
+      'src/random.bin': 'not a xar archive', 'src/empty.txt': 'not a xar archive',
+    };
+    for (const [n, want] of Object.entries(wrong)) {
+      const got = await err(async () => readXar(await fx2(n)));
+      check(want instanceof RegExp ? want.test(got) : got === want, `readXar: ${n} (${got})`);
+    }
+    const wrongData = {
+      'badsum.xar': 'SHA-1 check failed: the data is corrupt', 'short.xar': 'corrupt xar archive: a file unpacks to less than its size',
+      'long.xar': 'corrupt xar archive: a file unpacks to more than its size', 'odd.xar': "packed with application/x-odd, which isn't supported",
+    };
+    for (const [n, want] of Object.entries(wrongData)) {
+      const b = await fx2(n);
+      const got = await err(async () => read(xarFile(b, (await readXar(b)).entries[0].data)));
+      check(got === want, `xarFile: ${n} (${got})`);
+    }
+    // pbzx: the cpio inside a package's Payload.
+    if (manifest.cpios.length) {
+      const want = await bytes(await fx2('newc.cpio'));
+      for (const n of ['payload.pbzx', 'chunks.pbzx', 'exact.pbzx']) {
+        const b = await fx2(n);
+        let progress = 0;
+        const got = await read(unpbzx(b, { onBytes: (k) => { progress += k; } }));
+        check(same(got, want) && progress === b.size, `unpbzx: ${n} (${b.size} -> ${got.length} bytes)`);
+      }
+      const p = await fx2('payload.pbzx');
+      const c = await readCpio(p);
+      check(c.compressed === 'pbzx' && same(await read(openCpioEntry(p, c.entries.find((e) => e.name === 'hello.txt'), { compressed: 'pbzx' })), await bytes(await fx2('src/hello.txt'))),
+        'readCpio: a pbzx payload');
+      check(await sniffFile(p) === 'cpio.pbzx' && (await describeFile(p)).text.endsWith(', pbzx-compressed'), `describeFile: ${(await describeFile(p)).text}`);
+      const m = {};
+      for (const n of ['cut', 'cutchunk', 'size', 'kind']) m[n] = await err(async () => read(unpbzx(await fx2(`${n}.pbzx`))));
+      check(m.cut === 'pbzx data is cut off' && m.size === 'corrupt pbzx data: the chunk at byte 12 has the wrong size'
+        && m.kind === "the pbzx chunk at byte 12 isn't xz, which is the only kind supported" && m.cutchunk === '', `unpbzx: damaged (${JSON.stringify(m)})`);
+    } else skip('pbzx: no cpio to put in it');
+    const types = [];
+    for (const n of ['sha1.xar', 'hello.pkg', 'src/random.bin']) types.push(await sniffFile(await fx2(n)));
+    check(types.join() === 'xar,xar,', `sniffFile: xar (${types.join()})`);
+    const d = [];
+    for (const n of ['real-two.xar', 'hello.pkg', 'badtocsum.xar']) d.push((await describeFile(await fx2(n))).text);
+    check(d.join(' | ') === 'xar archive, 2 files | macOS installer package (xar archive), 3 files, signed | xar archive', `describeFile: xar (${d.join(' | ')})`);
   }
 
   // 6l2. lzip (lib/lzip.js): members built by hand with Python's lzma, and by the lzip tool when it's installed.
@@ -2432,6 +2518,9 @@ async function run() {
     check(id([f('root.sqfs')]) === 'unsquashfs' && id([f('core.snap')]) === 'unsquashfs' && by('x.img', 'squashfs') === 'unsquashfs'
       && by('Tool-x86_64.AppImage', 'appimage') === 'unsquashfs' && by('tool', 'appimage') === 'unsquashfs' && by('x.sqfs', null) === 'unsquashfs',
       'pickOp: .sqfs / .snap / squashfs content / an AppImage -> unsquashfs');
+    check(id([f('a.xar')]) === 'unxar' && id([f('Install.pkg')]) === 'unxar' && id([f('Xcode.xip')]) === 'unxar' && by('x.dat', 'xar') === 'unxar'
+      && by('tool.pkg', 'tar.zst') === 'untar' && by('Payload', 'cpio.pbzx') === 'uncpio',
+      'pickOp: .xar / .pkg / .xip or xar content -> unxar, a .pkg that is a tar -> untar, a pbzx Payload -> uncpio');
     check(id([f('a.7z')]) === 'un7z' && id([f('A.7Z')]) === 'un7z' && by('a.dat', '7z') === 'un7z', 'pickOp: .7z or 7z content -> un7z');
     check(id([f('a.zz')]) === 'unzlib' && by('3b18e512dba79e4c8300dd08aeb37f8e728b8d', 'zlib') === 'unzlib' && id([f('a.txt')], 'zlib') === 'zlib'
       && id([f('a.zz')], 'zlib') === 'zlib', 'pickOp: .zz or zlib content -> unzlib; zlib takes anything while running');
@@ -2770,6 +2859,20 @@ async function run() {
           for (let i = 0; i < 80 && !root.textContent.includes('an AppImage'); i++) await sleep(100);
           check(root.textContent.includes('an AppImage: the image starts at byte'), 'unsquashfs op: opens the image inside an AppImage');
         }
+      }
+      if (op.id === 'unxar') {
+        await api.addFiles([{ path: 'hello.pkg', file: new File([await fx2('hello.pkg')], 'hello.pkg') }]);
+        for (let i = 0; i < 50 && !root.querySelector('tbody tr'); i++) await sleep(100);
+        const text = root.textContent;
+        check(root.querySelectorAll('tbody tr').length === 3 && text.includes('hello.pkg/Payload')
+          && text.includes("a macOS installer package, gzip-compressed, SHA-1 checksum, made 2024-05-06, signed (the signature isn't checked), save Payload and open it with uncpio"),
+          `unxar op: lists a package and says what it is (${text.slice(0, 300)})`);
+        [...root.querySelectorAll('button')].find((b) => b.textContent.includes('view')).click();
+        for (let i = 0; i < 50 && !root.textContent.includes('installer-gui-script'); i++) await sleep(100);
+        check(root.textContent.includes('installer-gui-script'), 'unxar op: views a file');
+        await api.addFiles([{ path: 'cut.pkg', file: new File([await fx2('cut.pkg')], 'cut.pkg') }]);
+        for (let i = 0; i < 50 && !root.textContent.includes('cut off'); i++) await sleep(100);
+        check(root.textContent.includes('cut off: the data of 1 file is missing'), 'unxar op: says when data is missing');
       }
       if (op.id === 'uniso') {
         const name = manifest.isos.some((x) => x.file === 'boot-udf.iso') ? 'boot-udf.iso' : 'hand.iso';

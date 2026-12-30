@@ -9,8 +9,8 @@ and a .deb's `data.tar.zst`), `bunzip2` (.bz2; also .tar.bz2 / .cpio.bz2),
 `zlib` / `unzlib` (.zz, git objects), `lz4` / `unlz4` (.lz4 frames and the kernel's legacy format; also .tar.lz4 /
 .cpio.lz4 and an lz4 initramfs), `unlzip` (.lz; also .tar.lz / .cpio.lz), `uncompress` (.Z), `unlzop` (.lzo, and an lzo initramfs), `un7z` (.7z: LZMA, LZMA2, Deflate, Deflate64, BZip2, Copy, zstd, with BCJ x86 /
 Delta). unzip also reads Deflate64 / bzip2 / LZMA / zstd / xz entries and encrypted
-zips (ZipCrypto, WinZip AES), and uncpio reads a whole initramfs and .rpm packages. Tier 1 is done. `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done, and `unsquashfs` (squashfs 4, every compressor, AppImages). Tier 2 left:
-unrar (stored only). How the built ones behave, and the decisions they settled:
+zips (ZipCrypto, WinZip AES), and uncpio reads a whole initramfs and .rpm packages. Tier 1 is done. `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done, and `unsquashfs` (squashfs 4, every compressor, AppImages), and `unxar` (.xar, macOS .pkg and .xip). Tier 2 left:
+uncab, unlha, unrar (stored only). How the built ones behave, and the decisions they settled:
 [../ref/formats.md](../ref/formats.md).
 
 The site has no build step and stays light. Small third-party libraries are
@@ -137,6 +137,7 @@ and add their content type to the registry `sniff` list (see
   header (what `git cat-file -p` shows), or a tree object listed.
 - [ ] unsquashfs: squashfs 3 (big-endian, old firmware) and xattrs aren't read; "Extract all" decodes on the page (xz images are slow there: ~15 MB/s). A `.lzo` (lzop) op could reuse `lib/lzo.js`.
 - [ ] unlzip: lzip's own recovery tricks (`lziprecover`) aren't done; a damaged member is an error.
+- [ ] unxar: open a .pkg's payload in one step (it's saved and opened with `uncpio` now); show who signed it.
 - [ ] zlib: no level option (`CompressionStream` has none).
 - [ ] unbase64: skip PEM `-----BEGIN …` / `-----END …` lines instead of
   rejecting them.
@@ -150,14 +151,14 @@ Done: all of it (zlib last).
 | Command | Format | Work | Notes |
 |---|---|---|---|
 | `unrar` (stored only) | .rar v4/v5, store method | small–med | Parse headers to **list** any RAR and extract *stored* (uncompressed) entries. A useful stepping stone, but most real RARs are compressed. |
-| `unxar` | .xar, macOS .pkg | small–med | A zlib-compressed XML table of contents, then gzip / bzip2 / plain files: all the decoders exist. A .pkg's `Payload` is a gzip'd cpio (`uncpio`) or pbzx (xz chunks). |
 | `uncab` | .cab (Windows) | med | MSZIP is deflate per block (native); LZX (~600 lines) is the bigger part; Quantum is rare. |
 | `unlha` | .lzh / .lha | med | lh5 / lh6 / lh7 (~300 lines). Old (DOS, Amiga, Japanese) archives. |
 
-Done: `uncompress` ([../done/2026-12-29-uncompress.md](../done/2026-12-29-uncompress.md)) and
-`unlzop` ([../done/2026-12-30-unlzop.md](../done/2026-12-30-unlzop.md)).
+Done: `uncompress` ([../done/2026-12-29-uncompress.md](../done/2026-12-29-uncompress.md)),
+`unlzop` ([../done/2026-12-30-unlzop.md](../done/2026-12-30-unlzop.md)) and
+`unxar` ([../done/2026-12-30-unxar.md](../done/2026-12-30-unxar.md)).
 
-`file` already names xar and CAB, so those are the gaps it shows most often.
+`file` already names CAB, so that's the gap it shows most often.
 
 ## Tier 3: WebAssembly / licensing
 

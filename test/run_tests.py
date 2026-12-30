@@ -134,6 +134,7 @@ def make_fixtures(work: Path) -> dict:
     lzips = make_lzip_fixtures(work, src, text, png)
     lzops = make_lzop_fixtures(work, src, text, png)
     compresses = make_compress_fixtures(work, src, text, png)
+    xars = make_xar_fixtures(work, src)
     bzip2s = make_bzip2_fixtures(work, src, text, png)
     inflates = make_inflate_fixtures(work, text)
     sevenzips = make_7z_fixtures(work, src)
@@ -142,7 +143,7 @@ def make_fixtures(work: Path) -> dict:
     images = make_image_fixtures(work)
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
-                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "compresses": compresses, "squashfs": sqfs,
+                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "compresses": compresses, "squashfs": sqfs,
                                                     "images": images, "isos": isos, "cryptZips": crypt_zips, "zlibs": zlibs}))
     return {"zips": zips}
 
@@ -1184,6 +1185,198 @@ def make_lzop_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
     (work / "newer.lzo").write_bytes(lzop_file(rnd, needs=0x2010))
     (work / "flags.lzo").write_bytes(lzop_file(rnd, flags=0x4000))
     return files
+
+
+# Files the real xar tool wrote (2009 and 2018), from libarchive's test_read_format_xar.c: a hard link to a file, a file in
+# a folder, and two files. Other fixtures are built by hand, so there are real ones whatever is installed.
+REAL_XARS = {
+  "real-link.xar": (
+    "eGFyIQAcAAEAAAAAAAABxgAAAAAAAARwAAAAAXjaxFTJbtswFLznKwjdVa62RYNW0EvRe9NLbzQXiYg2SFTg5OtLUlIMp3FvRQEBGg6Ho6f3Bh"
+    "SPl7YBL2acXN+dMvwFZcB0qteuq07Zz6dveZE9lg/iIsfyAQjfq/ACQo1G+nAi9641JUGI55jkiDxheqToSLmAt5J0qDbqeZpbMPnXxpyyqZY4"
+    "iztA9NZOxpdIwBUldnJv0VzABKIF3DzSyrrGAKdPGVlt1J1y2K9wcqsDiDZBzA8oRzjKEDrGBwdZe5XJez8XZPIqq8Z+Hko1GwEXuLBOlxghHM"
+    "iAEjVPZlx0CS3cu2zeZG2vTYn2jIViIkykfx0MaFz3HGaUlbUcdVwIGPlF0clQ0HUjLVPLYpdu27V1XUsvEwKiMV3l65JQAVe48Os4yO1k1tHg"
+    "/XU0gdtys81XDkPjVAoBvOTVmxsyuErlqGr3YnT+MRM/vn8N1dmCUk2sVphTxqk8s4JLLQm1hT1wbPfEKrrnRZjDR6OtlosfpfJ3v7DTB3ZWZ3"
+    "Xgmlp+tkza4M2KokCG7ch+x6xBiocc/+m0NA++d++fxO5z2X+MXT+6ynWy+Uv6LP4kd0EVLw0B0xXyGwAA//8DAIgySXtnv8YBKfIcQAU8SSWf"
+    "q3yOxaV54HjaykjNycnPgBNcAAAAAP//AwA39wZH"),
+  "real-dir.xar": (
+    "eGFyIQAcAAEAAAAAAAABuwAAAAAAAAOKAAAAAXjafFPJbtswFLznKwTdVS6iFhq0gl6K3JNeeqO52ES1QaICO19fkqIcu1kAARo+zhsNn4bs8d"
+    "y1yauaZjP0+xT9gGmiejFI0x/36e+XX1mdPjYP7Myn5iFhdhDulTAxKW5dR2ZNpxoMIc0QziB+QWhX4F1RMXBPCU0nJf7OS5fM9tKqfTqfOEr9"
+    "TsIGrWdlG8hARKE6mzcvzkAAXgJsGmGlTasSI53tKGMvo2qkmZSww3RhIKzDTs+7sIMYCDAUr/147U+Y5JavMGGt6o/21OCcgQjjRrSI791ufl"
+    "H57tcXt2lup+bj2BoRRgPO2fHNjCnYuHwSJ/OqZPb/qJ6ffroz6jrPJdZSIJoTmvMDqSmXHOe61hVFusRa5CWtGfggdHVzthMX9stPFLIiB3EQ"
+    "FZW5pgdNuHbipK5rqEiBy4JoBQWlDHxUijME70Nk4vN8kPqP+5VbMByvCxjRCmYQeR6EO/8gx+tuePwbHr/hHadhGRuxKAZWGMtGNghCFwKP1t"
+    "oyq2llBhSLV+JyJXaDVA0sCXGWPFyrIWI+SDdpi3HTd2EDnrSGOCLX4a8TA+Fy/QMAAP//AwCNsQZ2pnrDuxM9ReIrO9CIx1h7vTCdAUR42spI"
+    "zcnJz4ATXAAAAAD//wMAN/cGRw=="),
+  "real-two.xar": (
+    "eGFyIQAcAAEAAAAAAAACMQAAAAAAAAaqAAAAAXjazJXLjpswFIb3eQrEnuILvhA5zK5PMN10Z+xDgoZLBCTNzNPXNjBpNNNR2kqjigW/j3+f42"
+    "M+ZPVwaZvoDMNY990uxl9QHEFnelt3+1387fFrIuOHYqMueig2kZp6416RMgPoya1IprqFgiAsE0QSwh9xvsVoS/PvKr31hFUHME/jqY3G6bmB"
+    "XTweNI79TKT6qhphKpBKFxWiY/3is6s0CJ8iXXOEUVU3ENV2F5MljdWTDipSDXT76RBWL3KOL/mz21JLLUyutVxsPYl1w/p4bGoTukovyf6lPs"
+    "bpYtWDOdRnsMn7TWaSllhwTgmjAnMoBakg57k0mJQMM4yk1SLTKn2TaN3LZRq0mX5bgcucuiI6k0C4cA/XOUI0d+mJKC3nbiC0wSp9m2k+vPT1"
+    "9Hwx8gsVjAshCEfZ0q7Spln7NgbGsTiNMGy3w49ksx/609HJJNn00yFEnXR9zca50rpemXcAQnKLmQdoBSdS7Qe29mrTH9j01bavbYERcgR4FU"
+    "J+/4XuJnhSadBz9NV4Wo1tb6FAPMtcYS9n7OBcG+h6V5pRd47rMEzWnffliOXCwzgPw8z0fITCM6zSIEOw026bleMwiMC8t9zyjv+Yd/LJvDuY"
+    "MZQ8Z477jEnA0iDMQAtpCDW8ksJ9JWb/nndgGabW0kzTinJrRCUBqHW/gYEy07zSosTE/hPv9NN4R/fxju7jHf0nvOP8Xt7xO7w7l79uVBoun5"
+    "8AAAD//wMA5b7tzCoQc56EEy4n4Y1v+J6u0AqPKsr3eNrLz0stKc8vyShKTeUCACFMBL942kvLLy1KyyxLLc6s4AIAIPoExQ=="),
+}
+
+
+def xar_file(files: list, toc_sum="sha1", header=28, version=1, alg=None, extra="", heap_extra=b"", toc=None, toc_size=None) -> bytes:
+    """A xar by hand. files: [{ name, type, data, enc ('gzip' (zlib), 'realgzip', 'bzip2', 'xz', 'lzma', None), sum, xml, kids, … }]."""
+    hashes = {"sha1": hashlib.sha1, "md5": hashlib.md5, "sha256": hashlib.sha256, "sha512": hashlib.sha512}
+    heap = bytearray(hashes[toc_sum]().digest_size if toc_sum else 0)
+    ids = iter(range(1, 10 ** 6))
+    pack = {None: lambda d: d, "gzip": zlib.compress, "realgzip": gzip.compress, "bzip2": bz2.compress, "xz": lzma.compress,
+            "lzma": lambda d: lzma.compress(d, format=lzma.FORMAT_ALONE), "odd": lambda d: d}
+    style = {None: "octet-stream", "realgzip": "x-gzip"}
+    def element(f):
+        out = f'<file id="{next(ids)}">'
+        if f.get("data") is not None:
+            data, enc = f["data"], f.get("enc")
+            packed = f.get("packed", pack[enc](data))
+            kind = f.get("sum", "sha1")
+            out += (f'<data><length>{len(packed)}</length><offset>{f.get("offset", len(heap))}</offset><size>{f.get("size", len(data))}</size>'
+                    f'<encoding style="application/{style.get(enc, f"x-{enc}")}"/>')
+            if kind:
+                hx = hashes.get(kind, hashlib.sha1)
+                out += (f'<extracted-checksum style="{kind}">{hx(data).hexdigest()}</extracted-checksum>'
+                        f'<archived-checksum style="{kind}">{hx(packed).hexdigest()}</archived-checksum>')
+            out += "</data>"
+            heap.extend(packed)
+        name = f.get("rawname") or f"<name>{f['name']}</name>"
+        out += f.get("type_xml") or f"<type>{f.get('type', 'file')}</type>"
+        out += f'<mode>0644</mode><mtime>2024-05-06T12:53:20Z</mtime>{f.get("xml", "")}{name}'
+        return out + "".join(element(k) for k in f.get("kids", [])) + "</file>"
+    body = "".join(element(f) for f in files)
+    if toc is None:
+        check = f'<checksum style="{toc_sum}"><offset>0</offset><size>{len(heap[:hashes[toc_sum]().digest_size])}</size></checksum>' if toc_sum else ""
+        toc = f'<?xml version="1.0" encoding="UTF-8"?>\n<xar>\n <toc>\n  <creation-time>2024-05-06T12:53:20</creation-time>{check}{extra}{body}</toc>\n</xar>\n'
+    raw = toc.encode()
+    z = zlib.compress(raw)
+    if toc_sum:
+        d = hashes[toc_sum](z).digest()
+        heap[:len(d)] = d
+    alg = {None: 0, "sha1": 1, "md5": 2, "sha256": 3, "sha512": 4}[toc_sum] if alg is None else alg
+    return (struct.pack(">4sHHQQI", b"xar!", header, version, len(z), len(raw) if toc_size is None else toc_size, alg).ljust(header, b"\0")
+            + z + bytes(heap) + heap_extra)
+
+
+def pbzx_file(data: bytes, chunk=1 << 24, stored=()) -> bytes:
+    """pbzx by hand: chunks of xz, or stored as they are for the chunk numbers in `stored`."""
+    out = b"pbzx" + struct.pack(">Q", chunk)
+    for i, at in enumerate(range(0, len(data), chunk)):
+        part = data[at:at + chunk]
+        packed = part if i in stored else lzma.compress(part)
+        out += struct.pack(">QQ", len(part), len(packed)) + packed
+    return out
+
+
+def make_xar_fixtures(work: Path, src: Path) -> list:
+    """.xar files: real ones, and ones built by xar_file, read back by 7-Zip when it's installed (it knows gzip, bzip2 and stored).
+    Each entry: { file, files: { name: fixture with its content }, others: { name: link target or special }, checksum }."""
+    out = []
+    def flip(b, at): return b[:at] + bytes([b[at] ^ 0xFF]) + b[at + 1:]
+    def add(name, data, files, others=None, checksum="sha1", tool=False):
+        (work / name).write_bytes(data)
+        out.append({"file": name, "files": files, "others": others or {}, "checksum": checksum})
+        if tool and find_7z():
+            for n, want in files.items():
+                r = subprocess.run([find_7z(), "e", "-so", str(work / name), n], capture_output=True)
+                assert r.returncode == 0 and r.stdout == (work / want).read_bytes(), f"7-Zip: {name}: {n}: {r.stderr}"
+    (work / "xar-real.txt").write_bytes(b"hellohellohello\n")
+    (work / "xar-one.txt").write_bytes(b"onetwothree\n")
+    (work / "xar-two.txt").write_bytes(b"fourfivesix\n")
+    real = {n: base64.b64decode(d) for n, d in REAL_XARS.items()}
+    add("real-link.xar", real["real-link.xar"], {"f1": "xar-real.txt"}, {"hardlink": "f1"})
+    add("real-dir.xar", real["real-dir.xar"], {"dir1/f1": "xar-real.txt"})
+    add("real-two.xar", real["real-two.xar"], {"f1": "xar-one.txt", "f2": "xar-two.txt"})
+
+    # Every source file, in folders, each with another compression and checksum.
+    tree, folders, encs, want = [], {}, ["gzip", None, "bzip2"], {}
+    def put(n, enc, kind):
+        level, path = tree, ""
+        *dirs, base = n.split("/")
+        for d in dirs:
+            path += d + "/"
+            if path not in folders:
+                folders[path] = {"name": d, "type": "directory", "kids": []}
+                level.append(folders[path])
+            level = folders[path]["kids"]
+        level.append({"name": base, "data": SOURCES[n], "enc": enc, "sum": kind})
+        want[n] = f"src/{n}"
+    for i, n in enumerate(SOURCES):
+        put(n, encs[i % 3], "sha1")
+    add("sha1.xar", xar_file(tree), want, tool=True)
+    add("sha256.xar", xar_file(tree, toc_sum="sha256"), want, checksum="sha256", tool=True)
+    add("sha512.xar", xar_file(tree, toc_sum="sha512"), want, checksum="sha512")
+    add("nosum.xar", xar_file(tree, toc_sum=None), want, checksum=None)
+    add("header64.xar", xar_file(tree, toc_sum="sha256", header=64), want, checksum="sha256")
+    hello, rnd = SOURCES["hello.txt"], SOURCES["random.bin"]
+    add("encodings.xar", xar_file([
+        {"name": "a.xz.txt", "data": hello, "enc": "xz", "sum": "sha256"}, {"name": "a.lzma.txt", "data": hello, "enc": "lzma", "sum": "md5"},
+        {"name": "a.gz.txt", "data": hello, "enc": "realgzip", "sum": "sha512"}, {"name": "nosum.txt", "data": hello, "enc": "gzip", "sum": None},
+        {"name": "oddsum.txt", "data": hello, "enc": "gzip", "sum": "whirlpool"}, {"name": "random.bin", "data": rnd, "enc": "gzip"},
+        {"name": "empty.txt", "data": b"", "enc": "gzip"}, {"name": "nodata.txt"}], toc_sum="md5"),
+        {"a.xz.txt": "src/hello.txt", "a.lzma.txt": "src/hello.txt", "a.gz.txt": "src/hello.txt", "nosum.txt": "src/hello.txt",
+         "oddsum.txt": "src/hello.txt", "random.bin": "src/random.bin", "empty.txt": "src/empty.txt", "nodata.txt": "src/empty.txt"}, checksum="md5")
+    b64name = base64.b64encode("tab\there ✓".encode()).decode()
+    add("names.xar", xar_file([
+        {"name": "a &amp; b &lt;1&gt; &#x2713;&#10003;", "data": hello}, {"name": "<![CDATA[c & d]]>", "data": hello},
+        {"rawname": f'<name enctype="base64">{b64name}</name>', "data": hello},
+        {"name": "sym", "type": "symlink", "xml": '<link type="file">a/b</link>'}, {"name": "fifo", "type": "fifo"},
+        {"name": "null", "type": "character special", "xml": "<device><major>1</major><minor>3</minor></device>"},
+        {"name": "dir", "type": "directory", "xml": '<!-- <file> --><ea id="0"><name>com.apple.x</name><length>1</length><offset>0</offset><size>1</size></ea>'},
+    ]), {"a & b <1> ✓✓": "src/hello.txt", "c & d": "src/hello.txt", "tab\there ✓": "src/hello.txt"},
+        {"sym": "a/b", "fifo": "fifo", "null": "char device"})
+
+    # A flat package, as pkgbuild + productbuild lay one out: the payload is a cpio in pbzx, the scripts a cpio.gz.
+    pays = {}
+    if (work / "newc.cpio").exists():
+        cpio = (work / "newc.cpio").read_bytes()
+        pays = {"payload.pbzx": pbzx_file(cpio), "chunks.pbzx": pbzx_file(cpio, chunk=100_000, stored=(1,)),
+                "exact.pbzx": pbzx_file(cpio, chunk=len(cpio))}  # the only chunk is a full one
+    else:
+        pays = {"payload.pbzx": pbzx_file(b"no cpio here")}
+    for n, d in pays.items():
+        (work / n).write_bytes(d)
+    payload = pays["payload.pbzx"]
+    (work / "cut.pbzx").write_bytes(payload[:-10])
+    (work / "cutchunk.pbzx").write_bytes(payload + b"\0")
+    (work / "size.pbzx").write_bytes(payload[:12] + struct.pack(">Q", struct.unpack(">Q", payload[12:20])[0] + 1) + payload[20:])
+    (work / "kind.pbzx").write_bytes(b"pbzx" + struct.pack(">QQQ", 1 << 24, 1000, 8) + b"bvx2\0\0\0\0")
+    dist = b"<installer-gui-script/>\n"
+    (work / "xar-dist.txt").write_bytes(dist)
+    def package(payload_name): return xar_file([
+        {"name": "Distribution", "data": dist, "enc": "gzip"},
+        {"name": "hello.pkg", "type": "directory", "kids": [{"name": "PackageInfo", "data": b"<pkg-info/>\n", "enc": "gzip"},
+                                                            {"name": payload_name, "data": payload}]},
+    ], extra='<signature style="RSA"><offset>20</offset><size>256</size></signature>')
+    pkg = package("Payload")
+    (work / "xar-info.txt").write_bytes(b"<pkg-info/>\n")
+    add("hello.pkg", pkg, {"Distribution": "xar-dist.txt", "hello.pkg/PackageInfo": "xar-info.txt", "hello.pkg/Payload": "payload.pbzx"})
+    # 7-Zip goes straight on into a file called Payload, so it checks the same package with another name there.
+    add("body.pkg", package("Body"), {"Distribution": "xar-dist.txt", "hello.pkg/PackageInfo": "xar-info.txt", "hello.pkg/Body": "payload.pbzx"}, tool=True)
+    (work / "cut.pkg").write_bytes(pkg[:-100])
+
+    # Damaged, or asking for something we don't have. One file, stored, so a flipped byte is the checksum's to find.
+    one = [{"name": "a.bin", "data": rnd[:1000]}]
+    good = xar_file(one)
+    toc_len, = struct.unpack(">Q", good[8:16])
+    (work / "badsum.xar").write_bytes(flip(good, len(good) - 10))
+    (work / "badtocsum.xar").write_bytes(flip(good, 28 + toc_len))
+    (work / "badtoc.xar").write_bytes(flip(good, 28 + toc_len // 2))
+    (work / "cuttoc.xar").write_bytes(good[:200])
+    (work / "version.xar").write_bytes(xar_file(one, version=2))
+    (work / "hugetoc.xar").write_bytes(xar_file(one, toc_size=1 << 40))
+    (work / "smalltoc.xar").write_bytes(xar_file(one, toc_size=100))
+    (work / "short.xar").write_bytes(xar_file([dict(one[0], size=1001)]))
+    (work / "long.xar").write_bytes(xar_file([dict(one[0], size=999)]))
+    (work / "odd.xar").write_bytes(xar_file([dict(one[0], enc="odd")]))
+    (work / "offset.xar").write_bytes(xar_file([dict(one[0], offset=-5)]))
+    (work / "xml.xar").write_bytes(xar_file([], toc="<xar><toc></xar>"))
+    (work / "doctype.xar").write_bytes(xar_file([], toc='<!DOCTYPE xar [<!ENTITY a "aaaa">]><xar><toc>&a;</toc></xar>'))
+    deep = []
+    for _ in range(300):
+        deep = [{"name": "d", "type": "directory", "kids": deep}]
+    (work / "deep.xar").write_bytes(xar_file(deep))
+    return out
 
 
 def make_lzip_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:

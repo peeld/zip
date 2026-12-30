@@ -84,7 +84,7 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
     so we never start one that way.
   - **What runs there:** only the jobs in `lib/tasks.js` (unxz, unzstd,
     bunzip2, unlz4, unlzip, unlzop, uncompress, lz4 compression, a zip entry for methods 12/14/93/95, a 7z folder,
-    one squashfs file, an image conversion, a thumbnail). A message names
+    one squashfs file, one xar file, pbzx, an image conversion, a thumbnail). A message names
     a task; it never carries a module URL or code. `offload(task, blob, args)`
     returns a ReadableStream. The Blob is sent (cheap: no copy), chunks come
     back transferred, and the worker decodes one chunk ahead of the reader.
@@ -1179,6 +1179,41 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   big-endian, an unknown compressor. LZO alone: a literal run and the end
   marker, data after it, cut off.
 
+## xar (`lib/xar.js`)
+- Our own, decode only, checked against Apple's xar source and libarchive's reader. A
+  big-endian header, the table of contents (XML in zlib), then the heap: the files'
+  data at offsets counted from the heap's start. Any file can be read without the others.
+- **`application/x-gzip` is really zlib.** Both are taken. xz and lzma both go to
+  `unxz`, which tells them apart. Another encoding is refused by name when the file is read.
+- **Checksums:** the table of contents' own is in the heap, and covers its packed bytes. We
+  go by the `<checksum>` element, which names the algorithm, not the header's number. A file's `extracted-checksum` (MD5,
+  SHA-1, SHA-256, SHA-512) is checked as it's read; the `archived-checksum` isn't needed then.
+- **XML:** workers have no `DOMParser`, so there's a parser of ~50 lines. It knows only
+  XML's five entities and refuses a DOCTYPE, so nothing can grow by entity expansion.
+  Limits: 128 MB unpacked, folders 256 deep.
+- **Names:** `enctype="base64"` for what XML can't hold. Paths come from `<file>` elements
+  inside each other. `core/files.js` `safePath` cleans them when they're extracted.
+- **Hard links:** `<type link="original">` has the data and is an ordinary file;
+  the others give its `id`, and are listed as links to it. An empty file has no `<data>`.
+- **Cut off:** the table of contents is at the front, so a download that stopped still lists
+  everything. The status line says how many files' data is missing.
+- **What it is:** `Distribution` or `PackageInfo` at the top makes it an installer
+  package, `Content` with `Metadata` a .xip. The status line says to open the payload with `uncpio`.
+- **Routing:** `xar` by content. `.pkg` is taken by name too, but a FreeBSD or Arch
+  .pkg is a compressed tar, and goes to `untar` by content.
+- Tests: three files the real xar wrote (from libarchive's tests), the rest from `xar_file` in
+  `run_tests.py`. 7-Zip reads back those with zlib, bzip2 and stored files.
+
+## pbzx (`lib/pbzx.js`)
+- What Apple wraps the cpio in a .pkg's `Payload` or a .xip's `Content` with. No spec: the
+  layout is from the open source pbzx tools. `pbzx`, the chunk size (16 MB), then
+  chunks: size, packed size, and an .xz file, or the data as it is when the sizes are equal.
+- It ends with the file, or after a chunk smaller than the chunk size. The usual tools go
+  by a flag bit instead, which is the same thing: bit 24 is 16 MB, a full chunk.
+- `uncpio` reads it through `lib/decompress.js` (`'pbzx'`), and `sniffFile` says
+  `cpio.pbzx`. No command decompresses pbzx that holds something else; `file` names it.
+- Tests: `pbzx_file` in `run_tests.py`, around Python's lzma.
+
 ## ISO 9660 (`lib/iso.js`)
 - Our own reader (ECMA-119, Joliet, SUSP / RRIP 1.12). Volume descriptors
   from sector 16: the primary, a Joliet supplementary one (escape `%/@`,
@@ -1219,10 +1254,10 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
-`tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress) whose first decompressed
+`tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`, `.pbzx`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress, pbzx) whose first decompressed
 bytes are a tar / cpio header, `lzma` for a legacy .lzma header (see xz above), `uu`
 for text starting with a uuencode `begin` line, `iso` for an ISO 9660
 image (`CD001` at byte 32769), `zlib` for zlib data that inflates, `svg` /
@@ -1238,7 +1273,7 @@ like file(1), for `file` and the line `open` prints. `several` says a file has
 elsewhere: a zip's central directory, an ISO's volume descriptor, an rpm's
 headers, an lzip's trailers, an lzop's block headers, an AppImage's squashfs superblock) for details.
 Formats no op reads (ELF / PE / Mach-O, Java classes, fonts, SQLite, PSD,
-MIDI, video containers, OLE2, CAB, xar, PEM / PGP / SSH keys, …)
+MIDI, video containers, OLE2, CAB, PEM / PGP / SSH keys, …)
 are named from their own magic numbers there, not in `magic.js`: a new
 `sniffFile` type changes routing (an op with `sniff` stops taking a file by
 name once its type is known) and the names decoders give their output.

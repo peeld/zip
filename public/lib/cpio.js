@@ -268,7 +268,7 @@ async function compressionOf(blob) {
  *   entries     [{ index, part, name, kind, dir, size, offset, mode, uid, gid, mtime, link, special }]
  *               kind: 'file', 'dir', 'symlink', 'link' (hard link), 'char device',
  *               'block device', 'fifo', 'socket' or 'other'
- *   compressed  the first part's compression ('gzip', 'xz', 'lzma', 'zstd', 'bzip2', 'lz4', 'lzip', 'lzop', 'compress' or null)
+ *   compressed  the first part's compression ('gzip', 'xz', 'lzma', 'zstd', 'bzip2', 'lz4', 'lzip', 'lzop', 'compress', 'pbzx' or null)
  *   parts       [{ start, compressed, first, count }]: more than one when compressed
  *               data follows an uncompressed cpio (an initramfs)
  *   formats     the header formats seen ('newc', 'crc', 'odc', 'bin-le', 'bin-be')

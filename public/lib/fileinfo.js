@@ -51,14 +51,14 @@ export async function describeFile(file, type) {
 
 const NAMES = {
   zip: 'Zip archive', gz: 'gzip compressed data', bz2: 'bzip2 compressed data', xz: 'xz compressed data',
-  '7z': '7-Zip archive', rar: 'RAR archive', zst: 'Zstandard compressed data', lz4: 'LZ4 compressed data', lz: 'lzip compressed data', lzo: 'lzop compressed data', Z: 'Unix compress data (.Z)',
+  '7z': '7-Zip archive', rar: 'RAR archive', zst: 'Zstandard compressed data', lz4: 'LZ4 compressed data', lz: 'lzip compressed data', lzo: 'lzop compressed data', Z: 'Unix compress data (.Z)', pbzx: 'pbzx compressed data (xz chunks, from a macOS package)', xar: 'xar archive',
   tar: 'tar archive', rpm: 'RPM package', deb: 'Debian package', a: 'ar archive', cpio: 'cpio archive',
   wasm: 'WebAssembly module', mp3: 'MP3 audio', ogg: 'Ogg data', flac: 'FLAC audio', wav: 'WAVE audio',
   mp4: 'ISO media (MP4)', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
   zlib: 'zlib compressed data', squashfs: 'squashfs filesystem', appimage: 'AppImage', uu: 'uuencoded text', hex: 'hex dump', svg: 'SVG image', svgz: 'SVG image, gzip-compressed',
   ora: 'OpenRaster image', kra: 'Krita image', psd: 'Photoshop image',
 };
-const COMPRESSED = { gz: 'gzip', xz: 'xz', zst: 'zstd', bz2: 'bzip2', lz4: 'lz4', lz: 'lzip', lzo: 'lzop' };
+const COMPRESSED = { gz: 'gzip', xz: 'xz', zst: 'zstd', bz2: 'bzip2', lz4: 'lz4', lz: 'lzip', lzo: 'lzop', pbzx: 'pbzx' };
 const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd']);
 
 async function byType(file, b, type, found) {
@@ -89,6 +89,7 @@ async function byType(file, b, type, found) {
     case 'cpio': return b ? `cpio archive (${(await import('./cpio.js')).cpioFormat(b)})` : 'cpio archive';
     case 'rpm': return rpm(file);
     case 'deb': return 'Debian binary package';
+    case 'xar': return xar(file);
     case 'squashfs': return squashfs(b);
     case 'appimage': {
       const { appImageOffset } = await import('./squashfs.js');
@@ -198,6 +199,14 @@ async function rpm(file) {
   return `RPM ${r.source ? 'source ' : ''}package${label ? ` ${label}` : ''}${r.payloadCompressor ? `, ${r.payloadCompressor}-compressed` : ''}`;
 }
 
+async function xar(file) {
+  const { readXar } = await import('./xar.js');
+  const x = await readXar(file);
+  const files = x.entries.filter((e) => e.kind === 'file').length;
+  return [x.pkg ? 'macOS installer package (xar archive)' : x.xip ? 'macOS .xip (xar archive)' : 'xar archive',
+    `${files} file${files === 1 ? '' : 's'}`, x.signed && 'signed'].filter(Boolean).join(', ');
+}
+
 function arDescribe(b) {
   const first = latin1(b.subarray(8, 24)).trim();
   return first === '/' || first === '__.SYMDEF' || first.startsWith('__.SYMDEF') || first.startsWith('/SYM64/')
@@ -290,7 +299,6 @@ const SIGNATURES = [
   [ascii('MSCF'), (b) => `Microsoft Cabinet archive (.cab), ${le16(b, 28)} file${le16(b, 28) === 1 ? '' : 's'}`],
   [ascii('LZIP'), (b) => `lzip compressed data, version ${b[4]}`], // version 0; magic.js has version 1
   [[0x1f, 0x9d], (b) => `Unix compress data (.Z), damaged: ${b[2] & 0x1f}-bit codes`], // magic.js has 9 to 16
-  [ascii('xar!'), () => 'xar archive (macOS .pkg / .xip)'],
   [ascii('dex\n'), (b) => `Android Dalvik executable (dex), version ${latin1(b.subarray(4, 7))}`],
   [ascii('{\\rtf'), () => 'Rich Text Format document'],
   [ascii('%!PS'), () => 'PostScript document'],

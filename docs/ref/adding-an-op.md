@@ -33,16 +33,18 @@ public/
     zstd.js                       unzstd, zstdInfo, unzstdName, isZstd, xxh64 (.zst, decode only)
     lz4.js                        lz4, unlz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block, unlz4Block (.lz4 frames and the legacy format, both directions)
     squashfs.js                   readSquashfs, squashfsFile, unpackBlock, appImageOffset, isSquashfs, isAppImage (squashfs 4, decode only)
+    xar.js                        readXar, xarFile, isXar (.xar, macOS .pkg and .xip, decode only)
     lzo.js                        lzo1xDecode (one LZO1X block, for squashfs and lzop)
     lzip.js                       unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize (.lz, decode only, on lzma.js)
     lzop.js                       unlzop, lzopInfo, unlzopName (.lzo, decode only, on lzo.js)
     compress.js                   uncompress, uncompressName, compressBits (.Z, Unix compress, decode only)
+    pbzx.js                       unpbzx (the xz chunks around the cpio in a macOS .pkg or .xip, decode only)
     bzip2.js                      bunzip2, bunzip2Chunks, bunzip2Name, isBzip2 (.bz2, decode only)
     7z.js                         read7z, open7zEntry, sevenZipWalk, is7z (.7z, decode only)
     filters.js                    deltaFilter, x86Filter (decode filters shared by xz and 7z)
     brotli.js                     brotli, unbrotli, canBrotli, canUnbrotli (the browser's native codec)
     zlib.js                       zlib, unzlib, zlibInfo, isZlib, adler32, gitObject (native, with lib/inflate.js when that fails)
-    decompress.js                 compression, decompress (gzip / xz / zstd / bzip2 / lz4 / lzip / lzop / compress around a tar or cpio; loads xz.js / zstd.js / bzip2.js / lz4.js / lzip.js / lzop.js / compress.js on demand)
+    decompress.js                 compression, decompress (gzip / xz / zstd / bzip2 / lz4 / lzip / lzop / compress / pbzx around a tar or cpio; loads xz.js / zstd.js / bzip2.js / lz4.js / lzip.js / lzop.js / compress.js / pbzx.js on demand)
     base64.js                     base64Encode, base64Decode, parseDataUrl, unbase64Name
     uu.js                         uuEncode, readUu, openUuEntry
     hex.js                        hexEncode, hexDecode, hexFormat, unhexSize
@@ -67,7 +69,7 @@ public/
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/   one op.js each
+    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ unxar/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/   one op.js each
 ```
 
 Rules:

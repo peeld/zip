@@ -18,6 +18,8 @@ export const TASKS = {
   uncompress: async (blob, _, onBytes) => (await import('./compress.js')).uncompress(blob, { onBytes }),
   /** A .lzo (lzop) file. */
   unlzop: async (blob, _, onBytes) => (await import('./lzop.js')).unlzop(blob, { onBytes }),
+  /** pbzx data (the cpio in a macOS .pkg or .xip). */
+  unpbzx: async (blob, _, onBytes) => (await import('./pbzx.js')).unpbzx(blob, { onBytes }),
   /** A .lz (lzip) file. */
   unlzip: async (blob, _, onBytes) => (await import('./lzip.js')).unlzip(blob, { onBytes }),
   /** A file compressed to .lz4; args { level, legacy } for lib/lz4.js lz4. */
@@ -26,6 +28,8 @@ export const TASKS = {
   zip: async (blob, entry) => (await import('./zip.js')).decodeEntryData(blob, entry),
   /** One file in a squashfs image; `blob` is the image, args the entry's `data` from readSquashfs. */
   squashfs: async (blob, data) => (await import('./squashfs.js')).squashfsFile(blob, data),
+  /** One file in a xar archive; `blob` is the archive, args the entry's `data` from readXar. */
+  xar: async (blob, data) => (await import('./xar.js')).xarFile(blob, data),
   /** One 7z folder's whole output; `blob` is the .7z, args the folder from read7z. */
   '7z': async (blob, folder) => (await import('./7z.js')).folderStream(blob, folder),
   /**
