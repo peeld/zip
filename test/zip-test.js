@@ -818,7 +818,7 @@ async function run() {
       check(want instanceof RegExp ? want.test(got) : got === want, `readXar: ${n} (${got})`);
     }
     const wrongData = {
-      'badsum.xar': 'SHA-1 check failed: the data is corrupt', 'short.xar': 'corrupt xar archive: a file unpacks to less than its size',
+      'badsum.xar': 'SHA-1 check failed: the data is corrupt', 'badsum2.xar': 'SHA-1 check failed: the data is corrupt', 'short.xar': 'corrupt xar archive: a file unpacks to less than its size',
       'long.xar': 'corrupt xar archive: a file unpacks to more than its size', 'odd.xar': "packed with application/x-odd, which isn't supported",
     };
     for (const [n, want] of Object.entries(wrongData)) {

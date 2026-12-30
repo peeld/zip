@@ -159,7 +159,9 @@ function listFiles(el, heap, prefix, entries, ids) {
         entry.size = number(d, 'size');
         entry.data = {
           offset: heap + number(d, 'offset'), length: number(d, 'length'), size: entry.size,
-          encoding: ENCODING[style] || style, sum: sumOf(kid(d, 'extracted-checksum')),
+          encoding: ENCODING[style] || style,
+          // Some package builders on other systems write the second name.
+          sum: sumOf(kid(d, 'extracted-checksum') || kid(d, 'unarchived-checksum')),
         };
       }
       entry.data ??= { offset: heap, length: 0, size: 0, encoding: 'none', sum: null }; // xar gives an empty file no <data>

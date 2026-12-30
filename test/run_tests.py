@@ -1236,7 +1236,7 @@ def xar_file(files: list, toc_sum="sha1", header=28, version=1, alg=None, extra=
                     f'<encoding style="application/{style.get(enc, f"x-{enc}")}"/>')
             if kind:
                 hx = hashes.get(kind, hashlib.sha1)
-                out += (f'<extracted-checksum style="{kind}">{hx(data).hexdigest()}</extracted-checksum>'
+                out += (f'<{f.get("sumtag", "extracted")}-checksum style="{kind}">{hx(data).hexdigest()}</{f.get("sumtag", "extracted")}-checksum>'
                         f'<archived-checksum style="{kind}">{hx(packed).hexdigest()}</archived-checksum>')
             out += "</data>"
             heap.extend(packed)
@@ -1360,6 +1360,7 @@ def make_xar_fixtures(work: Path, src: Path) -> list:
     good = xar_file(one)
     toc_len, = struct.unpack(">Q", good[8:16])
     (work / "badsum.xar").write_bytes(flip(good, len(good) - 10))
+    (work / "badsum2.xar").write_bytes(flip(xar_file([dict(one[0], sumtag="unarchived")]), -10 % len(xar_file([dict(one[0], sumtag="unarchived")]))))  # some tools' name for it
     (work / "badtocsum.xar").write_bytes(flip(good, 28 + toc_len))
     (work / "badtoc.xar").write_bytes(flip(good, 28 + toc_len // 2))
     (work / "cuttoc.xar").write_bytes(good[:200])

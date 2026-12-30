@@ -1187,7 +1187,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   `unxz`, which tells them apart. Another encoding is refused by name when the file is read.
 - **Checksums:** the table of contents' own is in the heap, and covers its packed bytes. We
   go by the `<checksum>` element, which names the algorithm, not the header's number. A file's `extracted-checksum` (MD5,
-  SHA-1, SHA-256, SHA-512) is checked as it's read; the `archived-checksum` isn't needed then.
+  SHA-1, SHA-256, SHA-512; some package builders call it `unarchived-checksum`) is checked as it's read; the `archived-checksum` isn't needed then.
 - **XML:** workers have no `DOMParser`, so there's a parser of ~50 lines. It knows only
   XML's five entities and refuses a DOCTYPE, so nothing can grow by entity expansion.
   Limits: 128 MB unpacked, folders 256 deep.
@@ -1202,7 +1202,8 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - **Routing:** `xar` by content. `.pkg` is taken by name too, but a FreeBSD or Arch
   .pkg is a compressed tar, and goes to `untar` by content.
 - Tests: three files the real xar wrote (from libarchive's tests), the rest from `xar_file` in
-  `run_tests.py`. 7-Zip reads back those with zlib, bzip2 and stored files.
+  `run_tests.py`. 7-Zip reads back those with zlib, bzip2 and stored files. Ten real .pkg
+  files were also tried by hand (see [../done/2026-12-30-unxar.md](../done/2026-12-30-unxar.md)).
 
 ## pbzx (`lib/pbzx.js`)
 - What Apple wraps the cpio in a .pkg's `Payload` or a .xip's `Content` with. No spec: the
