@@ -7,7 +7,7 @@ URL), `brotli` / `unbrotli` (native), `unxz` (.xz, .lzma; also .tar.xz /
 .cpio.xz in untar / uncpio) and `unzstd` (.zst; also .tar.zst / .cpio.zst
 and a .deb's `data.tar.zst`), `bunzip2` (.bz2; also .tar.bz2 / .cpio.bz2),
 `zlib` / `unzlib` (.zz, git objects), `lz4` / `unlz4` (.lz4 frames and the kernel's legacy format; also .tar.lz4 /
-.cpio.lz4 and an lz4 initramfs), `unlzip` (.lz; also .tar.lz / .cpio.lz), `un7z` (.7z: LZMA, LZMA2, Deflate, Deflate64, BZip2, Copy, zstd, with BCJ x86 /
+.cpio.lz4 and an lz4 initramfs), `unlzip` (.lz; also .tar.lz / .cpio.lz), `uncompress` (.Z), `unlzop` (.lzo, and an lzo initramfs), `un7z` (.7z: LZMA, LZMA2, Deflate, Deflate64, BZip2, Copy, zstd, with BCJ x86 /
 Delta). unzip also reads Deflate64 / bzip2 / LZMA / zstd / xz entries and encrypted
 zips (ZipCrypto, WinZip AES), and uncpio reads a whole initramfs and .rpm packages. Tier 1 is done. `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done, and `unsquashfs` (squashfs 4, every compressor, AppImages). Tier 2 left:
 unrar (stored only). How the built ones behave, and the decisions they settled:
@@ -150,40 +150,14 @@ Done: all of it (zlib last).
 | Command | Format | Work | Notes |
 |---|---|---|---|
 | `unrar` (stored only) | .rar v4/v5, store method | small–med | Parse headers to **list** any RAR and extract *stored* (uncompressed) entries. A useful stepping stone, but most real RARs are compressed. |
-| `unlzop` | .lzo (lzop) | small | The container (header, per-block sizes, Adler-32 / CRC-32 checks) around `lib/lzo.js`, which squashfs already uses. Some old kernels and initramfs. |
 | `unxar` | .xar, macOS .pkg | small–med | A zlib-compressed XML table of contents, then gzip / bzip2 / plain files: all the decoders exist. A .pkg's `Payload` is a gzip'd cpio (`uncpio`) or pbzx (xz chunks). |
 | `uncab` | .cab (Windows) | med | MSZIP is deflate per block (native); LZX (~600 lines) is the bigger part; Quantum is rare. |
 | `unlha` | .lzh / .lha | med | lh5 / lh6 / lh7 (~300 lines). Old (DOS, Amiga, Japanese) archives. |
 
-Done: `uncompress` ([../done/2026-12-29-uncompress.md](../done/2026-12-29-uncompress.md)).
+Done: `uncompress` ([../done/2026-12-29-uncompress.md](../done/2026-12-29-uncompress.md)) and
+`unlzop` ([../done/2026-12-30-unlzop.md](../done/2026-12-30-unlzop.md)).
 
-`file` already names lzop, xar and CAB, so those are the gaps it shows most often.
-
-### Plan: unlzop
-
-Not started. `uncompress` is the pattern to copy: one lib, one op, and the same
-places to add it to.
-
-- **`lib/lzop.js`** (new): `unlzop(blob, { onBytes })` gives a stream, like
-  `lib/lz4.js`. It reads the container and calls `lzo1xDecode(src, max)` in
-  `lib/lzo.js` for each block. The checksums exist: `adler32` in `lib/zlib.js`,
-  `crc32Update` / `crc32Final` in `lib/crc32.js`.
-- **The container** (from memory: check it against lzop's source before relying on
-  it). All numbers are big-endian. The magic is `89 4C 5A 4F 00 0D 0A 1A 0A`. Then
-  the header: versions, method, level, flags, mode, time, the file's name and a
-  checksum of the header. Then blocks: the unpacked size (0 ends the file), the
-  packed size, the checksums the flags ask for, and the data. A block whose two
-  sizes are equal is stored.
-- **To decide:** several files in one .lzo (`lzop` can pack them so); filters and
-  extra header fields, to read or to refuse, saying why.
-- **Wiring:** `lib/tasks.js` (the worker task), `lib/magic.js` (type `lzo`, and
-  `tar.lzo` / `cpio.lzo` in `sniffFile`), `lib/decompress.js` (so `untar` and
-  `uncpio` read them), `ops/registry.js`, `ops/unlzop/op.js`. `lib/fileinfo.js`
-  already says "lzop compressed data" and could say more.
-- **Tests:** neither `lzop` nor a Python `lzo` module is on the development
-  machine. Either install `lzop`, or hand-build files: stored blocks are easy, and
-  `mksquashfs -comp lzo` (used by the unsquashfs tests) makes real LZO blocks to
-  wrap.
+`file` already names xar and CAB, so those are the gaps it shows most often.
 
 ## Tier 3: WebAssembly / licensing
 

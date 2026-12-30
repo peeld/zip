@@ -10,6 +10,8 @@ zips the browser wrote with zipfile and `unzip -t`.
 import base64
 import binascii
 import bz2
+import ctypes
+import ctypes.util
 import functools
 import gzip
 import hashlib
@@ -130,6 +132,7 @@ def make_fixtures(work: Path) -> dict:
     zstds = make_zstd_fixtures(work, src, text, png)
     lz4s = make_lz4_fixtures(work, src, text, png)
     lzips = make_lzip_fixtures(work, src, text, png)
+    lzops = make_lzop_fixtures(work, src, text, png)
     compresses = make_compress_fixtures(work, src, text, png)
     bzip2s = make_bzip2_fixtures(work, src, text, png)
     inflates = make_inflate_fixtures(work, text)
@@ -139,7 +142,7 @@ def make_fixtures(work: Path) -> dict:
     images = make_image_fixtures(work)
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
-                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "compresses": compresses, "squashfs": sqfs,
+                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "compresses": compresses, "squashfs": sqfs,
                                                     "images": images, "isos": isos, "cryptZips": crypt_zips, "zlibs": zlibs}))
     return {"zips": zips}
 
@@ -666,7 +669,7 @@ def make_initramfs_fixtures(work: Path, cpio, newc: bytes, names: list) -> list:
     micro = cpio("newc", early)
     assert len(micro) % 512 == 0
     parts = {"gzip": gzip.compress(newc), "xz": lzma.compress(newc), "lzma": lzma.compress(newc, format=lzma.FORMAT_ALONE),
-             "bzip2": bz2.compress(newc)}
+             "bzip2": bz2.compress(newc), "lzop": lzop_file(newc)}
     if shutil.which("zstd"):
         parts["zstd"] = subprocess.run(["zstd", "-q", "-c"], input=newc, capture_output=True, check=True).stdout
     try:
@@ -1062,6 +1065,124 @@ def make_compress_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> li
     (work / "cut.Z").write_bytes(good[:100_000] if len(good) > 100_000 else good[:-1])
     (work / "corrupt.Z").write_bytes(good[:3] + b"\x61\xfe\xff" + good[6:])
     (work / "bits17.Z").write_bytes(b"\x1f\x9d\x91" + good[3:])
+    return files
+
+
+def lzo_library():
+    """The LZO library (liblzo2, which squashfs-tools and others bring in) through ctypes, or None."""
+    name = ctypes.util.find_library("lzo2")
+    return ctypes.CDLL(name) if name else None
+
+
+def lzo_block(data: bytes, best=False) -> bytes:
+    """One LZO1X block from liblzo2 (LZO1X-1, or LZO1X-999 for `best`); without the library, the data as it is,
+    which lzop_file then stores."""
+    lib = lzo_library()
+    if not lib:
+        return data
+    out = ctypes.create_string_buffer(len(data) + len(data) // 16 + 67)
+    size = ctypes.c_size_t(len(out))
+    work = ctypes.create_string_buffer(1 << 20)  # more than either needs
+    fn = lib.lzo1x_999_compress if best else lib.lzo1x_1_compress
+    assert fn(data, ctypes.c_size_t(len(data)), out, ctypes.byref(size), work) == 0
+    return out.raw[: size.value]
+
+
+LZOP_MAGIC = b"\x89LZO\0\r\n\x1a\n"
+
+
+def lzop_file(data: bytes, name=b"", best=False, sums=0x1, filt=0, header_crc=False, extra=None, old=False, block=256 << 10,
+              flags=0, method=None, needs=0x940) -> bytes:
+    """One lzop part, by hand as lzop 1.04 writes it. `sums`: the flags for each block's checksums (Adler-32 of the data 1
+    and packed data 2, CRC-32 100 and 200 hex); `old`: a header from before lzop 0.94, which has fewer fields."""
+    flags |= sums | (0x800 if filt else 0) | (0x1000 if header_crc else 0) | (0x40 if extra is not None else 0) | 0x03000000
+    check = zlib.crc32 if header_crc else zlib.adler32
+    method = method or (3 if best else 1)
+    head = struct.pack(">HHB", 0x930, 0x1000, method) if old else struct.pack(">HHHBB", 0x1040, 0x20A0, needs, method, 9 if best else 5)
+    head += struct.pack(">I", flags) + (struct.pack(">I", filt) if filt else b"")
+    head += struct.pack(">II", 0o100644, 1715000000) + (b"" if old else bytes(4)) + bytes([len(name)]) + name
+    out = LZOP_MAGIC + head + struct.pack(">I", check(head))
+    if extra is not None:
+        e = struct.pack(">I", len(extra)) + extra
+        out += e + struct.pack(">I", check(e))
+    for i in range(0, len(data), block):
+        raw = data[i:i + block]
+        less = bytes((c - (raw[k - filt] if k >= filt else 0)) & 255 for k, c in enumerate(raw)) if filt else raw
+        packed = lzo_block(less, best)
+        if len(packed) >= len(raw):
+            packed = less
+        out += struct.pack(">II", len(raw), len(packed))
+        for flag, fn, of in ((0x1, zlib.adler32, raw), (0x100, zlib.crc32, raw), (0x2, zlib.adler32, packed), (0x200, zlib.crc32, packed)):
+            if sums & flag and (flag in (0x1, 0x100) or len(packed) < len(raw)):
+                out += struct.pack(">I", fn(of))
+        out += packed
+    return out + bytes(4)
+
+
+# A file lzop 1.04 itself wrote (`lzop -9 hello.txt`), so there's a real one whatever is installed.
+REAL_LZOP = ("iUxaTwANChoKEEAgoAlAAwkDAAABAACBtGY40sAAAAAACWhlbGxvLnR4dHjZCHoAAAAyAAAAGdLtEgoiaGVsbG8gZnJvbSBsem9wLCA+QQAKEQAA"
+             "AAAAAA==")
+
+
+def make_lzop_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
+    """.lzo files: a real one, others built by hand around liblzo2's blocks (stored ones without it), and more from lzop
+    when it's installed, which then checks the hand-built ones too. Each entry: { file, want, parts, checksum, trailing }."""
+    files = []
+    lzop = shutil.which("lzop")
+    def add(name, want: str, raw: bytes, data: bytes, parts=1, checksum=True, trailing=0):
+        (work / name).write_bytes(data)
+        if not (work / want).exists():
+            (work / want).write_bytes(raw)
+        assert (work / want).read_bytes() == raw, want
+        if lzop:
+            # Exit status 2 is a warning: several files, or bytes after the end.
+            r = subprocess.run([lzop, "-dcq"], input=data, capture_output=True)
+            assert r.returncode in (0, 2) and r.stdout == raw, f"lzop -dc: {name}: {r.stderr}"
+        files.append({"file": name, "want": want, "parts": parts, "checksum": checksum, "trailing": trailing})
+    part, small = text[:1_000_000], text[:20_000]
+    add("real.lzo", "lzop-real.txt", b"hello from lzop, " * 2 + b"hello from lzop\n", base64.b64decode(REAL_LZOP))
+    add("text.lzo", "lzop-text.txt", part, lzop_file(part, b"notes.txt"))
+    add("text-999.lzo", "lzop-text.txt", part, lzop_file(part, best=True, sums=0x3))
+    add("crc.lzo", "lzop-text.txt", part, lzop_file(part, sums=0x300, header_crc=True, needs=0x1001))
+    add("allsums.lzo", "lzop-text.txt", part, lzop_file(part, sums=0x303))
+    add("nosum.lzo", "lzop-text.txt", part, lzop_file(part, sums=0), checksum=False)
+    add("filter1.lzo", "lzop-small.txt", small, lzop_file(small, filt=1, needs=0x950))
+    add("filter16.lzo", "lzop-small.txt", small, lzop_file(small, filt=16, needs=0x950, block=5000))
+    add("old.lzo", "lzop-small.txt", small, lzop_file(small, old=True))
+    add("extra.lzo", "lzop-small.txt", small, lzop_file(small, extra=b"some extra field"))
+    add("random.bin.lzo", "src/random.bin", SOURCES["random.bin"], lzop_file(SOURCES["random.bin"], sums=0x3))  # stored blocks
+    add("zeros.lzo", "lzop-zeros.bin", bytes(1_000_000), lzop_file(bytes(1_000_000)))
+    add("empty.lzo", "src/empty.txt", b"", lzop_file(b""))
+    add("picture.lzo", "png.bin", png, lzop_file(png))
+    add("multi.lzo", "lzop-multi.txt", b"part one\npart two\n",
+        lzop_file(b"part one\n", b"one.txt", flags=0x400) + lzop_file(b"", b"none.txt", flags=0x400) + lzop_file(b"part two\n", b"two.txt", flags=0x400), parts=3)
+    add("padded.lzo", "lzop-small.txt", small, lzop_file(small) + bytes(1000), trailing=1000)
+    add("trailing.lzo", "lzop-small.txt", small, lzop_file(small) + b"not lzop", trailing=8)
+    if lzop:
+        for opts in (["-1"], ["-9"], ["-F"], ["--crc32", "-CC"], ["--filter=3"]):
+            data = subprocess.run([lzop, "-c", *opts], input=part, check=True, capture_output=True).stdout
+            add(f"tool{''.join(opts)}.lzo", "lzop-text.txt", part, data, checksum="-F" not in opts)
+    tar = io.BytesIO()
+    with tarfile.open(fileobj=tar, mode="w") as t:
+        for n in SOURCES:
+            t.add(src / n, n)
+    (work / "python.tar.lzo").write_bytes(lzop_file(tar.getvalue()))
+    if (work / "newc.cpio").exists():
+        (work / "newc.cpio.lzo").write_bytes(lzop_file((work / "newc.cpio").read_bytes()))
+    # Damaged, or asking for something lzop doesn't have.
+    rnd = SOURCES["random.bin"][:1000]
+    good = lzop_file(rnd)  # one stored block, so a flipped byte is the checksum's to find
+    def flip(b, at): return b[:at] + bytes([b[at] ^ 0xFF]) + b[at + 1:]
+    (work / "badsum.lzo").write_bytes(flip(good, len(good) - 10))
+    (work / "badcrc.lzo").write_bytes(flip(lzop_file(rnd, sums=0x100), len(good) - 10))
+    (work / "badhead.lzo").write_bytes(flip(good, 26))
+    (work / "cut.lzo").write_bytes(good[:500])
+    (work / "noend.lzo").write_bytes(good[:-4])
+    size_at = len(good) - 4 - len(rnd) - 12
+    (work / "badsize.lzo").write_bytes(good[:size_at] + struct.pack(">I", 65 << 20) + good[size_at + 4:])
+    (work / "method.lzo").write_bytes(lzop_file(rnd, method=7))
+    (work / "newer.lzo").write_bytes(lzop_file(rnd, needs=0x2010))
+    (work / "flags.lzo").write_bytes(lzop_file(rnd, flags=0x4000))
     return files
 
 

@@ -32,6 +32,7 @@ const TYPES = [
   ['lz4', 'application/x-lz4', 0, [0x04, 0x22, 0x4d, 0x18]],
   ['lz4', 'application/x-lz4', 0, [0x02, 0x21, 0x4c, 0x18]], // the legacy format (lz4 -l, the kernel's)
   ['lz', 'application/x-lzip', 0, [...ascii('LZIP'), 1]], // version 1 (lzip 1.4 and later)
+  ['lzo', 'application/x-lzop', 0, [0x89, ...ascii('LZO\0\r\n\x1a\n')]], // lzop's
   ['Z', 'application/x-compress', 0, [0x1f, 0x9d]], // Unix compress; checked further below: 9 to 16 bits
   ['squashfs', 'application/vnd.squashfs', 0, ascii('hsqs')],
   ['squashfs', 'application/vnd.squashfs', 0, ascii('sqsh')], // big-endian (version 3 or older): unsquashfs says so
@@ -127,7 +128,7 @@ export function isSvg(b) {
  * 'iso' for an ISO 9660 image (read at byte 32769), 'uu' for text that starts with a uuencode `begin` line, 'hex' for an
  * xxd or hexdump -C dump, 'svg' for an SVG document (and 'svgz' gzipped), 'zlib' for zlib
  * data that inflates (a git object, a .zz),
- * 'tar.gz' / 'cpio.gz' (likewise .xz, .zst, .bz2, .lz4, .lz, .Z) for a compressed file whose content
+ * 'tar.gz' / 'cpio.gz' (likewise .xz, .zst, .bz2, .lz4, .lz, .lzo, .Z) for a compressed file whose content
  * starts with a tar / cpio header, or null.
  * Reads the first 512 bytes (and, when compressed, decompresses the first 512 bytes inside).
  */
@@ -151,7 +152,7 @@ export async function sniffFile(file) {
     return UU.test(text) ? 'uu' : HEX.test(text) ? 'hex' : null;
   }
   if (t.ext === 'zip') return zipImageType(head) || 'zip';
-  if (!['gz', 'xz', 'zst', 'bz2', 'lz4', 'lz', 'Z'].includes(t.ext)) return t.ext;
+  if (!['gz', 'xz', 'zst', 'bz2', 'lz4', 'lz', 'lzo', 'Z'].includes(t.ext)) return t.ext;
   // Look inside: a .tar.gz / .cpio.xz opens as an archive.
   const inner = new Uint8Array(HEAD);
   let n = 0;
@@ -161,8 +162,9 @@ export async function sniffFile(file) {
       : t.ext === 'zst' ? (await import('./zstd.js')).unzstd(file)
         : t.ext === 'lz4' ? (await import('./lz4.js')).unlz4(file)
           : t.ext === 'lz' ? (await import('./lzip.js')).unlzip(file)
-            : t.ext === 'Z' ? (await import('./compress.js')).uncompress(file)
-              : (await import('./bzip2.js')).bunzip2(file)).getReader();
+            : t.ext === 'lzo' ? (await import('./lzop.js')).unlzop(file)
+              : t.ext === 'Z' ? (await import('./compress.js')).uncompress(file)
+                : (await import('./bzip2.js')).bunzip2(file)).getReader();
   try {
     while (n < HEAD) {
       const { value, done } = await reader.read();

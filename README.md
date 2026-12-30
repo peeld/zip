@@ -1,6 +1,6 @@
 # ZipMedia
 
-File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, uncompress, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet). Files are never uploaded: all the
+File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, unlzop, uncompress, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet). Files are never uploaded: all the
 work happens in the user's tab. The site is plain static files with no build
 step. Third-party code is allowed only when it's light and earns its place,
 and it's vendored under `public/vendor/` (see
@@ -10,8 +10,8 @@ and it's vendored under `public/vendor/` (see
 
 The page is a terminal-style prompt (`>`) under one drop zone. Type `help` to
 list commands, then a command such as `unzip` or `zip`. Or just drop files:
-a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz / .tar.Z in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz / .cpio.Z or an .rpm in `uncpio`, a .7z in `un7z`, an .iso in `uniso`, a squashfs image (.sqfs, a .snap, an AppImage) in `unsquashfs`, a .gz in
-`gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .lz in `unlzip`, a .Z in `uncompress`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. Run `open` first and a dropped (or clicked) file goes to
+a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz / .tar.lzo / .tar.Z in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz / .cpio.lzo / .cpio.Z or an .rpm in `uncpio`, a .7z in `un7z`, an .iso in `uniso`, a squashfs image (.sqfs, a .snap, an AppImage) in `unsquashfs`, a .gz in
+`gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .lz in `unlzip`, a .lzo in `unlzop`, a .Z in `uncompress`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. Run `open` first and a dropped (or clicked) file goes to
 the command that reads it whatever is running, images to `convert` too, a layered Photoshop / OpenRaster file to `frames`; for a file with several pictures in it (frames, pages, layers) it offers the other of the two. `open <name>` does that for a file on the list. `file`
 says what each file on the list is (`ELF 64-bit LSB pie executable, x86-64`, `PNG image, 640 × 480`, `Microsoft Word document (.docx)`) and which command opens it. To check a download, run `hash` and drop the file
 together with its `SHA256SUMS` (or paste the expected hash). To convert an
@@ -58,7 +58,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, wasm)
-  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, compress.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, psd.js, frames.js, animate.js, sheet.js, crop.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
+  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, psd.js, frames.js, animate.js, sheet.js, crop.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -108,7 +108,7 @@ Use a recent Pillow. 12.3 passes; 9.0.1 (Ubuntu 22.04's) gives 8 false failures 
 the GIF, TIFF and PSD tests. A virtual environment with `pillow`, `brotli` and `lz4`
 covers all the Python modules.
 
-Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, binutils `ar`, `dpkg-deb` and coreutils `sha256sum` / `md5sum` for fixtures and extra checks; the ar and .deb checks are skipped without them). `xz` adds a few xz fixtures; `zstd` and `bzip2` make the zstd and bzip2 fixtures (those tests are skipped without them); libarchive (`libarchive13`, used through ctypes) and the 7-Zip command line (`7zz`, or p7zip's `7z`) make the 7z fixtures; `genisoimage` (or `mkisofs`) and `mkzftree` (zisofs-tools) make the ISO fixtures (a hand-built image is always tested); Pillow (`pip install pillow`) makes the image fixtures and checks the converted images (skipped without it); the Python `lz4` module (`pip install lz4`) makes the lz4 fixtures and checks the .lz4 files the browser writes (skipped without it); `lzip` adds lzip-made fixtures and checks the hand-built ones (those are always tested); `mksquashfs` (squashfs-tools) makes the squashfs fixtures (skipped without it); the Python `brotli` module (`pip install brotli`) is needed for the brotli tests, which are also skipped (SKIP lines) when the browser has no native brotli. Snap Firefox works too.
+Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, binutils `ar`, `dpkg-deb` and coreutils `sha256sum` / `md5sum` for fixtures and extra checks; the ar and .deb checks are skipped without them). `xz` adds a few xz fixtures; `zstd` and `bzip2` make the zstd and bzip2 fixtures (those tests are skipped without them); libarchive (`libarchive13`, used through ctypes) and the 7-Zip command line (`7zz`, or p7zip's `7z`) make the 7z fixtures; `genisoimage` (or `mkisofs`) and `mkzftree` (zisofs-tools) make the ISO fixtures (a hand-built image is always tested); Pillow (`pip install pillow`) makes the image fixtures and checks the converted images (skipped without it); the Python `lz4` module (`pip install lz4`) makes the lz4 fixtures and checks the .lz4 files the browser writes (skipped without it); `lzip` adds lzip-made fixtures and checks the hand-built ones (those are always tested); `lzop` does the same for the lzop ones, which are built around `liblzo2` (through ctypes; stored blocks only without it); `mksquashfs` (squashfs-tools) makes the squashfs fixtures (skipped without it); the Python `brotli` module (`pip install brotli`) is needed for the brotli tests, which are also skipped (SKIP lines) when the browser has no native brotli. Snap Firefox works too.
 
 ## Deploy
 
@@ -144,7 +144,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | sheet (contact sheet as an image) | untested | yes | untested |
 | crop | untested | yes | untested |
 | open / file | untested | yes | untested |
-| unxz / unzstd / bunzip2 / unlz4 / lz4 / unlzip / uncompress | untested | yes | untested |
+| unxz / unzstd / bunzip2 / unlz4 / lz4 / unlzip / unlzop / uncompress | untested | yes | untested |
 | un7z / uniso / unsquashfs | untested | yes | untested |
 | brotli / unbrotli (the browser's own codec) | untested | yes | untested |
 | zlib / unzlib | untested | yes | untested |
@@ -153,7 +153,7 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 
 ## Limits of lib/tar.js
 
-- Reads ustar, pax and GNU tars, plain or compressed with gzip, xz, zstd, bzip2, lz4, lzip or compress (.Z). Symlinks and hard links
+- Reads ustar, pax and GNU tars, plain or compressed with gzip, xz, zstd, bzip2, lz4, lzip, lzop or compress (.Z). Symlinks and hard links
   are listed but not extracted; device, fifo and sparse entries are skipped.
 - A compressed tar can only be read from the start: viewing or saving one file
   decompresses everything before it.
@@ -240,9 +240,9 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 ## Limits of lib/cpio.js
 
 - Reads newc (and newc+crc, checksum not checked), odc and old binary cpios,
-  plain or compressed (gzip, xz, zstd, bzip2, lz4, lzip, compress), and several archives end to end.
+  plain or compressed (gzip, xz, zstd, bzip2, lz4, lzip, lzop, compress), and several archives end to end.
 - An initramfs (an uncompressed microcode cpio, then the main one compressed
-  with gzip, xz, lzma, zstd, bzip2 or lz4) is read in full. Only one
+  with gzip, xz, lzma, zstd, bzip2, lz4 or lzop) is read in full. Only one
   compressed part is found: data after it is reported, not read.
 - .rpm packages: the payload cpio is read; signatures aren't checked. Delta
   rpms and packages with files over 4 GB (rpm's stripped cpio) are refused.
@@ -272,6 +272,12 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 
 - Decode only. A .Z file has no size, checksum or end mark, so some damage, and a
   file cut off between two codes, can't be noticed.
+
+## Limits of lib/lzop.js (`unlzop`)
+
+- Decode only. A .lzo made from several files is decompressed into one, joined, as
+  `lzop -dc` does; the file names inside are only shown.
+- Only lzop's own files: raw LZO data has no header to go by.
 
 ## Limits of lib/image.js (`convert`)
 

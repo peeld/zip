@@ -23,6 +23,7 @@ import { isLzmaAlone } from '../public/lib/lzma.js';
 import { unzstd, zstdInfo, unzstdName, isZstd, xxh64 } from '../public/lib/zstd.js';
 import { unlz4, lz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block } from '../public/lib/lz4.js';
 import { uncompress, uncompressName, compressBits } from '../public/lib/compress.js';
+import { unlzop, lzopInfo, unlzopName } from '../public/lib/lzop.js';
 import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/lib/lzip.js';
 import { compression } from '../public/lib/decompress.js';
 import { read7z, open7zEntry, sevenZipWalk, is7z } from '../public/lib/7z.js';
@@ -706,6 +707,64 @@ async function run() {
     const d = [await what('text-12.Z'), await what('python.tar.Z'), await what('bits17.Z')];
     check(d.join(' | ') === 'Unix compress data (.Z), codes up to 12 bits | tar archive, compressed with compress | Unix compress data (.Z), damaged: 17-bit codes',
       `describeFile: compress (${d.join(' | ')})`);
+  }
+
+  // 6l4. lzop (lib/lzop.js): a real file, ones built by lzop_file in run_tests.py, and lzop's own when it's installed.
+  {
+    const read = async (s) => bytes(await streamToBlob(s));
+    const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+    if (!manifest.lzops.some((x) => x.file.startsWith('tool-'))) skip('lzop: the lzop tool is not installed (only the hand-built fixtures)');
+    for (const x of manifest.lzops) {
+      const blob = await fx2(x.file);
+      const want = await bytes(await fx2(x.want));
+      let got = null, info = null, msg = '', progress = 0;
+      const t = performance.now();
+      try { got = await read(unlzop(blob, { onBytes: (n) => { progress += n; } })); info = await lzopInfo(blob); } catch (e) { msg = e.message; }
+      check(got && same(got, want) && progress === blob.size && info?.size === want.length && info.parts.length === x.parts
+        && info.checksum === x.checksum && info.trailing === x.trailing,
+        `unlzop: ${x.file} (${blob.size} -> ${want.length} bytes, ${Math.round(performance.now() - t)} ms) ${msg}`);
+    }
+    const [first] = (await lzopInfo(await fx2('real.lzo'))).parts;
+    check(first.name === 'hello.txt' && first.method === 'LZO1X-999' && first.level === 9 && first.mtime.toISOString() === '2024-05-06T12:53:20.000Z',
+      `lzopInfo: what lzop stored (${JSON.stringify(first)})`);
+    const names = (await lzopInfo(await fx2('multi.lzo'))).parts.map((p) => p.name);
+    check(names.join() === 'one.txt,none.txt,two.txt', `lzopInfo: several files (${names.join()})`);
+    const wrong = {
+      'badsum.lzo': 'lzop Adler-32 check failed: the data is corrupt', 'badcrc.lzo': 'lzop CRC-32 check failed: the data is corrupt',
+      'badhead.lzo': 'corrupt lzop file: the header checksum does not match', 'cut.lzo': 'lzop file is cut off', 'noend.lzo': 'lzop file is cut off',
+      'method.lzo': "lzop compression method 7 isn't supported (only LZO1X is)", 'newer.lzo': "this file needs lzop 2.01 or later, which isn't supported",
+      'flags.lzo': "this lzop file uses header flags that aren't known", 'src/random.bin': 'not an lzop file', 'src/empty.txt': 'not an lzop file',
+    };
+    for (const [n, want] of Object.entries(wrong)) {
+      const got = await err(async () => read(unlzop(await fx2(n))));
+      // lzopInfo doesn't look at the data, so a wrong checksum there is unlzop's to find.
+      const info = await err(async () => lzopInfo(await fx2(n)));
+      check(got === want && info === (/^bad(sum|crc)/.test(n) ? '' : want), `unlzop: ${n} (${got} | ${info})`);
+    }
+    const big = await err(async () => read(unlzop(await fx2('badsize.lzo'))));
+    check(big.startsWith('corrupt lzop file: block size, near byte '), `unlzop: a block over 64 MB (${big})`);
+    check(unlzopName('a.txt.lzo') === 'a.txt' && unlzopName('x.tzo') === 'x.tar' && unlzopName('pic.lzo', { ext: 'png' }) === 'pic.png'
+      && unlzopName('a.LZOP') === 'a' && unlzopName('data') === 'data.out', 'unlzopName');
+    // Archives inside lzop: untar / uncpio read them through lib/decompress.js.
+    const tz = await fx2('python.tar.lzo');
+    const t = await readTar(tz);
+    const hello = t.entries.find((e) => e.name === 'hello.txt');
+    check(await compression(tz) === 'lzop' && t.compressed === 'lzop' && t.entries.filter((e) => e.kind === 'file').length === manifest.sources.length
+      && same(await read(openTarEntry(tz, hello, { compressed: 'lzop' })), await bytes(await fx2('src/hello.txt'))), 'readTar: a .tar.lzo (list, open one entry)');
+    const types = [];
+    for (const n of ['text.lzo', 'python.tar.lzo']) types.push(await sniffFile(await fx2(n)));
+    if (manifest.cpios.length) {
+      const cz = await fx2('newc.cpio.lzo');
+      const c = await readCpio(cz);
+      check(c.compressed === 'lzop' && same(await read(openCpioEntry(cz, c.entries.find((e) => e.name === 'hello.txt'), { compressed: 'lzop' })), await bytes(await fx2('src/hello.txt'))),
+        'readCpio: a .cpio.lzo');
+      types.push(await sniffFile(cz));
+    }
+    check(types.join() === 'lzo,tar.lzo' + (manifest.cpios.length ? ',cpio.lzo' : ''), `sniffFile: lzo, tar.lzo, cpio.lzo (${types.join()})`);
+    const what = async (n) => (await describeFile(await fx2(n))).text;
+    const d = [await what('real.lzo'), await what('multi.lzo'), await what('python.tar.lzo'), await what('cut.lzo')];
+    check(d.join(' | ') === 'lzop compressed data, LZO1X-999, was "hello.txt", 50 bytes uncompressed | lzop compressed data, LZO1X-1, 3 files, 18 bytes uncompressed | tar archive, lzop-compressed | lzop compressed data',
+      `describeFile: lzop (${d.join(' | ')})`);
   }
 
   // 6l2. lzip (lib/lzip.js): members built by hand with Python's lzma, and by the lzip tool when it's installed.
@@ -2362,6 +2421,9 @@ async function run() {
     check(id([f('a.Z')]) === 'uncompress' && id([f('a.tar.Z')]) === 'untar' && id([f('a.taz')]) === 'untar' && id([f('i.cpio.Z')]) === 'uncpio'
       && by('a.dat', 'Z') === 'uncompress' && by('a.Z', 'tar.Z') === 'untar' && by('i.img', 'cpio.Z') === 'uncpio' && by('a.tar.Z', 'tar.Z', 'uncompress') === 'uncompress',
       'pickOp: .Z -> uncompress, .tar.Z/.taz or tar inside -> untar, cpio inside -> uncpio, uncompress keeps them while running');
+    check(id([f('a.lzo')]) === 'unlzop' && id([f('a.tar.lzo')]) === 'untar' && id([f('a.tzo')]) === 'untar' && id([f('i.cpio.lzo')]) === 'uncpio'
+      && by('a.dat', 'lzo') === 'unlzop' && by('a.lzo', 'tar.lzo') === 'untar' && by('i.img', 'cpio.lzo') === 'uncpio' && by('a.tar.lzo', 'tar.lzo', 'unlzop') === 'unlzop',
+      'pickOp: .lzo -> unlzop, .tar.lzo/.tzo or tar inside -> untar, cpio inside -> uncpio, unlzop keeps them while running');
     check(id([f('a.lz')]) === 'unlzip' && id([f('a.tar.lz')]) === 'untar' && id([f('i.cpio.lz')]) === 'uncpio' && id([f('a.tlz')]) === 'unxz'
       && by('a.dat', 'lz') === 'unlzip' && by('a.tlz', 'tar.lz') === 'untar' && by('a.tlz', 'lz') === 'unlzip' && by('i.img', 'cpio.lz') === 'uncpio'
       && by('a.tar.lz', 'tar.lz', 'unlzip') === 'unlzip',
@@ -2572,6 +2634,19 @@ async function run() {
         check(root.textContent.includes('xz file is cut off') && root.querySelector('button.primary').disabled, 'unxz op: rejects a cut-off file');
         await api.addFiles([{ path: 'arm.xz', file: new File([await fx2('arm.xz')], 'arm.xz') }]);
         check(root.textContent.includes("ARM filter isn't supported") && root.querySelector('button.primary').disabled, 'unxz op: rejects an unsupported filter');
+      }
+      if (op.id === 'unlzop') {
+        await api.addFiles([{ path: 'notes.txt.lzo', file: new File([await fx2('real.lzo')], 'notes.txt.lzo') }]);
+        check(root.querySelector('input').value === 'notes.txt' && root.textContent.includes('lzop, LZO1X-999, name hello.txt, 2024-05-06 12:53:20, checksum, 50 B uncompressed'),
+          `unlzop op: says what it is (${root.querySelector('.muted')?.textContent})`);
+        const { row, text } = await make(root);
+        check(row.startsWith('notes.txt') && text.startsWith('hello from lzop'), `unlzop op: makes the output (${row})`);
+        await api.addFiles([{ path: 'multi.lzo', file: new File([await fx2('multi.lzo')], 'multi.lzo') }]);
+        check(root.textContent.includes('3 files, joined into one'), 'unlzop op: says when it joins several files');
+        await api.addFiles([{ path: 'picture.lzo', file: new File([await fx2('picture.lzo')], 'picture.lzo') }]);
+        check(root.querySelector('input').value === 'picture.png' && root.textContent.includes('looks like PNG'), 'unlzop op: names the output from the content');
+        await api.addFiles([{ path: 'x.lzo', file: new File([await fx2('cut.lzo')], 'x.lzo') }]);
+        check(root.textContent.includes('lzop file is cut off') && root.querySelector('button.primary').disabled, 'unlzop op: rejects a file that is cut off');
       }
       if (op.id === 'uncompress') {
         await api.addFiles([{ path: 'notes.txt.Z', file: new File([await fx2('text-9.Z')], 'notes.txt.Z') }]);

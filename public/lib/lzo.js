@@ -1,4 +1,4 @@
-// LZO1X decompression (what squashfs's "lzo" compressor and lzop use), one
+// LZO1X decompression (what squashfs's "lzo" compressor and lzop use: lib/lzop.js), one
 // block at a time. Decode only. No DOM. Follows the Linux kernel's
 // lzo1x_decompress_safe: every read and write is bounds-checked, and the
 // block must end with the end-of-stream marker (a distance-16384 M4 match

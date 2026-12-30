@@ -83,7 +83,7 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
     allows a worker from one of our own URLs (which would get no CSP on Pages),
     so we never start one that way.
   - **What runs there:** only the jobs in `lib/tasks.js` (unxz, unzstd,
-    bunzip2, unlz4, unlzip, uncompress, lz4 compression, a zip entry for methods 12/14/93/95, a 7z folder,
+    bunzip2, unlz4, unlzip, unlzop, uncompress, lz4 compression, a zip entry for methods 12/14/93/95, a 7z folder,
     one squashfs file, an image conversion, a thumbnail). A message names
     a task; it never carries a module URL or code. `offload(task, blob, args)`
     returns a ReadableStream. The Blob is sent (cheap: no copy), chunks come
@@ -417,6 +417,29 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   (three members) and random fixtures. Damaged copies: a flipped byte, cut
   off, a wrong CRC, a wrong member size, version 0.
 
+## lzop (`lib/lzop.js`)
+- Our own, decode only (~170 lines), on `lib/lzo.js`. There's no spec: written from
+  lzop 1.04's source (`lzop.c`, `p_lzo.c`). Numbers are big-endian.
+- **Header:** a 9-byte magic number, then versions, method, level, flags, the
+  filter if there is one, mode, time, name, and a checksum of all that (Adler-32, or
+  CRC-32 if a flag says so). Before lzop 0.94 (header version `0x0940`) there's no
+  "needs version", level or high half of the time.
+- **Blocks:** size, packed size, checksums, data; a size of 0 ends the part. A
+  stored block (the two sizes are equal) leaves out the checksum of its packed
+  data, whatever the flags say. lzop writes 256 KB blocks; we take up to 64 MB, the format's limit.
+- **Filters** (`--filter=1` to `16`, for sound samples and the like): each byte less the one N before it,
+  within a block. The data's checksum is of the unfiltered bytes.
+- **An extra header field** is skipped, as lzop does. No version writes one.
+- **Several files in one** (`lzop a b -o x.lzo`) are joined, as `lzop -dc` does, and
+  the panel says so. What follows the last part is ignored, also as lzop does; the
+  panel says how much. A missing end mark is "cut off".
+- **Info without decompressing:** `lzopInfo(blob)` walks the block headers for the size.
+- The kernel's lzo initramfs is this format, so `uncpio` reads one.
+- Runs in a Web Worker: ~70 MB/s in Node.
+- `.tar.lzo` / `.tzo` / `.cpio.lzo` go through `lib/decompress.js` (`'lzop'`).
+- Tests: `lzop_file` in `run_tests.py` around `liblzo2`'s blocks, a small file from the real
+  lzop, and lzop's own check and files when it's installed.
+
 ## Unix compress (`lib/compress.js`)
 - Our own, decode only (~130 lines). A .Z file is `1f 9d`, a byte with the most
   bits a code can have (9 to 16) and the block mode flag (0x80), then LZW codes,
@@ -688,7 +711,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   straight after it is read too, so an initramfs that is several archives end
   to end (CPU microcode first) lists them all.
 - **Initramfs:** compressed data after an uncompressed cpio (gzip, xz,
-  legacy lzma, zstd or bzip2, sniffed by magic number) is the real initramfs
+  legacy lzma, zstd, bzip2, lz4 or lzop, sniffed by magic number) is the real initramfs
   after the microcode. It's read as a second **part**: `parts` is `[{ start,
   compressed, first, count }]`, and each entry has `part`. `openCpioEntry`
   and `cpioWalk` take `{ parts }` (the older `{ compressed }` still works for
@@ -1196,10 +1219,10 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), Z (Unix compress, 9 to 16 bits), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
-`tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.Z`) for a gzip (or xz, zstd, bzip2, lz4, lzip, compress) whose first decompressed
+`tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress) whose first decompressed
 bytes are a tar / cpio header, `lzma` for a legacy .lzma header (see xz above), `uu`
 for text starting with a uuencode `begin` line, `iso` for an ISO 9660
 image (`CD001` at byte 32769), `zlib` for zlib data that inflates, `svg` /
@@ -1213,9 +1236,9 @@ like file(1), for `file` and the line `open` prints. `several` says a file has
 'layers', 'frames', 'pages' or 'sizes' that `lib/frames.js` can list. It starts from
 `sniffFile`, then reads the first 4 KB (plus what a format needs from
 elsewhere: a zip's central directory, an ISO's volume descriptor, an rpm's
-headers, an lzip's trailers, an AppImage's squashfs superblock) for details.
+headers, an lzip's trailers, an lzop's block headers, an AppImage's squashfs superblock) for details.
 Formats no op reads (ELF / PE / Mach-O, Java classes, fonts, SQLite, PSD,
-MIDI, video containers, OLE2, CAB, lzop, xar, PEM / PGP / SSH keys, …)
+MIDI, video containers, OLE2, CAB, xar, PEM / PGP / SSH keys, …)
 are named from their own magic numbers there, not in `magic.js`: a new
 `sniffFile` type changes routing (an op with `sniff` stops taking a file by
 name once its type is known) and the names decoders give their output.
