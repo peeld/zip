@@ -3027,7 +3027,7 @@ def ico_entries(path: Path) -> list:
 
 # TIFF pages and ICO / CUR images for `frames` (lib/frames.js), with what Pillow says each holds:
 # (file, [(size, how Pillow gets that one)]). The browser's PNGs (pages-out/<file>-<n>.png) are checked against them.
-PAGE_FIXTURES = ["pages.tiff", "sizes.ico", "mixed.ico", "pointer.cur", "icon.icns", "raw.cr2"]
+PAGE_FIXTURES = ["pages.tiff", "sizes.ico", "mixed.ico", "pointer.cur", "icon.icns", "raw.cr2", "cube.dds"]
 
 
 def icns_pack(data: bytes) -> bytes:
@@ -3153,11 +3153,125 @@ def cr2_file() -> bytes:
     return bytes(out)
 
 
+def dds_file(w: int, h: int, body: bytes, *, dxgi=None, four=b"", masks=None, bits=32, flags=None, mips=1, depth=0,
+             caps2=0, dimension=3, misc=0, layers=1, alpha_mode=0) -> bytes:
+    """A .dds by the documented layout: `dxgi` for a DX10 header, else `four` letters or `masks` (R, G, B, A)."""
+    if dxgi is not None:
+        four = b"DX10"
+    pf = 4 if four else flags if flags is not None else 0x40 | (1 if masks[3] else 0)
+    head = struct.pack("<4s7I44x", b"DDS ", 124, 0x1007 | (0x20000 if mips > 1 else 0) | (0x800000 if depth else 0), h, w, 0, depth, mips)
+    head += struct.pack("<2I4s5I", 32, pf, four or bytes(4), 0 if four else bits, *(masks or [0] * 4)) + struct.pack("<5I", 0x1000, caps2, 0, 0, 0)
+    assert len(head) == 128
+    return head + (struct.pack("<5I", dxgi, dimension, misc, layers, alpha_mode) if dxgi is not None else b"") + body
+
+
+def dds_blocks(kind: str) -> bytes:
+    """Random blocks for a BC format, an equal share of each layout (BC6H, BC7). 40 × 30 pixels, or 56 × 8 for BC6H."""
+    rnd = random.Random(f"dds {kind}")
+    n, size = (28, 16) if kind.startswith("bc6") else (80, 8 if kind in ("bc1", "bc4") else 16)
+    out = [bytearray(rnd.randbytes(size)) for _ in range(n)]
+    for i, b in enumerate(out):
+        if kind == "bc7":
+            b[0] = (b[0] & ~((2 << i % 8) - 1) & 255) | 1 << i % 8
+        elif kind.startswith("bc6"):
+            mode = [0, 1, 2, 6, 10, 14, 18, 22, 26, 30, 3, 7, 11, 15][i % 14]
+            b[0] = (b[0] & ~(3 if mode < 2 else 31)) | mode
+    return b"".join(out)
+
+
+def linear_srgb(v: float) -> int:
+    """Linear light, clipped to 0-1, as an sRGB byte."""
+    v = min(1.0, max(0.0, v))
+    return round(255 * (12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055))
+
+
+def cube_faces() -> list:
+    return [Image.eval(alpha_pattern(16, 16).rotate(90 * (k % 4)), lambda v, k=k: (v + 20 * k) % 256) for k in range(6)]
+
+
+def make_dds_fixtures(d: Path):
+    """img/dds/<name>.dds, what each should come out as (<name>.rgba, or a hash) and list.json, for lib/dds.js.
+    Pillow reads BC1-5 and BC7. It gets BC6H and signed BC5 wrong in places, so for those the hash is of
+    lib/dds.js's own pixels, taken once a graphics driver (WebGL) had agreed with it on 65536 random blocks of each.
+    The rest are worked out here."""
+    d.mkdir()
+    listed = []
+
+    def add(name, data, want, stored, off=0):
+        (d / f"{name}.dds").write_bytes(data)
+        if isinstance(want, bytes):
+            (d / f"{name}.rgba").write_bytes(want)
+        listed.append({"name": name, "stored": stored, "off": off, "hash": want if isinstance(want, str) else None})
+
+    for kind, number, label in [("bc1", 71, "BC1"), ("bc2", 74, "BC2"), ("bc3", 77, "BC3"), ("bc4", 80, "BC4"), ("bc5", 83, "BC5"), ("bc7", 98, "BC7")]:
+        data = dds_file(40, 30, dds_blocks(kind), dxgi=number)
+        # The cards may round the colours in between either way.
+        add(kind, data, Image.open(io.BytesIO(data)).convert("RGBA").tobytes(), label, 0 if kind == "bc7" else 1)
+    old = dds_file(40, 30, dds_blocks("bc3"), four=b"DXT5")
+    add("dxt5", old, Image.open(io.BytesIO(old)).convert("RGBA").tobytes(), "BC3 (DXT5)", 1)
+    add("bc6", dds_file(56, 8, dds_blocks("bc6"), dxgi=95), "1bbc56d6dc8324b2", "BC6H")
+    add("bc6s", dds_file(56, 8, dds_blocks("bc6s"), dxgi=96), "4ce7f6ba8df8d974", "BC6H")
+    add("bc5s", dds_file(40, 30, dds_blocks("bc5s"), four=b"BC5S"), "33d35ea6fb735ccb", "BC5")
+
+    im = alpha_pattern(20, 10)
+    px = list(im.getdata())
+    solid = [(r, g, b, 255) for r, g, b, _ in px]
+    flat = lambda rows: bytes(v for p in rows for v in p)
+    wide = lambda v, n: round(v * 255 / ((1 << n) - 1))
+    each = lambda fmt, rows: b"".join(struct.pack(fmt, *(r if isinstance(r, tuple) else (r,))) for r in rows)
+    add("bgra", dds_file(20, 10, each("4B", [(b, g, r, a) for r, g, b, a in px]), masks=[0xff0000, 0xff00, 0xff, 0xff000000]), flat(px), "RGBA, 8-bit")
+    add("rgb24", dds_file(20, 10, each("3B", [(b, g, r) for r, g, b, _ in px]), masks=[0xff0000, 0xff00, 0xff, 0], bits=24), flat(solid), "RGB, 8-bit")
+    add("rgb565", dds_file(20, 10, each("<H", [r >> 3 << 11 | g >> 2 << 5 | b >> 3 for r, g, b, _ in px]), masks=[0xf800, 0x7e0, 0x1f, 0], bits=16),
+        flat((wide(r >> 3, 5), wide(g >> 2, 6), wide(b >> 3, 5), 255) for r, g, b, _ in px), "RGB, 6-bit")
+    add("grey", dds_file(20, 10, bytes(p[1] for p in px), masks=[0xff, 0, 0, 0], bits=8, flags=0x20000), flat((g, g, g, 255) for _, g, _, _ in px), "grey, 8-bit")
+    add("palette", dds_file(20, 10, flat((v, 255 - v, 7, 0) for v in range(256)) + bytes(range(200)), masks=[0] * 4, bits=8, flags=0x20),
+        flat((v, 255 - v, 7, 255) for v in range(200)), "palette, 8-bit")
+    signed = [((x * 13) % 256 - 128, (x * 7) % 256 - 128) for x in range(200)]
+    half_way = lambda v: int((max(-1, v / 127) + 1) / 2 * 255 + 0.5)
+    add("bump", dds_file(20, 10, each("2b", signed), masks=[0xff, 0xff00, 0, 0], bits=16, flags=0x80000), flat((half_way(u), half_way(v), 128, 255) for u, v in signed), "two channels, 8-bit")
+    rows = [(r << 2 | r >> 6, g << 2 | g >> 6, b << 2 | b >> 6, a >> 6) for r, g, b, a in px]
+    add("rgb10", dds_file(20, 10, each("<I", [r | g << 10 | b << 20 | a << 30 for r, g, b, a in rows]), dxgi=24),
+        flat((wide(r, 10), wide(g, 10), wide(b, 10), wide(a, 2)) for r, g, b, a in rows), "RGBA, 10-bit")
+    add("opaque", dds_file(20, 10, flat(px), dxgi=28, alpha_mode=3), flat(solid), "RGBA, 8-bit")
+    pre = [(r * a // 255, g * a // 255, b * a // 255, a) for r, g, b, a in px]
+    add("premultiplied", dds_file(20, 10, flat(pre), dxgi=28, alpha_mode=2),
+        flat((*(int(v * 255 / p[3] + 0.5) if p[3] else v for v in p[:3]), p[3]) for p in pre), "RGBA, 8-bit")
+    light = [(k / 150 - 0.1, (k % 20) / 16, 2.0 ** (k % 12 - 11), k / 199) for k in range(200)]
+    lit = lambda rows: flat((linear_srgb(r), linear_srgb(g), linear_srgb(b), 255) for r, g, b in rows)
+    add("f32", dds_file(20, 10, each("<4f", light), four=struct.pack("<I", 116)), flat((*map(linear_srgb, p[:3]), round(p[3] * 255)) for p in light), "RGBA float, 32-bit", 1)
+    halves = each("<3e", [p[:3] for p in light])
+    add("f16", dds_file(20, 10, b"".join(halves[6 * k:6 * k + 6] + struct.pack("<e", 1) for k in range(200)), dxgi=10),
+        lit(struct.iter_unpack("<3e", halves)), "RGBA float, 16-bit")
+    add("u16", dds_file(20, 10, each("<H", [k * 329 for k in range(200)]), dxgi=56), flat((*[round(k * 329 / 257)] * 3, 255) for k in range(200)), "one channel, 16-bit")
+    # Three floats in 32 bits: 6-bit (blue: 5) fractions with an exponent each, or 9 bits each with one between them.
+    small = [((k % 16) << 6 | k % 64, (k % 15) << 6 | k * 5 % 64, (k % 14) << 5 | k * 3 % 32) for k in range(200)]
+    real = lambda v, m: (1 + (v % m) / m) * 2.0 ** (v // m - 15) if v // m else v / m * 2.0 ** -14
+    add("r11g11b10", dds_file(20, 10, each("<I", [r | g << 11 | b << 22 for r, g, b in small]), dxgi=26), lit((real(r, 64), real(g, 64), real(b, 32)) for r, g, b in small), "RGB float, 11-bit")
+    shared = [(k * 2, 511 - k * 2, k, 8 + k % 9) for k in range(200)]
+    add("rgb9e5", dds_file(20, 10, each("<I", [r | g << 9 | b << 18 | e << 27 for r, g, b, e in shared]), dxgi=67),
+        lit((r * 2.0 ** (e - 24), g * 2.0 ** (e - 24), b * 2.0 ** (e - 24)) for r, g, b, e in shared), "RGB, shared exponent, 9-bit")
+
+    # Several images in one file; their smaller copies are filled with 0x99, which must not turn up.
+    copies = lambda size, n=1: b"\x99" * (n * size)
+    layer = lambda v: struct.pack("<2HI", v, v, 0)
+    add("array", dds_file(8, 8, b"".join(layer(v) * 4 + copies(8) for v in (0xf800, 0x7e0, 0x1f)), dxgi=71, layers=3, mips=2), bytes((255, 0, 0, 255)) * 64, "BC1", 0)
+    add("volume", dds_file(4, 4, b"".join(bytes((v,)) * 16 for v in (10, 20, 30)) + copies(4), dxgi=61, dimension=4, depth=3, mips=2), bytes((10, 10, 10, 255)) * 16, "one channel, 8-bit")
+    (d / "list.json").write_text(json.dumps(listed))
+
+
+def cube_file() -> bytes:
+    """img/cube.dds: a cube map, each face with a smaller copy, in blue-first order."""
+    swap = lambda im: Image.merge("RGBA", [im.getchannel(c) for c in "BGRA"]).tobytes()
+    return dds_file(16, 16, b"".join(swap(f) + bytes(8 * 8 * 4) for f in cube_faces()), masks=[0xff0000, 0xff00, 0xff, 0xff000000], mips=2, caps2=0xfe00)
+
+
 def make_page_fixtures(d: Path):
     """img/pages.tiff: pages of different sizes, kinds and compressions, then a thumbnail with a name and a
     JPEG 2000 page (which lib/tiff.js doesn't read) added by hand. img/sizes.ico: PNG entries (Pillow's
     default); mixed.ico: three images of one size (PNG, 32-bit and 8-bit BMP) and a small one; pointer.cur: BMP cursors.
-    icon.icns, raw.cr2: see icns_images and cr2_file."""
+    icon.icns, raw.cr2, cube.dds: see icns_images, cr2_file and cube_file."""
+    make_dds_fixtures(d / "dds")
+    (d / "cube.dds").write_bytes(cube_file())
     (d / "icon.icns").write_bytes(icns_file(icns_images()[0]))
     (d / "raw.cr2").write_bytes(cr2_file())
     grey = pattern(20, 50).convert("L")
@@ -3419,6 +3533,8 @@ def page_refs(src: Path, name: str) -> list:
     (None: one that can't be read)."""
     if name == "icon.icns":
         return icns_images()[1]
+    if name == "cube.dds":
+        return cube_faces()
     if name == "raw.cr2":
         preview, thumb = (Image.open(io.BytesIO(j)).convert("RGBA") for j in cr2_jpegs())
         return [preview.transpose(Image.ROTATE_270), thumb, pattern(20, 10).convert("RGBA"), None]
@@ -3473,7 +3589,8 @@ def verify_pages(work: Path, results: list):
               f"frames: {name}: {len(got)} of {len(refs)} images drawn, as Pillow reads them ({sizes}, alpha exact: {alpha_ok}, colour off by {worst} where alpha > 50)")
     for up, name, i in [("convert-pages.tiff-1.png", "pages.tiff", 1), ("convert-mixed.ico-2.png", "mixed.ico", 2),
                         ("convert-icon.icns-4.png", "icon.icns", 4), ("convert-icon.icns-7.png", "icon.icns", 7),
-                        ("convert-raw.cr2-0.png", "raw.cr2", 0)]:
+                        ("convert-raw.cr2-0.png", "raw.cr2", 0), ("convert-cube.dds-0.png", "cube.dds", 0),
+                        ("convert-cube.dds-3.png", "cube.dds", 3)]:
         p = out / up
         if not p.exists():
             check(False, f"convert -f: {up} wasn't made")

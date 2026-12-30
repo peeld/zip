@@ -2194,7 +2194,7 @@ async function run() {
     for (const b of [await img('opaque.bmp'), new Blob(['GIF89a\x40\x00\x30\x00\x00\x00\x00;'])]) {
       try { await readFrames(b); refused.push('read'); } catch (e) { refused.push(e.message); }
     }
-    check(refused[0] === 'not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, ICNS, OpenRaster or Photoshop)' && refused[1] === 'this GIF has no frames' && MAX_FRAMES === 10000,
+    check(refused[0] === 'not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, ICNS, DDS, OpenRaster or Photoshop)' && refused[1] === 'this GIF has no frames' && MAX_FRAMES === 10000,
       `readFrames: refuses what it can't read (${refused.join(' | ')})`);
 
     // convert -f: one frame, drawn in the worker. run_tests.py checks the uploads (frames-out/convert-*) against Pillow.
@@ -2253,7 +2253,7 @@ async function run() {
 
     // TIFF pages and ICO / CUR images: each its own size, never combined. run_tests.py checks the PNGs (pages-out/*) against Pillow.
     const pg = {};
-    for (const n of ['pages.tiff', 'sizes.ico', 'mixed.ico', 'pointer.cur', 'icon.icns', 'raw.cr2']) {
+    for (const n of ['pages.tiff', 'sizes.ico', 'mixed.ico', 'pointer.cur', 'icon.icns', 'raw.cr2', 'cube.dds']) {
       try { pg[n] = await readFrames(await img(n)); } catch (e) { check(false, `readFrames ${n}: ${e.message}`); }
     }
     const pdesc = (a) => a && `${a.label} ${a.kind} ${a.width}x${a.height}: ${a.frames.map((f) => `${f.w}x${f.h} ${f.stored}${f.note ? ` (${f.note})` : ''}${f.error ? ` [${f.error}]` : ''}`).join(' | ')}`;
@@ -2280,11 +2280,51 @@ async function run() {
       && imageNotes(cr2, 'jpeg').includes('a camera raw file: only its preview image (the first in the file) is read'), `imageInfo: a .cr2 is its preview (${says(cr2)} ${cr2.label})`);
     const said = await Promise.all(['icon.icns', 'raw.cr2'].map(async (n) => (await describeFile(new File([await img(n)], n))).text));
     check(said.join(' | ') === 'ICNS image, 128 × 128, with alpha, 9 sizes | Canon raw (CR2) image, 48 × 64, 4 pages', `describeFile: .icns and .cr2 (${said.join(' | ')})`);
-    for (const [n, i] of [['icon.icns', 4], ['raw.cr2', 0]]) {
+    for (const [n, i] of [['icon.icns', 4], ['raw.cr2', 0], ['cube.dds', 0]]) {
       const png = await convertImage(await img(n), { type: 'png' }).catch((e) => e);
       if (png instanceof Blob) await post(`/upload/pages-out/convert-${n}-${i}.png`, png);
       else check(false, `convertImage ${n}: ${png.message}`);
     }
+    // DDS textures: every pixel format, against run_tests.py make_dds_fixtures.
+    const { ddsInfo, readDds } = await import('../public/lib/dds.js');
+    const dds = (n) => img(`dds/${n}`), fits = () => {};
+    for (const { name, stored, off, hash } of await (await dds('list.json')).text().then(JSON.parse)) {
+      try {
+        const file = await dds(`${name}.dds`), t = await ddsInfo(file), { pixels } = await readDds(file, fits);
+        let got;
+        if (hash) got = [...new Uint8Array(await crypto.subtle.digest('SHA-256', pixels))].map((v) => v.toString(16).padStart(2, '0')).join('').slice(0, 16);
+        else {
+          const want = await bytes(await dds(`${name}.rgba`));
+          got = want.length === pixels.length ? want.reduce((m, v, i) => Math.max(m, Math.abs(v - pixels[i])), 0) : 'the wrong size';
+        }
+        check(t.stored === stored && (hash ? got === hash : got <= off), `readDds: ${name} (${t.stored}, ${hash ? 'pixels' : 'off by'} ${got})`);
+      } catch (e) { check(false, `readDds ${name}: ${e.message}`); }
+    }
+    check(pdesc(pg['cube.dds']) === `DDS images 16x16: ${['+X', '-X', '+Y', '-Y', '+Z', '-Z'].map((f) => `16x16 RGBA, 8-bit (the ${f} face)`).join(' | ')}`
+      && pg['cube.dds'].notes.join() === "its smaller copies (1 mip level) aren't listed", `readFrames: a cube map's faces (${pdesc(pg['cube.dds'])}; ${pg['cube.dds']?.notes})`);
+    const several = await Promise.all([['array.dds', 2], ['volume.dds', 1]].map(async ([n, k]) => {
+      const file = await dds(n), a = await readFrames(file);
+      return `${a.group} ${a.frames.map((f) => f.name)} ${(await readDds(file, fits, k)).pixels.subarray(0, 4)}`;
+    }));
+    check(several.join(' | ') === 'array layer-01,layer-02,layer-03 0,0,255,255 | volume slice-01,slice-02,slice-03 20,20,20,255', `readFrames: a DDS array and volume (${several.join(' | ')})`);
+    const cubeInfo = await imageInfo(await img('cube.dds')), lightInfo = await imageInfo(await dds('f32.dds'));
+    check(says(cubeInfo) === 'dds 16x16 alpha d8 o1 []' && imageNotes(cubeInfo, 'png').join('; ') === 'a cube map of 6 images: only the first is kept (-f picks another); lossless'
+      && imageNotes(lightInfo, 'png').join('; ') === 'floating point (linear light): made sRGB, clipped to 0-1; 32-bit: written as 8-bit; lossless',
+      `imageInfo: DDS (${says(cubeInfo)} ${imageNotes(cubeInfo, 'png').join('; ')} | ${imageNotes(lightInfo, 'png').join('; ')})`);
+    const ddsSaid = await Promise.all([img('cube.dds'), dds('bc7.dds'), dds('f32.dds')].map(async (f) => (await describeFile(new File([await f], 'a.dds'))).text));
+    check(ddsSaid.join(' | ') === 'DDS image, 16 × 16, with alpha, RGBA, cube map of 6 images | DDS image, 40 × 30, with alpha, BC7 | DDS image, 20 × 10, 32-bit, with alpha, RGBA float', `describeFile: DDS (${ddsSaid.join(' | ')})`);
+    // Damaged: cut off after two faces and a bit, a header claiming billions of images, no size, a format that isn't read.
+    const cubeBytes = await bytes(await img('cube.dds')), bc7Bytes = await bytes(await dds('bc7.dds'));
+    const patched = (b, at, v) => { const c = b.slice(); new DataView(c.buffer).setUint32(at, v, true); return new Blob([c]); };
+    const cutCube = await readFrames(new Blob([cubeBytes.subarray(0, 128 + 2 * 1280 + 100)]));
+    const cutPixels = (await cutCube.frames[2].decode()).pixels;
+    const claims = await readFrames(patched(bc7Bytes, 140, 0xffffffff));
+    const refusedDds = await Promise.all([patched(bc7Bytes, 16, 0), patched(bc7Bytes, 128, 107), patched(cubeBytes, 80, 0), new Blob([cubeBytes.subarray(0, 90)])]
+      .map((f) => imageInfo(f).then(says, (e) => e.message)));
+    check(cutCube.frames.length === 3 && cutCube.frames[2].note === 'the +Y face, cut off' && cutCube.notes[0] === 'the file is cut off: it should have 6 images' && cutPixels.length === 1024
+      && claims.frames.length === 1 && claims.notes[0] === 'the file is cut off: it should have 4294967295 images', `DDS: cut off, or claiming too much (${cutCube.notes} | ${claims.notes})`);
+    check(refusedDds.join(' | ') === "DDS, 0 × 30: can't convert it: it says it's 0 × 30 | DDS, 40 × 30: can't convert it: its pixel format (DXGI 107) isn't read"
+      + " | DDS, 16 × 16: can't convert it: its header doesn't say how the pixels are stored | can't decode this image: not a DDS file", `DDS: refused with the reason (${refusedDds.join(' | ')})`);
     // One with nothing to convert, one cut off in the middle of an image, and one that's only a header.
     const icnsBytes = await bytes(await img('icon.icns'));
     const chunkAt = (t) => { for (let at = 8; ; at += new DataView(icnsBytes.buffer).getUint32(at + 4)) if (String.fromCharCode(...icnsBytes.subarray(at, at + 4)) === t) return at; };
@@ -2318,6 +2358,9 @@ async function run() {
     await cadd('icon.icns');
     const tIcns = await convertTo({ to: 'png', frame: '8' }, 'convert-icon.icns-7.png', 'pages-out');
     check(tIcns?.startsWith('ICNS, 64 × 64') && tIcns.includes('only image 8 of 9 is kept'), `convert op: -f 8 of an .icns (${tIcns})`);
+    await cadd('cube.dds');
+    const tDds = await convertTo({ to: 'png', frame: '4' }, 'convert-cube.dds-3.png', 'pages-out');
+    check(tDds?.startsWith('DDS, 16 × 16') && tDds.includes('only image 4 of 6 is kept') && !tDds.includes('cube map of'), `convert op: -f 4 of a DDS cube map (${tDds})`);
     await cadd('mixed.ico');
     capi.setOptions({ frame: '' });
     await sleep(100);
@@ -3444,6 +3487,9 @@ async function run() {
         await api.addFiles([{ path: 'icon.icns', file: new File([await fx2('img/icon.icns')], 'icon.icns') }]);
         check(rows().map((r) => r[0]).join() === '32x32-1bit.png,32x32-8bit.png,48x48.png,16x16-32bit.png,128x128.png,16x16-32bit (2).png,16x16@2x.png,64x64.png,256x256.png'
           && status() === "icon.icns: ICNS, 9 images · 16 to 256 px · 1 can't be read (not extracted)", `frames op: an .icns file's images, named as Apple does (${status()} | ${rows().map((r) => r[0]).join()})`);
+        await api.addFiles([{ path: 'cube.dds', file: new File([await fx2('img/cube.dds')], 'cube.dds') }]);
+        check(rows().map((r) => r[0]).join() === 'px.png,nx.png,py.png,ny.png,pz.png,nz.png'
+          && status() === "cube.dds: DDS, cube map · 6 images · 16 × 16. Its smaller copies (1 mip level) aren't listed", `frames op: a DDS cube map's faces (${status()} | ${rows().map((r) => r[0]).join()})`);
         // OpenRaster layers: the merged image first, groups as folders, the one with no file listed with the reason.
         await api.addFiles([{ path: 'stack.ora', file: new File([await fx2('img/stack.ora')], 'stack.ora') }]);
         const ro = rows();
@@ -3466,7 +3512,7 @@ async function run() {
           && status() === "layers.psd: Photoshop, 5 layers · 48 × 32 · 1 hidden · 1 can't be read (not extracted)",
           `frames op: a Photoshop file's layers (${status()} | ${rpsd.join(' / ')})`);
         await api.addFiles([{ path: 'a.bmp', file: new File([await fx2('img/opaque.bmp')], 'a.bmp') }]);
-        check(status() === 'a.bmp: not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, ICNS, OpenRaster or Photoshop)' && !rows().length, `frames op: says what it can't read (${status()})`);
+        check(status() === 'a.bmp: not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, ICNS, DDS, OpenRaster or Photoshop)' && !rows().length, `frames op: says what it can't read (${status()})`);
         root.remove();
       }
       if (op.id === 'untar') {

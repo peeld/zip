@@ -59,7 +59,7 @@ const NAMES = {
   ora: 'OpenRaster image', kra: 'Krita image', psd: 'Photoshop image',
 };
 const COMPRESSED = { gz: 'gzip', xz: 'xz', zst: 'zstd', bz2: 'bzip2', lz4: 'lz4', lz: 'lzip', lzo: 'lzop', pbzx: 'pbzx' };
-const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd', 'icns']);
+const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd', 'icns', 'dds']);
 
 async function byType(file, b, type, found) {
   const [inner, outer] = type.split('.');
@@ -137,6 +137,7 @@ async function image(file, found) {
   else if (i.animated && ANIMATIONS.includes(i.format)) found.several = 'frames';
   else if (i.pages > 1) found.several = 'pages';
   else if (i.sizes > 1) found.several = 'sizes';
+  else if (i.images > 1) found.several = 'frames';
   const parts = [`${i.label} image`];
   if (i.width) parts[0] += `, ${i.width} × ${i.height}`;
   if (i.gzipped) parts.push('gzip-compressed');
@@ -147,6 +148,8 @@ async function image(file, found) {
   if (i.animated) parts.push('animated');
   if (i.pages > 1) parts.push(`${i.pages} pages`);
   if (i.sizes > 1) parts.push(`${i.sizes} sizes`);
+  if (i.format === 'dds') parts.push(i.compression.replace(/, \d+-bit$/, ''));
+  if (i.images > 1) parts.push(`${i.kind} of ${i.images} images`);
   if (i.layers != null) parts.push(`${i.layers} layer${i.layers === 1 ? '' : 's'}`);
   if (i.raw && !/raw/.test(i.label)) parts.push('camera raw');
   if (i.script) parts.push('has scripts');

@@ -25,6 +25,7 @@
 // - ICO / CUR: a PNG entry is a PNG file as it is; a BMP one (a DIB with an
 //   AND mask) becomes an ICO of that one image, its palette padded to full size.
 // - ICNS: lib/icns.js; its PNGs as they are, the older kinds decoded there.
+// - DDS: lib/dds.js; a cube map's faces, an array's layers, a volume's slices (`kind`: 'images').
 // - TIFF: lib/tiff.js decodes the page itself (the browser can't).
 // - OpenRaster: a zip; stack.xml lists the layer PNGs, top first, with their
 //   offsets, opacity, mode and visibility; nested <stack>s are groups.
@@ -111,7 +112,8 @@ const frame = (f) => ({ x: 0, y: 0, delay: 0, dispose: 'none', blend: 'over', da
  *     repeats after the first play; APNG / WebP: plays in all; null: no loop
  *     count, plays once), frames, notes: [short phrases: a cut-off file, odd delays] }
  * A TIFF ('tif', kind 'pages'), ICO / CUR ('ico', kind 'icons') or ICNS ('icns', the same) gives its
- * pages or images as frames, each its own size at 0,0; width and height are
+ * pages or images as frames, each its own size at 0,0 (so does a DDS: 'dds', kind 'images', each with a
+ * `name`; `group` is 'cube map', 'array', 'volume' or ''); width and height are
  * the largest one's. An OpenRaster file ('ora', kind 'layers') gives its merged
  * image and then its layers, bottom first, at their offsets on its canvas; so
  * does a Photoshop file ('psd', label 'Photoshop' or 'Photoshop PSB').
@@ -124,6 +126,7 @@ export async function readFrames(blob) {
     return pages(await tiffFrames(blob, await import('./tiff.js')));
   }
   if (magic === 'icns') return pages(await icnsFrames(blob));
+  if (magic === 'DDS ') return pages(await ddsFrames(blob, await import('./dds.js')));
   if (magic === '8BPS') return psdFrames(blob, await import('./psd.js'));
   if (magic === 'PK\x03\x04') {
     const type = zipImageType(start);
@@ -136,7 +139,7 @@ export async function readFrames(blob) {
   else if (be32(b, 0) === 0x89504e47 && be32(b, 4) === 0x0d0a1a0a) anim = pngFrames(blob, b);
   else if (str(b, 0, 4) === 'RIFF' && str(b, 8, 4) === 'WEBP') anim = webpFrames(blob, b);
   else if (isIco(b)) return pages(icoFrames(blob, b));
-  else throw new Error('not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, ICNS, OpenRaster or Photoshop)');
+  else throw new Error('not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, ICNS, DDS, OpenRaster or Photoshop)');
   anim.kind = 'animation';
   if (!anim.frames.length) throw new Error(`this ${anim.label} has no frames`);
   const big = tooBig(anim.width, anim.height);
@@ -480,6 +483,25 @@ async function icnsFrames(blob) {
   return { format: 'icns', label: 'ICNS', kind: 'icons', frames, notes };
 }
 
+/** A DDS texture's images at their full size: a cube map's faces are named px, nx, … (+X, -X), as 3D tools do. */
+async function ddsFrames(blob, dds) {
+  const t = await dds.ddsInfo(blob);
+  if (t.unsupported) throw new Error(`DDS, ${t.width} × ${t.height}: can't read it: ${t.unsupported}`);
+  const check = (w, h) => {
+    const big = tooBig(w, h);
+    if (big) throw new Error(big);
+  };
+  const frames = t.images.map((m, k) => frame({
+    w: t.width, h: t.height, name: m.name, stored: t.stored,
+    note: [m.note, m.cut && 'cut off'].filter(Boolean).join(', '),
+    decode: () => dds.readDds(blob, check, k),
+  }));
+  return { format: 'dds', label: 'DDS', kind: 'images', group: t.kind, frames, notes: [
+    t.images.length < t.wanted && `the file is cut off: it should have ${t.wanted} images`,
+    t.mips > 1 && `its smaller copies (${t.mips - 1} mip level${t.mips === 2 ? '' : 's'}) aren't listed`,
+    t.linear && 'linear light made sRGB, clipped to 0-1'].filter(Boolean) };
+}
+
 // ---------------------------------------------------------------- OpenRaster layers
 
 /** The most of stack.xml read. */
@@ -667,13 +689,14 @@ export function frameLabel(anim, i) {
   const num = String(i + 1).padStart(Math.max(2, String(anim.frames.length).length), '0');
   const size = `${f.w} × ${f.h}`;
   if (anim.kind === 'icons') return size;
+  if (anim.kind === 'images') return anim.frames[i].name;
   if (anim.kind === 'pages') return `${num} · ${size}`;
   if (anim.kind !== 'layers') return anim.frames.length > 1 ? `${num} · ${f.delay} ms` : num;
   return f.merged ? 'merged' : [f.name.split('/').pop(), f.opacity < 1 && `${Math.round(f.opacity * 100)}%`, f.hidden && 'hidden'].filter(Boolean).join(' · ');
 }
 
 /** A frame's noun, for messages: 'frame 3', 'page 3', 'image 3', 'layer 3'. */
-export const itemName = (anim) => ({ pages: 'page', icons: 'image', layers: 'layer' }[anim.kind] || 'frame');
+export const itemName = (anim) => ({ pages: 'page', icons: 'image', images: 'image', layers: 'layer' }[anim.kind] || 'frame');
 
 async function bitmap(anim, i) {
   const f = anim.frames[i];

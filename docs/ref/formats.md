@@ -913,6 +913,26 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
     mask. `icl4` / `icl8` and the like: indexes into the Mac's system palettes,
     using that mask.
   `largest` is what `convert` takes: the biggest that can be read, then the most bits.
+- **DDS (`lib/dds.js`)**, loaded only for one (`DDS ` and the header size 124
+  in `sniffType`). 128 bytes of header, 20 more when its letters are `DX10`
+  (a DXGI_FORMAT number, cube flag, array size, alpha mode), then the pixels,
+  top row first, rows not padded.
+  - The order: each array layer, each cube face (+X, -X, +Y, -Y, +Z, -Z), each
+    of its mip levels. A volume instead keeps all its slices together, level
+    by level. `ddsInfo` lists images at full size only, and stops at the end of the file, so a
+    header can't make it list billions.
+  - BC1: two 5-6-5 colours and 2 bits a pixel; the first not above the second
+    means three colours and clear. BC2 adds 4-bit alpha, BC3 a BC4 block for
+    alpha. BC4 is one channel (two ends, 3 bits a pixel), BC5 two of them.
+  - BC6H and BC7: the lowest bits pick a mode, which says how many sets the
+    pixels are in (`TWO`, `THREE`), the bits of the ends and of the numbers.
+    The first pixel of each set has a number one bit short (`SHORT_TWO`,
+    `SHORT_THREE`). BC6H's fields are scattered: `BC6` gives them in stored order.
+    Its result is half floats.
+  - Floats are linear light: sRGB, clipped to 0-1, not the alpha. One channel
+    is shown as grey; with two, blue is 0 (half way in a signed format, whose -1 to 1
+    is shown as 0 to 255). DXT2, DXT4 and alpha mode 2 are premultiplied: undone. Alpha mode 3: opaque.
+  - Don't check BC6H or signed BC5 against Pillow: it's wrong in places. WebGL is right.
 - **Photoshop (.psd, .psb) is ours (`lib/psd.js`)**, loaded only for one.
   `sniffType` knows `8BPS` (version 1 PSD, 2 PSB). `psdInfo(blob)` reads the
   header, the image resources (1057 version info: `hasRealMergedData`; 1039
@@ -1051,6 +1071,8 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
     (planes 1 and the DIB's bits, since a CUR keeps its hotspot there), the
     DIB. A palette shorter than 2^bits (`biClrUsed`) is padded to full size:
     see "Browser gotchas".
+  - DDS (`format: 'dds'`, `kind: 'images'`): `lib/dds.js` (above). Each has a
+    `name` (`px`, `layer-02`, `slice-01`); `group` is 'cube map', 'array', 'volume' or ''.
   - ICNS (`format: 'icns'`, `kind: 'icons'`): `lib/icns.js` (above). `scale` 2
     marks an @2x image, which the op names `16x16@2x.png`.
   - OpenRaster layers (`kind: 'layers'`): `oraStack(xml)` finds `<stack>` and
@@ -1306,7 +1328,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), icns, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), icns, dds, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`, `.pbzx`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress, pbzx) whose first decompressed

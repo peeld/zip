@@ -4,7 +4,7 @@
 // at that moment, combined with the frames before it as a browser plays it;
 // --raw gives each frame as stored instead (its own rectangle, often just the
 // part that changed). Also the pages of a TIFF (alias `pages`) and the images
-// of an ICO / CUR / ICNS, each its own size; and the layers of an OpenRaster or Photoshop file
+// of an ICO / CUR / ICNS, each its own size; the faces, layers or slices of a DDS texture; and the layers of an OpenRaster or Photoshop file
 // (alias `layers`): its merged image first, then each layer alone on the
 // image's canvas (--raw: as stored), groups as folders.
 //
@@ -54,7 +54,7 @@ function animation(anim, raw, num) {
 
 function pages(anim, num) {
   const icons = anim.kind === 'icons';
-  const names = icons ? iconNames(anim.frames) : anim.frames.map((f, i) => `page-${num(i)}.png`);
+  const names = icons ? iconNames(anim.frames) : anim.kind === 'images' ? anim.frames.map((f) => `${f.name}.png`) : anim.frames.map((f, i) => `page-${num(i)}.png`);
   const entries = anim.frames.map((f, i) => ({
     name: names[i],
     size: null,
@@ -67,7 +67,7 @@ function pages(anim, num) {
   const n = anim.frames.length;
   const sizes = [...new Set(anim.frames.map(sizeOf))];
   const bad = anim.frames.filter((f) => f.error).length;
-  const summary = [plural(n, icons ? 'image' : 'page'),
+  const summary = [anim.group, plural(n, anim.lib.itemName(anim)),
     sizes.length === 1 ? sizes[0] : icons ? `${Math.min(...anim.frames.map((f) => f.w))} to ${anim.width} px` : `up to ${sizeOf({ w: anim.width, h: anim.height })}`,
     bad && `${bad} can't be read (not extracted)`];
   return { entries, columns: [{ label: 'Size' }, { label: 'Stored' }, { label: 'Note' }], summary, notes: [], sequential: false };

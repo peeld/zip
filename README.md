@@ -15,7 +15,7 @@ a single .zip opens in `unzip` (type the password into its panel if the zip is e
 the command that reads it whatever is running, images to `convert` too, a layered Photoshop / OpenRaster file to `frames`; for a file with several pictures in it (frames, pages, layers) it offers the other of the two. `open <name>` does that for a file on the list. `file`
 says what each file on the list is (`ELF 64-bit LSB pie executable, x86-64`, `PNG image, 640 × 480`, `Microsoft Word document (.docx)`) and which command opens it. To check a download, run `hash` and drop the file
 together with its `SHA256SUMS` (or paste the expected hash). To convert an
-image (PNG, JPEG, GIF, WebP, BMP, ICO, ICNS, AVIF, TIFF, a Canon CR2's preview, TGA, QOI, PBM / PGM / PPM / PAM, SVG, and
+image (PNG, JPEG, GIF, WebP, BMP, ICO, ICNS, AVIF, TIFF, a Canon CR2's preview, TGA, DDS, QOI, PBM / PGM / PPM / PAM, SVG, and
 Photoshop / OpenRaster / Krita for their merged image in;
 PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out, and an animation to
 APNG, WebP or GIF with every frame: `convert webp --speed 2`), run
@@ -23,7 +23,7 @@ APNG, WebP or GIF with every frame: `convert webp --speed 2`), run
 frames of an animated GIF, APNG or WebP, each as a PNG of the whole picture at
 that moment (`--raw`: as stored), to view, save or extract; `convert -f 12`
 converts just frame 12. `frames` (or `pages`) lists the pages of a TIFF and
-the sizes in an ICO / CUR / ICNS the same way, and `-f` picks one of them too, or a
+the sizes in an ICO / CUR / ICNS and the faces of a DDS cube map the same way, and `-f` picks one of them too, or a
 layer (`convert -f 2`, `convert -f "Layer 1"`). `animate` is the reverse: it
 packs the images on the list into one GIF, WebP or APNG, in name order
 (`animate webp -d 80`). `sheet` puts them on one image as labelled tiles, or the
@@ -58,7 +58,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, wasm)
-  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, psd.js, frames.js, animate.js, sheet.js, crop.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
+  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, psd.js, frames.js, animate.js, sheet.js, crop.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -139,7 +139,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | encode / decode (base32, ascii85, quoted-printable, URL) | yes | yes | yes |
 | hash (copy needs https or localhost) | yes | yes | yes |
 | convert (images) | yes | yes | 16.4+ (no WebP output) |
-| frames (GIF / APNG / WebP, TIFF pages, ICO / ICNS sizes, ORA / PSD layers) | untested | yes | untested |
+| frames (GIF / APNG / WebP, TIFF pages, ICO / ICNS sizes, DDS faces, ORA / PSD layers) | untested | yes | untested |
 | animate (images to GIF / WebP / APNG) | untested | yes | untested |
 | sheet (contact sheet as an image) | untested | yes | untested |
 | crop | untested | yes | untested |
@@ -207,6 +207,8 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
   listed with the reason, and left out of the contact sheet and "Extract
   all". Only the IFD chain: images in SubIFDs (a camera raw's full image)
   aren't pages.
+- The faces of a DDS cube map, the layers of an array and the slices of a volume
+  are listed at full size (`px.png` is the +X face). Mip levels are only counted.
 - Layers of an OpenRaster or Photoshop file: the stored merged image first,
   then each layer alone at its place on a clear canvas (`--raw`: its own
   size), groups as folders. Opacity, blend mode and hidden are listed, not
@@ -317,7 +319,7 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
   picks (`-f 3`, `-f last`), drawn with the frames before it the way a
   browser plays them (`lib/frames.js`). An animated AVIF or SVG gives only
   its first. One size of an ICO (the browser's pick, or the one `-f` picks)
-  or ICNS (the largest that isn't JPEG 2000, or `-f`'s),
+  or ICNS (the largest that isn't JPEG 2000, or `-f`'s), the first image of a DDS (or `-f`'s),
 the first page of a TIFF (or `-f`'s), the merged image of a layered file (or
   the layer `-f` picks by number or name, alone on the canvas), the first image of a multi-image PNM.
 - EXIF rotation is applied; then EXIF (and GPS), XMP, ICC profiles and text
@@ -333,9 +335,11 @@ the first page of a TIFF (or `-f`'s), the merged image of a layered file (or
   90 unless set (`-q`). Resizing (`-w` / `-h`) shrinks by halves, then a
   last high-quality `drawImage` step; it goes through the canvas, so a
   resized image is never pixel-exact.
-  Between TGA / QOI / PNM in and GIF / BMP / TGA / QOI / PPM out there's no canvas,
+  Between TGA / DDS / QOI / PNM in and GIF / BMP / TGA / QOI / PPM out there's no canvas,
   so every pixel is kept exactly; anything else goes through the canvas,
   which loses the colour of fully transparent pixels.
+- A DDS is read by `lib/dds.js`: BC1 to BC7 (DXT, ATI1 / ATI2), uncompressed and
+  float. Floats become sRGB, clipped to 0-1, so anything brighter is white.
 - A TGA has no magic number: one is recognised by its TGA 2.0 footer or a
   `.tga` name. A 32-bit TGA whose alpha is all zero is taken as opaque.
 - At most 32767 pixels a side and 16384² pixels in all (Chrome's canvas

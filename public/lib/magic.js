@@ -16,6 +16,7 @@ const TYPES = [
   ['qoi', 'image/qoi', 0, ascii('qoif')],
   ['psd', 'image/vnd.adobe.photoshop', 0, ascii('8BPS')], // and .psb (version 2)
   ['icns', 'image/icns', 0, ascii('icns')], // macOS icons
+  ['dds', 'image/vnd-ms.dds', 0, [...ascii('DDS '), 124, 0, 0, 0]], // game textures; 124 is the header's size
   ['tif', 'image/tiff', 0, ascii('II*\0')], // and camera raws: .cr2, .dng, …
   ['tif', 'image/tiff', 0, ascii('MM\0*')],
   ['tif', 'image/tiff', 0, ascii('II+\0')], // BigTIFF

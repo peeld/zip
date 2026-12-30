@@ -6,7 +6,13 @@ Image phase 7 is done: contact sheets, layered files, `frames`, animated output,
 the others are in [../done/](../done/) from 2026-12-26 on), and so is `crop`
 ([../done/2026-12-29-crop.md](../done/2026-12-29-crop.md)). `.icns` and a Canon
 `.cr2`'s preview are read too ([../done/2026-12-30-icns.md](../done/2026-12-30-icns.md));
-the next easy image formats are `.cr3` previews, `.dds` and `.exr` (HEIC is on hold). Of the archive commands in
+so are `.dds` textures ([../done/2026-12-30-dds.md](../done/2026-12-30-dds.md));
+the next easy image formats are `.exr` and `.cr3` previews (HEIC is on hold). Neither has a plan yet:
+  - `.exr`: floats in linear light, so shown as `lib/dds.js` shows them (sRGB, clipped to 0-1). It has its own
+    compressions (ZIP, PIZ, PXR24, B44, DWA) and tiles as well as rows; start with none, RLE and ZIP, and refuse the rest by name.
+  - `.cr3`: an MP4-like box file (`ftypcrx `), not a TIFF. Only its JPEG preview is wanted, as for `.cr2`.
+
+Of the archive commands in
 [new-ops.md](new-ops.md), `uncompress`, `unlzop`, `unxar` and `uncab` are done
 ([../done/2026-12-29-uncompress.md](../done/2026-12-29-uncompress.md),
 [../done/2026-12-30-unlzop.md](../done/2026-12-30-unlzop.md),
@@ -18,10 +24,14 @@ table in [new-ops.md](new-ops.md). It has no plan yet.
 - Work is on the `zlib` branch (the name is from an older feature), one commit per
   feature, well ahead of `main` and not pushed. Run `git status` first: a finished feature waits there, uncommitted, until
   someone asks for the commit.
-- The last full test run, with .icns and .cr2 in: 2059 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
+- The last full test run, with .dds in: 2096 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
   Now and then a `cli-zc*.zip: no password / a wrong one` check fails by chance: 1 wrong ZipCrypto password in 256
   gets past its check byte, and 7-Zip salts those zips afresh each run. Run it again. Use a Python with a recent Pillow; see the README, "Test".
-- Still to try by hand: a .Z file made by a real `compress`, a real macOS .xip and a .pkg with a pbzx payload, and the
+- A quicker loop than the full run (about 3.5 minutes): run one block of `test/zip-test.js` on its own page, with
+  the fixtures `run_tests.py` makes for it. `node --check` a copy of the test file first: a syntax error there only
+  shows up as a run that times out with no results. `lib/` runs in Node on real files, except what needs a canvas.
+- Pillow isn't always right (BC6H, one kind of `.icns`): when it disagrees, find a second opinion before changing our code.
+- Still to try by hand: a real block-compressed (BC1 to BC7) .dds, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a real macOS .xip and a .pkg with a pbzx payload, and the
   commands the README's browser table marks "untested" in Chrome and Safari.
 
 ## Zip
