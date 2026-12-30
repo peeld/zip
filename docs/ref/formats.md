@@ -84,7 +84,7 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
     so we never start one that way.
   - **What runs there:** only the jobs in `lib/tasks.js` (unxz, unzstd,
     bunzip2, unlz4, unlzip, unlzop, uncompress, lz4 compression, a zip entry for methods 12/14/93/95, a 7z folder,
-    one squashfs file, one xar file, pbzx, an image conversion, a thumbnail). A message names
+    one squashfs file, one xar file, a cab folder, pbzx, an image conversion, a thumbnail). A message names
     a task; it never carries a module URL or code. `offload(task, blob, args)`
     returns a ReadableStream. The Blob is sent (cheap: no copy), chunks come
     back transferred, and the worker decodes one chunk ahead of the reader.
@@ -1205,6 +1205,27 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   `run_tests.py`. 7-Zip reads back those with zlib, bzip2 and stored files. Ten real .pkg
   files were also tried by hand (see [../done/2026-12-30-unxar.md](../done/2026-12-30-unxar.md)).
 
+## cab (`lib/cab.js`, `lib/lzx.js`)
+- Our own, decode only, after Microsoft's MS-CAB, checked against libmspack. A
+  header, the folders, the files, then blocks of up to 32 KB unpacked. A "folder" is one compressed
+  stream holding many files end to end, not a directory (names have `\` in them for that).
+  It's decoded once for "Extract all" (`cabWalk`), and up to the file for one (`openCabEntry`), in a worker.
+- **MSZIP:** `CK`, then Deflate data that can refer to the 32 KB before the block. The browser's
+  `DecompressionStream` takes no such history, so it goes in front of the block as a stored
+  Deflate block, and its output is dropped. `lib/inflate.js` does this as fast as
+  the native one (~80 MB/s in Node), as the blocks are small.
+- **LZX:** 32 KB frames, one a block, each starting on a new 16-bit word; Huffman tables sent as
+  differences from the last ones; the last three offsets; a window of 32 KB to 2 MB. CALL
+  targets (E8) are made relative again on the way out. ~60 MB/s in Node. WIM and CHM use variants, which aren't read.
+- **Checksums:** XORed 32-bit words; 0 means none. 7-Zip counts a block's reserved bytes
+  and cabextract doesn't, which only matters when they aren't zero. Either is accepted.
+- **Sets:** folder numbers `FFFD` to `FFFF` say a file starts or goes on in another cab. Those are listed
+  with `special`, and so is anything else in a folder that started in the cab before.
+- **Names** are Windows-1252 unless the file's UTF-8 flag (`0x80`) is set.
+- A worker transfers each chunk to the page, so a decoder must copy any output it needs again.
+- Tests: `cab_file` and `LzxPacker` (a small LZX compressor) in `run_tests.py`, read back by 7-Zip and
+  cabextract. 234 real cabs were also tried by hand (see [../done/2026-12-30-uncab.md](../done/2026-12-30-uncab.md)).
+
 ## pbzx (`lib/pbzx.js`)
 - What Apple wraps the cpio in a .pkg's `Payload` or a .xip's `Content` with. No spec: the
   layout is from the open source pbzx tools. `pbzx`, the chunk size (16 MB), then
@@ -1255,7 +1276,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`, `.pbzx`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress, pbzx) whose first decompressed
@@ -1274,7 +1295,7 @@ like file(1), for `file` and the line `open` prints. `several` says a file has
 elsewhere: a zip's central directory, an ISO's volume descriptor, an rpm's
 headers, an lzip's trailers, an lzop's block headers, an AppImage's squashfs superblock) for details.
 Formats no op reads (ELF / PE / Mach-O, Java classes, fonts, SQLite, PSD,
-MIDI, video containers, OLE2, CAB, PEM / PGP / SSH keys, …)
+MIDI, video containers, OLE2, PEM / PGP / SSH keys, …)
 are named from their own magic numbers there, not in `magic.js`: a new
 `sniffFile` type changes routing (an op with `sniff` stops taking a file by
 name once its type is known) and the names decoders give their output.

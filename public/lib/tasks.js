@@ -30,6 +30,8 @@ export const TASKS = {
   squashfs: async (blob, data) => (await import('./squashfs.js')).squashfsFile(blob, data),
   /** One file in a xar archive; `blob` is the archive, args the entry's `data` from readXar. */
   xar: async (blob, data) => (await import('./xar.js')).xarFile(blob, data),
+  /** One cab folder's whole output; `blob` is the .cab, args the folder from readCab. */
+  cab: async (blob, folder) => (await import('./cab.js')).cabFolder(blob, folder),
   /** One 7z folder's whole output; `blob` is the .7z, args the folder from read7z. */
   '7z': async (blob, folder) => (await import('./7z.js')).folderStream(blob, folder),
   /**

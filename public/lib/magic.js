@@ -36,6 +36,7 @@ const TYPES = [
   ['Z', 'application/x-compress', 0, [0x1f, 0x9d]], // Unix compress; checked further below: 9 to 16 bits
   ['pbzx', 'application/x-pbzx', 0, ascii('pbzx')], // Apple's, around the cpio in a .pkg or .xip
   ['xar', 'application/x-xar', 0, ascii('xar!')], // and macOS .pkg, .xip
+  ['cab', 'application/vnd.ms-cab-compressed', 0, ascii('MSCF\0\0\0\0')], // and .msu
   ['squashfs', 'application/vnd.squashfs', 0, ascii('hsqs')],
   ['squashfs', 'application/vnd.squashfs', 0, ascii('sqsh')], // big-endian (version 3 or older): unsquashfs says so
   ['appimage', 'application/vnd.appimage', 0, [0x7f, ...ascii('ELF')]], // checked further below: "AI" 2 at byte 8

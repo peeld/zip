@@ -10,13 +10,16 @@ zips the browser wrote with zipfile and `unzip -t`.
 import base64
 import binascii
 import bz2
+import collections
 import ctypes
 import ctypes.util
 import functools
 import gzip
 import hashlib
+import heapq
 import http.server
 import io
+import itertools
 import os
 import json
 import lzma
@@ -135,6 +138,7 @@ def make_fixtures(work: Path) -> dict:
     lzops = make_lzop_fixtures(work, src, text, png)
     compresses = make_compress_fixtures(work, src, text, png)
     xars = make_xar_fixtures(work, src)
+    cabs = make_cab_fixtures(work, src)
     bzip2s = make_bzip2_fixtures(work, src, text, png)
     inflates = make_inflate_fixtures(work, text)
     sevenzips = make_7z_fixtures(work, src)
@@ -143,7 +147,7 @@ def make_fixtures(work: Path) -> dict:
     images = make_image_fixtures(work)
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
-                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "compresses": compresses, "squashfs": sqfs,
+                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "cabs": cabs, "compresses": compresses, "squashfs": sqfs,
                                                     "images": images, "isos": isos, "cryptZips": crypt_zips, "zlibs": zlibs}))
     return {"zips": zips}
 
@@ -1377,6 +1381,314 @@ def make_xar_fixtures(work: Path, src: Path) -> list:
     for _ in range(300):
         deep = [{"name": "d", "type": "directory", "kids": deep}]
     (work / "deep.xar").write_bytes(xar_file(deep))
+    return out
+
+
+class LzxPacker:
+    """A small LZX compressor (hash-table matches, no lazy ones), for the cab fixtures. blocks: [(type, size)], types 1 verbatim,
+    2 aligned, 3 uncompressed, repeated until the data ends. x86: make CALL targets absolute first, as makecab does."""
+    SLOTS = {15: 30, 16: 32, 17: 34, 18: 36, 19: 38, 20: 42, 21: 50}
+
+    def __init__(self, window: int, blocks: list, x86=False):
+        self.window, self.blocks, self.x86 = window, blocks, x86
+        self.extra = [0 if i < 4 else min(17, (i >> 1) - 1) for i in range(50)]
+        self.base = [sum(1 << e for e in self.extra[:i]) for i in range(50)]
+
+    @staticmethod
+    def lengths(freq: dict, n: int, limit: int) -> list:
+        """Huffman code lengths of at most `limit` bits. The code is always complete: with one symbol, a second gets a code too."""
+        freq = {s: f for s, f in freq.items() if f}
+        if not freq:
+            return [0] * n
+        if len(freq) == 1:
+            freq[0 if 0 not in freq else 1] = 1
+        while True:
+            heap = [(f, s, (s,)) for s, f in freq.items()]
+            heapq.heapify(heap)
+            lens = dict.fromkeys(freq, 0)
+            while len(heap) > 1:
+                a, b = heapq.heappop(heap), heapq.heappop(heap)
+                for s in a[2] + b[2]:
+                    lens[s] += 1
+                heapq.heappush(heap, (a[0] + b[0], a[1], a[2] + b[2]))
+            if max(lens.values()) <= limit:
+                return [lens.get(s, 0) for s in range(n)]
+            freq = {s: (f + 1) // 2 for s, f in freq.items()}
+
+    @staticmethod
+    def codes(lens: list) -> list:
+        out, code = [0] * len(lens), 0
+        for length in range(1, 17):
+            code <<= 1
+            for s, n in enumerate(lens):
+                if n == length:
+                    out[s] = code
+                    code += 1
+        return out
+
+    def put(self, value, n):
+        self.acc = (self.acc << n) | value
+        self.n += n
+        while self.n >= 16:
+            self.n -= 16
+            self.out += struct.pack("<H", (self.acc >> self.n) & 0xFFFF)
+            self.acc &= (1 << self.n) - 1
+
+    def align(self, always=False):
+        if self.n or always:
+            self.put(0, 16 - self.n)
+
+    def put_lengths(self, old: list, new: list):
+        """Differences from the old lengths, with the run codes: 17 and 18 for zeros, 19 for a length 4 or 5 times over."""
+        syms, i = [], 0
+        while i < len(new):
+            run = 1
+            while i + run < len(new) and new[i + run] == new[i]:
+                run += 1
+            if new[i] == 0 and run >= 20:
+                run = min(run, 51); syms.append((18, run - 20, 5, None))
+            elif new[i] == 0 and run >= 4:
+                run = min(run, 19); syms.append((17, run - 4, 4, None))
+            elif run >= 4:
+                run = min(run, 5); syms.append((19, run - 4, 1, (old[i] - new[i]) % 17))
+            else:
+                run = 1; syms.append(((old[i] - new[i]) % 17, 0, 0, None))
+            i += run
+        freq = collections.Counter(s[0] for s in syms) + collections.Counter(s[3] for s in syms if s[3] is not None)
+        lens = self.lengths(freq, 20, 15)
+        codes = self.codes(lens)
+        for n in lens:
+            self.put(n, 4)
+        for s, extra, bits, then in syms:
+            self.put(codes[s], lens[s])
+            self.put(extra, bits)
+            if then is not None:
+                self.put(codes[then], lens[then])
+
+    def pack(self, data: bytes) -> list:
+        """[(packed, size)] for each 32 KB frame."""
+        frame = 1 << 15
+        size = len(data)
+        self.acc = self.n = 0
+        self.out = bytearray()
+        self.put(1 if self.x86 else 0, 1)
+        if self.x86:
+            self.put(size >> 16, 16); self.put(size & 0xFFFF, 16)
+            buf = bytearray(data)
+            for f in range(0, size, frame):
+                i, end = f, min(size, f + frame) - 10
+                while i < end:
+                    if buf[i] != 0xE8:
+                        i += 1; continue
+                    rel, = struct.unpack_from("<i", buf, i + 1)
+                    if -i <= rel < size - i:
+                        struct.pack_into("<i", buf, i + 1, rel + i)
+                    elif size - i <= rel < size:
+                        struct.pack_into("<i", buf, i + 1, rel - size)
+                    i += 5
+            data = bytes(buf)
+        frames, seen, recent = [], {}, [1, 1, 1]
+        main, length = [0] * (256 + 8 * self.SLOTS[self.window]), [0] * 249
+        odd = False
+        def end_frame(at):
+            nonlocal frames
+            self.align()
+            frames.append((bytes(self.out), at - frame * len(frames)))
+            self.out.clear()
+        at, kinds = 0, itertools.cycle(self.blocks)
+        while at < size:
+            kind, n = next(kinds)
+            stop = min(size, at + n)
+            if odd:
+                self.out += b"\0"
+            odd = False
+            self.put(kind, 3); self.put(stop - at, 24)
+            if kind == 3:
+                self.align(always=self.n == 0)
+                self.out += struct.pack("<III", *recent)
+                odd = (stop - at) % 2 == 1
+                while at < stop:
+                    e = min(stop, (at // frame + 1) * frame)
+                    self.out += data[at:e]
+                    at = e
+                    if at == stop and odd and (at % frame == 0 or at == size):
+                        self.out += b"\0"; odd = False
+                    if at % frame == 0 or at == size:
+                        end_frame(at)
+                continue
+            # Tokens first (to count them), then the codes, then the tokens packed.
+            tokens, i = [], at
+            while i < stop:
+                limit = min(stop, (i // frame + 1) * frame, i + 257) - i
+                best, off = 0, 0
+                for o in ([*recent, i - seen.get(data[i:i + 3], i)] if limit >= 3 else recent):
+                    if not 0 < o <= min(i, (1 << self.window) - 3):
+                        continue
+                    k = 0
+                    while k < limit and data[i + k] == data[i + k - o]:
+                        k += 1
+                    if k > best:
+                        best, off = k, o
+                if best < 2 or (best == 2 and off not in recent):
+                    best = 1
+                    tokens.append((i, data[i], None, None))
+                else:
+                    if off == recent[0]: slot, low = 0, 0
+                    elif off == recent[1]: slot, low = 1, 0; recent[0], recent[1] = recent[1], recent[0]
+                    elif off == recent[2]: slot, low = 2, 0; recent[0], recent[2] = recent[2], recent[0]
+                    else:
+                        slot = next(s for s in range(49, 2, -1) if self.base[s] <= off + 2)
+                        low = off + 2 - self.base[slot]
+                        recent = [off, recent[0], recent[1]]
+                    tokens.append((i, 256 + slot * 8 + min(best - 2, 7), best - 9 if best >= 9 else None, (slot, low)))
+                for j in range(i, i + best):
+                    seen[data[j:j + 3]] = j
+                i += best
+            use_low = lambda t: kind == 2 and t[3] and self.extra[t[3][0]] >= 3
+            if kind == 2:
+                a_lens = self.lengths(collections.Counter([t[3][1] & 7 for t in tokens if use_low(t)] or [0]), 8, 7)
+                a_codes = self.codes(a_lens)
+                for x in a_lens:
+                    self.put(x, 3)
+            new = self.lengths(collections.Counter(t[1] for t in tokens), len(main), 16)
+            self.put_lengths(main[:256], new[:256]); self.put_lengths(main[256:], new[256:])
+            main, m_codes = new, self.codes(new)
+            new = self.lengths(collections.Counter(t[2] for t in tokens if t[2] is not None), 249, 16)
+            self.put_lengths(length, new)
+            length, l_codes = new, self.codes(new)
+            for k, t in enumerate(tokens):
+                _, sym, more, offset = t
+                self.put(m_codes[sym], main[sym])
+                if more is not None:
+                    self.put(l_codes[more], length[more])
+                if offset:
+                    extra = self.extra[offset[0]]
+                    if use_low(t):
+                        self.put(offset[1] >> 3, extra - 3); self.put(a_codes[offset[1] & 7], a_lens[offset[1] & 7])
+                    else:
+                        self.put(offset[1], extra)
+                e = tokens[k + 1][0] if k + 1 < len(tokens) else stop
+                if e % frame == 0 or e == size:
+                    end_frame(e)
+            at = stop
+        return frames
+
+
+def mszip_blocks(data: bytes, level=9) -> list:
+    out = []
+    for i in range(0, len(data), 1 << 15):
+        z = zlib.compressobj(level, zlib.DEFLATED, -15, zdict=data[max(0, i - (1 << 15)):i]) if i else zlib.compressobj(level, zlib.DEFLATED, -15)
+        part = data[i:i + (1 << 15)]
+        out.append((b"CK" + z.compress(part) + z.flush(), len(part)))
+    return out
+
+
+def cab_checksum(b: bytes, s=0) -> int:
+    n = len(b) // 4 * 4
+    for w, in struct.iter_unpack("<I", b[:n]):
+        s ^= w
+    return s ^ int.from_bytes(b[n:], "big")
+
+
+def cab_file(folders: list, reserve=None, prev=None, next=None, part=0, sums=True, fill=b"\0") -> bytes:
+    """A cab by hand. folders: [(type word, [(packed, size)], [(name bytes, size, offset, attributes, folder number or None)])].
+    reserve: (header, folder, block) bytes of reserved space; `fill`: what's in the blocks'."""
+    flags = (1 if prev else 0) | (2 if next else 0) | (4 if reserve else 0)
+    head = b""
+    if reserve:
+        head += struct.pack("<HBB", *reserve) + b"\xAA" * reserve[0]
+    for name in (prev, next):
+        if name:
+            head += name.encode() + b"\0Disk 1\0"
+    rh, rf, rd = reserve or (0, 0, 0)
+    names = b"".join(struct.pack("<IIHHHH", size, off, i if num is None else num, 0x58A6, 0x66A0, attr) + name + b"\0"
+                     for i, (_, _, files) in enumerate(folders) for name, size, off, attr, num in files)
+    files_at = 36 + len(head) + len(folders) * (8 + rf)
+    body, table, at = b"", b"", files_at + len(names)
+    for kind, blocks, _ in folders:
+        table += struct.pack("<IHH", at + len(body), len(blocks), kind) + b"\xBB" * rf
+        for packed, size in blocks:
+            tail = struct.pack("<HH", len(packed), size) + fill * rd
+            body += struct.pack("<I", cab_checksum(tail, cab_checksum(packed)) if sums else 0) + tail + packed
+    total = at + len(body)
+    return (struct.pack("<4sIIIIIBBHHHHH", b"MSCF", 0, total, 0, files_at, 0, 3, 1, len(folders), sum(len(f[2]) for f in folders), flags, 7, part)
+            + head + table + names + body)
+
+
+def make_cab_fixtures(work: Path, src: Path) -> list:
+    """.cab files by hand: stored, MSZIP and LZX (every window, every kind of block), read back by 7-Zip and cabextract when they're
+    installed. Each entry: { file, files: { name: fixture with its content }, methods }."""
+    out = []
+    text = (work / "bgzf-like.txt").read_bytes()[:150_000] if (work / "bgzf-like.txt").exists() else SOURCES["hello.txt"] * 10
+    rng = random.Random(6)
+    # x86-like: calls to the same few places from everywhere, some of them out of range, between random bytes.
+    code = bytearray()
+    while len(code) < 100_000:
+        target = rng.choice([500, 20_000, 70_000, 99_000, 10 ** 8])
+        code += rng.randbytes(rng.randint(3, 12)) + b"\xE8" + struct.pack("<i", target - len(code) if rng.random() < 0.9 else rng.randint(-2 ** 31, 2 ** 31 - 1))
+    data = {**SOURCES, "text.txt": text, "code.bin": bytes(code)}
+    for n in ("text.txt", "code.bin"):
+        (work / f"cab-{n}").write_bytes(data[n])
+    where = {n: f"src/{n}" for n in SOURCES} | {n: f"cab-{n}" for n in ("text.txt", "code.bin")}
+    pack = {"stored": lambda d: (0, [(d[i:i + (1 << 15)], len(d[i:i + (1 << 15)])) for i in range(0, len(d), 1 << 15)]),
+            "MSZIP": lambda d: (1, mszip_blocks(d))}
+    def lzx(window, blocks, x86=False): return lambda d: (3 | window << 8, LzxPacker(window, blocks, x86).pack(d))
+    def folder(names, how):
+        files, raw = [], b""
+        for n in names:
+            utf = not n.isascii()
+            files.append((n.replace("/", "\\").encode(), len(data[n]), len(raw), 0x20 | (0x80 if utf else 0), None))
+            raw += data[n]
+        return (*how(raw), files)
+    def add(name, folders, methods, tools=(find_7z(), shutil.which("cabextract")), **kw):
+        b = cab_file([folder(n, how) for n, how in folders], **kw)
+        (work / name).write_bytes(b)
+        files = {n: where[n] for names, _ in folders for n in names}
+        out.append({"file": name, "files": files, "methods": methods})
+        for tool in tools:
+            if not tool:
+                continue
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                cmd = [tool, "-q", "-d", tmp, str(work / name)] if "cabextract" in tool else [tool, "x", "-tcab", f"-o{tmp}", str(work / name)]
+                r = subprocess.run(cmd, capture_output=True)
+                assert r.returncode == 0, f"{tool}: {name}: {r.stdout[-300:]} {r.stderr[-300:]}"
+                for n, f in files.items():
+                    if n.isascii():  # how a tool names the others depends on the locale
+                        assert (Path(tmp) / n).read_bytes() == (work / f).read_bytes(), f"{tool}: {name}: {n}"
+    every = list(data)
+    add("stored.cab", [(every, pack["stored"])], "stored")
+    add("mszip.cab", [(every, pack["MSZIP"])], "MSZIP")
+    add("reserve.cab", [(["hello.txt", "empty.txt"], pack["MSZIP"]), (["random.bin"], pack["stored"])], "MSZIP,stored", reserve=(20, 4, 3))
+    # Whether a block's checksum covers its reserved bytes is only a question when they aren't zero: 7-Zip says yes, cabextract no.
+    add("reserve-fill.cab", [(["hello.txt"], pack["MSZIP"])], "MSZIP", tools=(find_7z(),), reserve=(0, 0, 3), fill=b"\xCC")
+    add("nosum.cab", [(["hello.txt"], pack["MSZIP"])], "MSZIP", sums=False)
+    mixed = [(1, 40_000), (2, 50_001), (3, 20_001), (3, 40_000), (2, 32_768), (3, 7), (1, 9000)]
+    add("lzx.cab", [(every, lzx(16, mixed))], "LZX")
+    add("lzx-x86.cab", [(["code.bin", "text.txt"], lzx(17, [(2, 1 << 20)], x86=True))], "LZX")
+    # A small window that wraps round, and the largest.
+    add("lzx-15.cab", [(["text.txt", "code.bin"], lzx(15, [(1, 70_000), (3, 32_769), (2, 60_000)]))], "LZX")
+    add("lzx-21.cab", [(["text.txt", "random.bin", "hello.txt"], lzx(21, [(2, 100_000), (1, 33_000)]))], "LZX")
+
+    # Damaged, part of a set, or packed in a way we don't read.
+    hello = SOURCES["hello.txt"]
+    one = lambda how, **kw: cab_file([folder(["hello.txt"], how)], **kw)
+    def flip(b, at): return b[:at] + bytes([b[at] ^ 0xFF]) + b[at + 1:]
+    good = one(pack["MSZIP"])
+    (work / "badsum.cab").write_bytes(flip(good, len(good) - 5))
+    (work / "cut.cab").write_bytes(good[:-20])
+    (work / "cuthead.cab").write_bytes(good[:50])
+    (work / "badzip.cab").write_bytes(flip(one(pack["MSZIP"], sums=False), good.index(b"CK")))
+    (work / "size.cab").write_bytes(cab_file([(1, [(mszip_blocks(hello)[0][0], 11_000)], [(b"hello.txt", 11_000, 0, 32, None)])]))
+    (work / "badlzx.cab").write_bytes(cab_file([(3 | 16 << 8, [(b"\xff" * 40, 12_000)], [(b"hello.txt", 12_000, 0, 32, None)])]))
+    (work / "quantum.cab").write_bytes(cab_file([(2 | 16 << 8, [(b"junk", 12_000)], [(b"hello.txt", 12_000, 0, 32, None)])]))
+    (work / "version.cab").write_bytes(good[:25] + b"\x02" + good[26:])
+    (work / "folder.cab").write_bytes(cab_file([(0, [(b"abc", 3)], [(b"a.txt", 3, 0, 32, 5)])]))
+    # The middle one of a set: a file from the cab before, two of its own, and one that goes on in the next.
+    (work / "part.cab").write_bytes(cab_file([
+        (0, [(b"tail" + b"mine", 8)], [(b"before.txt", 100, 0, 32, 0xFFFD), (b"after-it.txt", 4, 96, 32, None)]),
+        (0, [(b"whole.", 6)], [(b"whole.txt", 6, 0, 32, None)]),
+        (0, [(b"first" + b"half", 9), (b"mor", 0)], [(b"first.txt", 5, 0, 32, None), (b"goes-on.txt", 500, 5, 32, 0xFFFE)]),
+    ], prev="ONE.CAB", next="THREE.CAB", part=1))
     return out
 
 

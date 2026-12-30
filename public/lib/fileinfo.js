@@ -51,7 +51,7 @@ export async function describeFile(file, type) {
 
 const NAMES = {
   zip: 'Zip archive', gz: 'gzip compressed data', bz2: 'bzip2 compressed data', xz: 'xz compressed data',
-  '7z': '7-Zip archive', rar: 'RAR archive', zst: 'Zstandard compressed data', lz4: 'LZ4 compressed data', lz: 'lzip compressed data', lzo: 'lzop compressed data', Z: 'Unix compress data (.Z)', pbzx: 'pbzx compressed data (xz chunks, from a macOS package)', xar: 'xar archive',
+  '7z': '7-Zip archive', rar: 'RAR archive', zst: 'Zstandard compressed data', lz4: 'LZ4 compressed data', lz: 'lzip compressed data', lzo: 'lzop compressed data', Z: 'Unix compress data (.Z)', pbzx: 'pbzx compressed data (xz chunks, from a macOS package)', xar: 'xar archive', cab: 'Microsoft Cabinet archive (.cab)',
   tar: 'tar archive', rpm: 'RPM package', deb: 'Debian package', a: 'ar archive', cpio: 'cpio archive',
   wasm: 'WebAssembly module', mp3: 'MP3 audio', ogg: 'Ogg data', flac: 'FLAC audio', wav: 'WAVE audio',
   mp4: 'ISO media (MP4)', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
@@ -89,6 +89,10 @@ async function byType(file, b, type, found) {
     case 'cpio': return b ? `cpio archive (${(await import('./cpio.js')).cpioFormat(b)})` : 'cpio archive';
     case 'rpm': return rpm(file);
     case 'deb': return 'Debian binary package';
+    case 'cab': {
+      const c = await (await import('./cab.js')).readCab(file);
+      return [`${NAMES.cab}, ${c.entries.length} file${c.entries.length === 1 ? '' : 's'}`, c.methods.join(' + '), (c.prev || c.next) && `part ${c.part} of a set`].filter(Boolean).join(', ');
+    }
     case 'xar': return xar(file);
     case 'squashfs': return squashfs(b);
     case 'appimage': {
@@ -296,7 +300,6 @@ const SIGNATURES = [
   [[0x1a, 0x45, 0xdf, 0xa3], (b) => (latin1(b.subarray(0, 64)).includes('webm') ? 'WebM video' : 'Matroska video (.mkv)')],
   [ascii('RIFF'), riff],
   [[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1], () => 'Microsoft compound document (old Office .doc / .xls / .ppt, .msi)'],
-  [ascii('MSCF'), (b) => `Microsoft Cabinet archive (.cab), ${le16(b, 28)} file${le16(b, 28) === 1 ? '' : 's'}`],
   [ascii('LZIP'), (b) => `lzip compressed data, version ${b[4]}`], // version 0; magic.js has version 1
   [[0x1f, 0x9d], (b) => `Unix compress data (.Z), damaged: ${b[2] & 0x1f}-bit codes`], // magic.js has 9 to 16
   [ascii('dex\n'), (b) => `Android Dalvik executable (dex), version ${latin1(b.subarray(4, 7))}`],

@@ -25,6 +25,7 @@ import { unlz4, lz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block } from '../publi
 import { uncompress, uncompressName, compressBits } from '../public/lib/compress.js';
 import { unlzop, lzopInfo, unlzopName } from '../public/lib/lzop.js';
 import { readXar, xarFile } from '../public/lib/xar.js';
+import { readCab, openCabEntry, cabWalk } from '../public/lib/cab.js';
 import { unpbzx } from '../public/lib/pbzx.js';
 import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/lib/lzip.js';
 import { compression } from '../public/lib/decompress.js';
@@ -851,6 +852,71 @@ async function run() {
     const d = [];
     for (const n of ['real-two.xar', 'hello.pkg', 'badtocsum.xar']) d.push((await describeFile(await fx2(n))).text);
     check(d.join(' | ') === 'xar archive, 2 files | macOS installer package (xar archive), 3 files, signed | xar archive', `describeFile: xar (${d.join(' | ')})`);
+  }
+
+  // 6l6. cab (lib/cab.js, lib/lzx.js): built by cab_file and LzxPacker in run_tests.py, which 7-Zip and cabextract read back.
+  {
+    const read = async (s) => bytes(await streamToBlob(s));
+    const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+    for (const x of manifest.cabs) {
+      const blob = await fx2(x.file);
+      const bad = [];
+      let c = null;
+      const t = performance.now();
+      try {
+        c = await readCab(blob);
+        if (c.entries.map((e) => e.name).sort().join('|') !== Object.keys(x.files).sort().join('|')) bad.push(`names: ${c.entries.map((e) => e.name)}`);
+        for await (const { entry, stream } of cabWalk(blob, c)) {
+          if (!same(await read(stream), await bytes(await fx2(x.files[entry.name])))) bad.push(entry.name);
+        }
+      } catch (e) { bad.push(e.message); }
+      check(!bad.length && c.methods.join() === x.methods && !c.problem && !c.missing, `readCab: ${x.file}: ${Object.keys(x.files).length} files match (${c?.methods}, ${Math.round(performance.now() - t)} ms) ${bad.join(', ')}`);
+    }
+    const lz = await fx2('lzx.cab');
+    const lc = await readCab(lz);
+    const csv = lc.entries.find((e) => e.name === 'dir/sub/nested.csv');
+    check(same(await read(openCabEntry(lz, lc, csv)), await bytes(await fx2('src/dir/sub/nested.csv'))), 'openCabEntry: one file, from the middle of a folder');
+    const start = await readStart(openCabEntry(lz, lc, csv), 100);
+    check(start.bytes.length === 100 && !start.done, 'openCabEntry: readStart stops early');
+    // One cab of a set: what's all here is read, the rest says why not.
+    const pb = await fx2('part.cab');
+    const part = await readCab(pb);
+    const got = [];
+    for await (const { entry, stream } of cabWalk(pb, part)) got.push(`${entry.name}=${stream ? new TextDecoder().decode(await read(stream)) : entry.special}`);
+    check(part.part === 2 && part.prev === 'ONE.CAB' && part.next === 'THREE.CAB'
+      && got.join() === 'before.txt=starts in another cab,after-it.txt=needs the cab before,whole.txt=whole.,first.txt=first,goes-on.txt=continues in another cab',
+      `readCab: one of a set (${got.join()})`);
+    const readAll = async (n) => { const b = await fx2(n); const c = await readCab(b); return read(openCabEntry(b, c, c.entries[0])); };
+    const wrong = {
+      'badsum.cab': 'cab checksum failed in block 1 of 1: the data is corrupt', 'cut.cab': 'cab file is cut off', 'cuthead.cab': 'cab file is cut off',
+      'badzip.cab': 'corrupt cab file: an MSZIP block without its "CK"', 'size.cab': 'corrupt cab file: an MSZIP block is bigger than it says',
+      'badlzx.cab': /^corrupt LZX data: /, 'quantum.cab': "Quantum compression isn't supported", 'version.cab': "cab version 2.3 isn't supported (only version 1 is)",
+      'folder.cab': "corrupt cab file: a file in a folder that isn't there", 'src/random.bin': 'not a cab file', 'src/empty.txt': 'not a cab file',
+    };
+    for (const [n, want] of Object.entries(wrong)) {
+      const msg = await err(() => readAll(n));
+      check(want instanceof RegExp ? want.test(msg) : msg === want, `cab: ${n} (${msg})`);
+    }
+    check((await readCab(await fx2('cut.cab'))).missing === 20 && (await readCab(await fx2('quantum.cab'))).problem === "Quantum compression isn't supported",
+      'readCab: a cab that is cut off, or packed with Quantum, is still listed');
+    // Damaged LZX data with no checksum to catch it: an error or wrong bytes, never a hang or a crash.
+    const clean = new Uint8Array(await (await fx2('lzx-15.cab')).arrayBuffer());
+    const at = new DataView(clean.buffer).getUint32(36, true);
+    const kinds = new Set();
+    for (let i = 0; i < 40; i++) {
+      const b = clean.slice();
+      b.fill(0, at, at + 4); // the first block's checksum: none
+      b[at + 8 + i * 37] ^= 1 << (i % 8);
+      const blob = new Blob([b]);
+      const c = await readCab(blob);
+      kinds.add((await err(() => read(openCabEntry(blob, c, c.entries[0])))).split(':')[0]);
+    }
+    check([...kinds].every((k) => k === '' || k === 'corrupt LZX data' || k.startsWith('cab checksum failed')) && kinds.has('corrupt LZX data'), `LzxDecoder: 40 damaged copies (${[...kinds].join(' / ')})`);
+    check(await sniffFile(lz) === 'cab', 'sniffFile: cab');
+    const d = [];
+    for (const n of ['lzx.cab', 'part.cab', 'cuthead.cab']) d.push((await describeFile(await fx2(n))).text);
+    check(d.join(' | ') === `Microsoft Cabinet archive (.cab), ${lc.entries.length} files, LZX | Microsoft Cabinet archive (.cab), 5 files, stored, part 2 of a set | Microsoft Cabinet archive (.cab)`,
+      `describeFile: cab (${d.join(' | ')})`);
   }
 
   // 6l2. lzip (lib/lzip.js): members built by hand with Python's lzma, and by the lzip tool when it's installed.
@@ -2521,6 +2587,7 @@ async function run() {
     check(id([f('a.xar')]) === 'unxar' && id([f('Install.pkg')]) === 'unxar' && id([f('Xcode.xip')]) === 'unxar' && by('x.dat', 'xar') === 'unxar'
       && by('tool.pkg', 'tar.zst') === 'untar' && by('Payload', 'cpio.pbzx') === 'uncpio',
       'pickOp: .xar / .pkg / .xip or xar content -> unxar, a .pkg that is a tar -> untar, a pbzx Payload -> uncpio');
+    check(id([f('data1.cab')]) === 'uncab' && id([f('KB123.msu')]) === 'uncab' && by('x.dat', 'cab') === 'uncab', 'pickOp: .cab / .msu or cab content -> uncab');
     check(id([f('a.7z')]) === 'un7z' && id([f('A.7Z')]) === 'un7z' && by('a.dat', '7z') === 'un7z', 'pickOp: .7z or 7z content -> un7z');
     check(id([f('a.zz')]) === 'unzlib' && by('3b18e512dba79e4c8300dd08aeb37f8e728b8d', 'zlib') === 'unzlib' && id([f('a.txt')], 'zlib') === 'zlib'
       && id([f('a.zz')], 'zlib') === 'zlib', 'pickOp: .zz or zlib content -> unzlib; zlib takes anything while running');
@@ -2873,6 +2940,15 @@ async function run() {
         await api.addFiles([{ path: 'cut.pkg', file: new File([await fx2('cut.pkg')], 'cut.pkg') }]);
         for (let i = 0; i < 50 && !root.textContent.includes('cut off'); i++) await sleep(100);
         check(root.textContent.includes('cut off: the data of 1 file is missing'), 'unxar op: says when data is missing');
+      }
+      if (op.id === 'uncab') {
+        await api.addFiles([{ path: 'lzx.cab', file: new File([await fx2('lzx.cab')], 'lzx.cab') }]);
+        for (let i = 0; i < 50 && !root.querySelector('tbody tr'); i++) await sleep(100);
+        check(root.querySelectorAll('tbody tr').length >= manifest.sources.length && root.textContent.includes('. LZX'), 'uncab op: lists a cab');
+        await api.addFiles([{ path: 'part.cab', file: new File([await fx2('part.cab')], 'part.cab') }]);
+        for (let i = 0; i < 50 && !root.textContent.includes('of a set'); i++) await sleep(100);
+        check(root.textContent.includes('2 files, 11 B uncompressed, 3 more partly in other cabs (not extracted). stored, part 2 of a set (ONE.CAB before it, THREE.CAB after it)'),
+          `uncab op: one cab of a set (${root.textContent.slice(0, 200)})`);
       }
       if (op.id === 'uniso') {
         const name = manifest.isos.some((x) => x.file === 'boot-udf.iso') ? 'boot-udf.iso' : 'hand.iso';

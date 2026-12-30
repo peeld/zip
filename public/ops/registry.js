@@ -78,6 +78,8 @@ export const OPS = [
   // By name too, but a FreeBSD or Arch .pkg is a tar, and goes to untar by content.
   { id: 'unxar', group: 'archive', title: 'Open a xar archive', description: 'View the files in a .xar archive or a macOS .pkg installer or .xip and extract them.',
     input: { accept: '.xar,.pkg,.mpkg,.xip,.safariextz,application/x-xar', sniff: ['xar'] } },
+  { id: 'uncab', group: 'archive', title: 'Open a cab file', description: 'View the files in a Windows cabinet (.cab, .msu) and extract them.',
+    input: { accept: '.cab,.msu,application/vnd.ms-cab-compressed', sniff: ['cab'] } },
   { id: 'gunzip', group: 'compress', title: 'Decompress a gzip file', description: 'Decompress a .gz file.',
     input: { accept: '.gz,.tgz,application/gzip,application/x-gzip', sniff: ['gz', 'tar.gz', 'cpio.gz', 'svgz'] } },
   { id: 'unxz', group: 'compress', title: 'Decompress an xz file', description: 'Decompress a .xz or .lzma file.', aliases: { unlzma: '' },

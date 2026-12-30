@@ -34,6 +34,8 @@ public/
     lz4.js                        lz4, unlz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block, unlz4Block (.lz4 frames and the legacy format, both directions)
     squashfs.js                   readSquashfs, squashfsFile, unpackBlock, appImageOffset, isSquashfs, isAppImage (squashfs 4, decode only)
     xar.js                        readXar, xarFile, isXar (.xar, macOS .pkg and .xip, decode only)
+    cab.js                        readCab, openCabEntry, cabWalk, cabFolder, isCab (.cab, decode only)
+    lzx.js                        LzxDecoder (LZX as cabs use it)
     lzo.js                        lzo1xDecode (one LZO1X block, for squashfs and lzop)
     lzip.js                       unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize (.lz, decode only, on lzma.js)
     lzop.js                       unlzop, lzopInfo, unlzopName (.lzo, decode only, on lzo.js)
@@ -69,7 +71,7 @@ public/
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ unxar/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/   one op.js each
+    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ unxar/ uncab/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/   one op.js each
 ```
 
 Rules:
