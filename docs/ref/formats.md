@@ -83,7 +83,7 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
     allows a worker from one of our own URLs (which would get no CSP on Pages),
     so we never start one that way.
   - **What runs there:** only the jobs in `lib/tasks.js` (unxz, unzstd,
-    bunzip2, unlz4, unlzip, lz4 compression, a zip entry for methods 12/14/93/95, a 7z folder,
+    bunzip2, unlz4, unlzip, uncompress, lz4 compression, a zip entry for methods 12/14/93/95, a 7z folder,
     one squashfs file, an image conversion, a thumbnail). A message names
     a task; it never carries a module URL or code. `offload(task, blob, args)`
     returns a ReadableStream. The Blob is sent (cheap: no copy), chunks come
@@ -416,6 +416,26 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   installed (CI), `lzip -t` checks those, and it makes `-9`, `-0`, `-b`
   (three members) and random fixtures. Damaged copies: a flipped byte, cut
   off, a wrong CRC, a wrong member size, version 0.
+
+## Unix compress (`lib/compress.js`)
+- Our own, decode only (~130 lines). A .Z file is `1f 9d`, a byte with the most
+  bits a code can have (9 to 16) and the block mode flag (0x80), then LZW codes,
+  LSB-first, from 9 bits. Not TIFF's LZW (MSB-first, one code early) or GIF's
+  (no padding).
+- **Padding:** codes come in groups of 8. When the width changes or code 256
+  clears the table, the rest of the group is skipped. Groups are counted from
+  the last change of width, not from the start of the file.
+- **After a clear** the next code still adds a string, in place 256, which nothing
+  can use. So real strings start at 257 as they do at first.
+- **`-b 9`:** `compress` goes to 10-bit codes once the table is full, though
+  the header says 9, and gzip follows it. So do we. 7-Zip stays at 9 bits and
+  can't read such a file.
+- **No size, checksum or end mark.** What's left after the last code is less than
+  a byte, so 8 bits or more means "cut off". A code past the table is "corrupt".
+- Strings are written backwards into the output, using a stored length for each
+  code. Runs in a Web Worker: 1.2 MB in ~50 ms in Firefox.
+- `.tar.Z` / `.taz` / `.cpio.Z` go through `lib/decompress.js` (`'compress'`).
+- Tests: `compress_z` in `run_tests.py`, checked with `gzip -d` and 7-Zip.
 
 ## bzip2 (`lib/bzip2.js`)
 - Our own decoder, decode only (~400 lines). There's no spec: written from
@@ -1176,10 +1196,10 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), Z (Unix compress, 9 to 16 bits), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
-`tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`) for a gzip (or xz, zstd, bzip2, lz4, lzip) whose first decompressed
+`tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.Z`) for a gzip (or xz, zstd, bzip2, lz4, lzip, compress) whose first decompressed
 bytes are a tar / cpio header, `lzma` for a legacy .lzma header (see xz above), `uu`
 for text starting with a uuencode `begin` line, `iso` for an ISO 9660
 image (`CD001` at byte 32769), `zlib` for zlib data that inflates, `svg` /
@@ -1195,7 +1215,7 @@ like file(1), for `file` and the line `open` prints. `several` says a file has
 elsewhere: a zip's central directory, an ISO's volume descriptor, an rpm's
 headers, an lzip's trailers, an AppImage's squashfs superblock) for details.
 Formats no op reads (ELF / PE / Mach-O, Java classes, fonts, SQLite, PSD,
-MIDI, video containers, OLE2, CAB, .Z, lzop, xar, PEM / PGP / SSH keys, …)
+MIDI, video containers, OLE2, CAB, lzop, xar, PEM / PGP / SSH keys, …)
 are named from their own magic numbers there, not in `magic.js`: a new
 `sniffFile` type changes routing (an op with `sniff` stops taking a file by
 name once its type is known) and the names decoders give their output.

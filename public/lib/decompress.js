@@ -1,7 +1,7 @@
 // Which compression wraps an archive, and a stream of the data inside it.
 // Shared by the tar and cpio readers (.tar.gz, .tar.xz, .cpio.zst, …). No DOM.
-// gzip is native (lib/gzip.js); the xz, zstd, bzip2, lz4 and lzip decoders (lib/xz.js,
-// lib/zstd.js, lib/bzip2.js, lib/lz4.js, lib/lzip.js) are only downloaded when such a file is opened,
+// gzip is native (lib/gzip.js); the xz, zstd, bzip2, lz4, lzip and compress decoders (lib/xz.js,
+// lib/zstd.js, lib/bzip2.js, lib/lz4.js, lib/lzip.js, lib/compress.js) are only downloaded when such a file is opened,
 // and run in a Web Worker (lib/offload.js).
 
 import { isGzip, gunzip } from './gzip.js';
@@ -10,7 +10,7 @@ import { offload } from './offload.js';
 const XZ = [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00];
 const ZSTD = [0x28, 0xb5, 0x2f, 0xfd];
 
-/** 'gzip', 'xz', 'zstd', 'bzip2', 'lz4', 'lzip' or null, from the first bytes of a Blob. */
+/** 'gzip', 'xz', 'zstd', 'bzip2', 'lz4', 'lzip', 'compress' (.Z) or null, from the first bytes of a Blob. */
 export async function compression(blob) {
   const b = new Uint8Array(await blob.slice(0, 6).arrayBuffer());
   if (isGzip(b)) return 'gzip';
@@ -25,6 +25,8 @@ export async function compression(blob) {
     || b[0] === 0x02 && b[1] === 0x21 && b[2] === 0x4c && b[3] === 0x18)) return 'lz4';
   // "LZIP", version 1.
   if (b.length >= 5 && b[0] === 0x4c && b[1] === 0x5a && b[2] === 0x49 && b[3] === 0x50 && b[4] === 1) return 'lzip';
+  // Unix compress, with codes of 9 to 16 bits.
+  if (b.length >= 3 && b[0] === 0x1f && b[1] === 0x9d && (b[2] & 0x1f) >= 9 && (b[2] & 0x1f) <= 16) return 'compress';
   return null;
 }
 
@@ -36,5 +38,6 @@ export function decompress(blob, kind) {
   if (kind === 'bzip2') return offload('bunzip2', blob);
   if (kind === 'lz4') return offload('unlz4', blob);
   if (kind === 'lzip') return offload('unlzip', blob);
+  if (kind === 'compress') return offload('uncompress', blob);
   throw new Error(`unknown compression: ${kind}`);
 }

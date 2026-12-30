@@ -130,6 +130,7 @@ def make_fixtures(work: Path) -> dict:
     zstds = make_zstd_fixtures(work, src, text, png)
     lz4s = make_lz4_fixtures(work, src, text, png)
     lzips = make_lzip_fixtures(work, src, text, png)
+    compresses = make_compress_fixtures(work, src, text, png)
     bzip2s = make_bzip2_fixtures(work, src, text, png)
     inflates = make_inflate_fixtures(work, text)
     sevenzips = make_7z_fixtures(work, src)
@@ -138,7 +139,7 @@ def make_fixtures(work: Path) -> dict:
     images = make_image_fixtures(work)
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
-                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "squashfs": sqfs,
+                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "compresses": compresses, "squashfs": sqfs,
                                                     "images": images, "isos": isos, "cryptZips": crypt_zips, "zlibs": zlibs}))
     return {"zips": zips}
 
@@ -957,6 +958,111 @@ def lzip_member(data: bytes, dict_size=1 << 20, preset=6) -> bytes:
                        filters=[{"id": lzma.FILTER_LZMA1, "preset": preset, "lc": 3, "lp": 0, "pb": 2, "dict_size": dict_size}])
     head = b"LZIP\x01" + bytes([dict_size.bit_length() - 1])
     return head + lz + struct.pack("<IQQ", zlib.crc32(data), len(data), 6 + len(lz) + 20)
+
+
+def compress_z(data: bytes, bits=16, block=True, clear_at=()) -> bytes:
+    """A Unix compress (.Z) file, written by hand the way compress(1) does: LSB-first LZW codes from 9 up to
+    `bits` wide, padded to a multiple of 8 codes when the width changes or the table is cleared. `block`: the
+    header's block mode, where code 256 clears the table (done before the bytes at `clear_at`)."""
+    out = bytearray([0x1F, 0x9D, bits | (0x80 if block else 0)])
+    first, top = (257 if block else 256), 1 << bits
+    acc = count = 0          # bits of the current group
+    width, codes = 9, 0      # codes written at this width
+    table, free = {}, first
+
+    def put(code):
+        nonlocal acc, count, codes
+        acc |= code << count
+        count += width
+        codes += 1
+        while count >= 8:
+            out.append(acc & 255)
+            acc >>= 8
+            count -= 8
+
+    def pad():
+        nonlocal codes
+        while codes % 8:
+            put(0)
+        codes = 0
+
+    clears = set(clear_at)
+    cur = -1
+    for i, c in enumerate(data):
+        if cur < 0:
+            cur = c
+            continue
+        nxt = table.get((cur, c))
+        if nxt is not None and i not in clears:
+            cur = nxt
+            continue
+        put(cur)
+        # The reader adds its string one code later, so the width grows once `free` was past this width's last
+        # code before this one. That takes a 9-bit file to 10 bits: compress and gzip agree on it, 7-Zip doesn't.
+        wider = free >= 1 << width and (width < bits or width == bits == 9)
+        if free < top:
+            table[cur, c] = free
+            free += 1
+        if i in clears:
+            if wider:
+                pad()
+                width += 1
+            put(256)
+            pad()
+            table, free, width = {}, first, 9
+        elif wider:
+            pad()
+            width += 1
+        cur = c
+    if cur >= 0:
+        put(cur)
+    if count:
+        out.append(acc & 255)
+    return bytes(out)
+
+
+def make_compress_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
+    """.Z files, all from compress_z (few systems still have compress). gzip must read each one back, and 7-Zip where it's
+    installed. Each entry: { file, want (fixture with the expected output), bits }."""
+    files = []
+    seven = shutil.which("7z")
+    def add(name, want: str, raw: bytes, **how):
+        data = compress_z(raw, **how)
+        (work / name).write_bytes(data)
+        if not (work / want).exists():
+            (work / want).write_bytes(raw)
+        assert (work / want).read_bytes() == raw, want
+        if shutil.which("gzip"):
+            assert subprocess.run(["gzip", "-dc"], input=data, check=True, capture_output=True).stdout == raw, f"gzip -d: {name}"
+        if seven and how.get("bits") != 9:
+            assert subprocess.run([seven, "x", "-so", "-tZ", str(work / name)], check=True, capture_output=True).stdout == raw, f"7z: {name}"
+        files.append({"file": name, "want": want, "bits": how.get("bits", 16)})
+    part = text[:300_000]
+    add("text.Z", "compress-text.txt", part)
+    add("text-12.Z", "compress-text.txt", part, bits=12)
+    add("text-10.Z", "compress-text.txt", part, bits=10)
+    add("text-9.Z", "compress-small.txt", part[:20_000], bits=9)
+    add("noblock.Z", "compress-text.txt", part, block=False)  # compress 2.0: no clear code
+    add("clears.Z", "compress-text.txt", part, clear_at=(5, 300, 301, *range(5000, 5300, 17), 100_000, 250_000))
+    add("random.bin.Z", "src/random.bin", SOURCES["random.bin"])
+    add("zeros.Z", "compress-zeros.bin", bytes(3_000_000))  # strings of up to 2 KB, each one the code being added
+    add("empty.Z", "src/empty.txt", b"")
+    add("one.Z", "compress-one.txt", b"a")
+    add("picture.Z", "png.bin", png)
+    add("big.Z", "compress-big.bin", (SOURCES["random.bin"] * 5)[:1_200_000])  # more than one read of the input
+    tar = io.BytesIO()
+    with tarfile.open(fileobj=tar, mode="w") as t:
+        for n in SOURCES:
+            t.add(src / n, n)
+    (work / "python.tar.Z").write_bytes(compress_z(tar.getvalue()))
+    if (work / "newc.cpio").exists():
+        (work / "newc.cpio.Z").write_bytes(compress_z((work / "newc.cpio").read_bytes()))
+    # Damaged: cut inside a code, a code that isn't in the table yet, codes of 17 bits.
+    good = compress_z(part)
+    (work / "cut.Z").write_bytes(good[:100_000] if len(good) > 100_000 else good[:-1])
+    (work / "corrupt.Z").write_bytes(good[:3] + b"\x61\xfe\xff" + good[6:])
+    (work / "bits17.Z").write_bytes(b"\x1f\x9d\x91" + good[3:])
+    return files
 
 
 def make_lzip_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:

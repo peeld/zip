@@ -14,6 +14,8 @@ export const TASKS = {
   bunzip2: async (blob, _, onBytes) => (await import('./bzip2.js')).bunzip2(blob, { onBytes }),
   /** A .lz4 file. */
   unlz4: async (blob, _, onBytes) => (await import('./lz4.js')).unlz4(blob, { onBytes }),
+  /** A .Z (Unix compress) file. */
+  uncompress: async (blob, _, onBytes) => (await import('./compress.js')).uncompress(blob, { onBytes }),
   /** A .lz (lzip) file. */
   unlzip: async (blob, _, onBytes) => (await import('./lzip.js')).unlzip(blob, { onBytes }),
   /** A file compressed to .lz4; args { level, legacy } for lib/lz4.js lz4. */

@@ -22,6 +22,7 @@ import { unxz, xzInfo, crc64, unxzName, isXz, lzmaInfo } from '../public/lib/xz.
 import { isLzmaAlone } from '../public/lib/lzma.js';
 import { unzstd, zstdInfo, unzstdName, isZstd, xxh64 } from '../public/lib/zstd.js';
 import { unlz4, lz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block } from '../public/lib/lz4.js';
+import { uncompress, uncompressName, compressBits } from '../public/lib/compress.js';
 import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/lib/lzip.js';
 import { compression } from '../public/lib/decompress.js';
 import { read7z, open7zEntry, sevenZipWalk, is7z } from '../public/lib/7z.js';
@@ -658,6 +659,53 @@ async function run() {
     for (const n of ['text.lz4', 'legacy.lz4', 'python.tar.lz4', 'src/random.bin']) types.push(await sniffFile(await fx2(n)));
     if (manifest.cpios.length) types.push(await sniffFile(await fx2('newc.cpio.lz4')));
     check(types.join() === 'lz4,lz4,tar.lz4,' + (manifest.cpios.length ? ',cpio.lz4' : ''), `sniffFile: lz4, tar.lz4, cpio.lz4 (${types.join()})`);
+  }
+
+  // 6l3. Unix compress (lib/compress.js): made by compress_z in run_tests.py, where gzip (and 7-Zip) read them back.
+  {
+    const read = async (s) => bytes(await streamToBlob(s));
+    const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+    for (const x of manifest.compresses) {
+      const blob = await fx2(x.file);
+      const want = await bytes(await fx2(x.want));
+      let got = null, msg = '', progress = 0;
+      const t = performance.now();
+      try { got = await read(uncompress(blob, { onBytes: (n) => { progress += n; } })); } catch (e) { msg = e.message; }
+      check(got && same(got, want) && progress === blob.size && compressBits(await bytes(blob.slice(0, 3))) === x.bits,
+        `uncompress: ${x.file} (${blob.size} -> ${want.length} bytes, up to ${x.bits} bits, ${Math.round(performance.now() - t)} ms) ${msg}`);
+    }
+    const m = {};
+    for (const n of ['cut.Z', 'corrupt.Z', 'bits17.Z', 'src/random.bin']) m[n] = await err(async () => read(uncompress(await fx2(n))));
+    m.short = await err(async () => read(uncompress(new Blob([new Uint8Array([0x1f, 0x9d])]))));
+    check(m['corrupt.Z'] === 'corrupt .Z file: bad code near byte 4' && m['bits17.Z'] === 'corrupt .Z file: 17-bit codes (they go from 9 to 16)'
+      && m['src/random.bin'] === 'not a .Z (Unix compress) file' && m.short === '.Z file is cut off', `uncompress: damaged files (${JSON.stringify(m)})`);
+    // Cut inside a code, wherever it is; between two codes it can't be told.
+    const whole = await bytes(await fx2('text-12.Z'));
+    const tail = [];
+    for (let k = 1; k <= 24; k++) tail.push(await err(async () => read(uncompress(new Blob([whole.subarray(0, 60000 - k)])))));
+    check(m['cut.Z'] === '' || m['cut.Z'] === '.Z file is cut off', `uncompress: cut off (${m['cut.Z'] || 'between two codes'})`);
+    check(tail.filter((x) => x === '.Z file is cut off').length === 8 && tail.every((x) => !x || x === '.Z file is cut off'), `uncompress: a 12-bit file cut inside a code: 1 byte in 3 (${tail.filter(Boolean).length} of 24)`);
+    check(uncompressName('a.txt.Z') === 'a.txt' && uncompressName('x.tar.Z') === 'x.tar' && uncompressName('x.taz') === 'x.tar' && uncompressName('pic.Z', { ext: 'png' }) === 'pic.png'
+      && uncompressName('a.z') === 'a' && uncompressName('data') === 'data.out', 'uncompressName');
+    const tz = await fx2('python.tar.Z');
+    const t = await readTar(tz);
+    const hello = t.entries.find((e) => e.name === 'hello.txt');
+    check(await compression(tz) === 'compress' && t.compressed === 'compress' && t.entries.filter((e) => e.kind === 'file').length === manifest.sources.length
+      && same(await read(openTarEntry(tz, hello, { compressed: 'compress' })), await bytes(await fx2('src/hello.txt'))), 'readTar: a .tar.Z (list, open one entry)');
+    const types = [];
+    for (const n of ['text.Z', 'python.tar.Z', 'bits17.Z']) types.push(await sniffFile(await fx2(n)));
+    if (manifest.cpios.length) {
+      const cz = await fx2('newc.cpio.Z');
+      const c = await readCpio(cz);
+      check(c.compressed === 'compress' && same(await read(openCpioEntry(cz, c.entries.find((e) => e.name === 'hello.txt'), { compressed: 'compress' })), await bytes(await fx2('src/hello.txt'))),
+        'readCpio: a .cpio.Z');
+      types.push(await sniffFile(cz));
+    }
+    check(types.join() === 'Z,tar.Z,' + (manifest.cpios.length ? ',cpio.Z' : ''), `sniffFile: Z, tar.Z, cpio.Z; not 17 bits (${types.join()})`);
+    const what = async (n) => (await describeFile(await fx2(n))).text;
+    const d = [await what('text-12.Z'), await what('python.tar.Z'), await what('bits17.Z')];
+    check(d.join(' | ') === 'Unix compress data (.Z), codes up to 12 bits | tar archive, compressed with compress | Unix compress data (.Z), damaged: 17-bit codes',
+      `describeFile: compress (${d.join(' | ')})`);
   }
 
   // 6l2. lzip (lib/lzip.js): members built by hand with Python's lzma, and by the lzip tool when it's installed.
@@ -2311,6 +2359,9 @@ async function run() {
       && id([f('i.cpio.bz2')]) === 'uncpio' && by('a.dat', 'bz2') === 'bunzip2' && by('a.bz2', 'tar.bz2') === 'untar'
       && by('i.img', 'cpio.bz2') === 'uncpio' && by('a.tar.bz2', 'tar.bz2', 'bunzip2') === 'bunzip2',
       'pickOp: .bz2 -> bunzip2, .tar.bz2/.tbz2 or tar inside -> untar, cpio inside -> uncpio, bunzip2 keeps them while running');
+    check(id([f('a.Z')]) === 'uncompress' && id([f('a.tar.Z')]) === 'untar' && id([f('a.taz')]) === 'untar' && id([f('i.cpio.Z')]) === 'uncpio'
+      && by('a.dat', 'Z') === 'uncompress' && by('a.Z', 'tar.Z') === 'untar' && by('i.img', 'cpio.Z') === 'uncpio' && by('a.tar.Z', 'tar.Z', 'uncompress') === 'uncompress',
+      'pickOp: .Z -> uncompress, .tar.Z/.taz or tar inside -> untar, cpio inside -> uncpio, uncompress keeps them while running');
     check(id([f('a.lz')]) === 'unlzip' && id([f('a.tar.lz')]) === 'untar' && id([f('i.cpio.lz')]) === 'uncpio' && id([f('a.tlz')]) === 'unxz'
       && by('a.dat', 'lz') === 'unlzip' && by('a.tlz', 'tar.lz') === 'untar' && by('a.tlz', 'lz') === 'unlzip' && by('i.img', 'cpio.lz') === 'uncpio'
       && by('a.tar.lz', 'tar.lz', 'unlzip') === 'unlzip',
@@ -2521,6 +2572,17 @@ async function run() {
         check(root.textContent.includes('xz file is cut off') && root.querySelector('button.primary').disabled, 'unxz op: rejects a cut-off file');
         await api.addFiles([{ path: 'arm.xz', file: new File([await fx2('arm.xz')], 'arm.xz') }]);
         check(root.textContent.includes("ARM filter isn't supported") && root.querySelector('button.primary').disabled, 'unxz op: rejects an unsupported filter');
+      }
+      if (op.id === 'uncompress') {
+        await api.addFiles([{ path: 'notes.txt.Z', file: new File([await fx2('text-9.Z')], 'notes.txt.Z') }]);
+        check(root.querySelector('input').value === 'notes.txt' && root.textContent.includes('Unix compress, codes up to 9 bits, size not stored, no checksum'),
+          `uncompress op: says what it is (${root.querySelector('.muted')?.textContent})`);
+        const { row } = await make(root);
+        check(row.startsWith('notes.txt') && same(await bytes(api.products.items[0].blob), await bytes(await fx2('compress-small.txt'))), `uncompress op: makes the output (${row})`);
+        await api.addFiles([{ path: 'picture.Z', file: new File([await fx2('picture.Z')], 'picture.Z') }]);
+        check(root.querySelector('input').value === 'picture.png' && root.textContent.includes('looks like PNG'), 'uncompress op: names the output from the content');
+        await api.addFiles([{ path: 'x.Z', file: new File([await fx2('corrupt.Z')], 'x.Z') }]);
+        check(root.textContent.includes('corrupt .Z file') && root.querySelector('button.primary').disabled, 'uncompress op: rejects a damaged file');
       }
       if (op.id === 'unlzip') {
         const file = new File([await fx2('multi.lz')], 'notes.txt.lz');

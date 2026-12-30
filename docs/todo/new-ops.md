@@ -150,14 +150,40 @@ Done: all of it (zlib last).
 | Command | Format | Work | Notes |
 |---|---|---|---|
 | `unrar` (stored only) | .rar v4/v5, store method | small–med | Parse headers to **list** any RAR and extract *stored* (uncompressed) entries. A useful stepping stone, but most real RARs are compressed. |
-| `uncompress` | .Z, .tar.Z (Unix compress) | small | LZW, ~100 lines; LSB-first codes and no early change, so not `lib/tiff.js`'s LZW. Old tarballs. Then `untar` / `uncpio` could read .tar.Z through `lib/decompress.js`. |
 | `unlzop` | .lzo (lzop) | small | The container (header, per-block sizes, Adler-32 / CRC-32 checks) around `lib/lzo.js`, which squashfs already uses. Some old kernels and initramfs. |
 | `unxar` | .xar, macOS .pkg | small–med | A zlib-compressed XML table of contents, then gzip / bzip2 / plain files: all the decoders exist. A .pkg's `Payload` is a gzip'd cpio (`uncpio`) or pbzx (xz chunks). |
 | `uncab` | .cab (Windows) | med | MSZIP is deflate per block (native); LZX (~600 lines) is the bigger part; Quantum is rare. |
 | `unlha` | .lzh / .lha | med | lh5 / lh6 / lh7 (~300 lines). Old (DOS, Amiga, Japanese) archives. |
 
-`file` already names .Z, lzop, xar and CAB, so the first four are the gaps
-it shows most often.
+Done: `uncompress` ([../done/2026-12-29-uncompress.md](../done/2026-12-29-uncompress.md)).
+
+`file` already names lzop, xar and CAB, so those are the gaps it shows most often.
+
+### Plan: unlzop
+
+Not started. `uncompress` is the pattern to copy: one lib, one op, and the same
+places to add it to.
+
+- **`lib/lzop.js`** (new): `unlzop(blob, { onBytes })` gives a stream, like
+  `lib/lz4.js`. It reads the container and calls `lzo1xDecode(src, max)` in
+  `lib/lzo.js` for each block. The checksums exist: `adler32` in `lib/zlib.js`,
+  `crc32Update` / `crc32Final` in `lib/crc32.js`.
+- **The container** (from memory: check it against lzop's source before relying on
+  it). All numbers are big-endian. The magic is `89 4C 5A 4F 00 0D 0A 1A 0A`. Then
+  the header: versions, method, level, flags, mode, time, the file's name and a
+  checksum of the header. Then blocks: the unpacked size (0 ends the file), the
+  packed size, the checksums the flags ask for, and the data. A block whose two
+  sizes are equal is stored.
+- **To decide:** several files in one .lzo (`lzop` can pack them so); filters and
+  extra header fields, to read or to refuse, saying why.
+- **Wiring:** `lib/tasks.js` (the worker task), `lib/magic.js` (type `lzo`, and
+  `tar.lzo` / `cpio.lzo` in `sniffFile`), `lib/decompress.js` (so `untar` and
+  `uncpio` read them), `ops/registry.js`, `ops/unlzop/op.js`. `lib/fileinfo.js`
+  already says "lzop compressed data" and could say more.
+- **Tests:** neither `lzop` nor a Python `lzo` module is on the development
+  machine. Either install `lzop`, or hand-build files: stored blocks are easy, and
+  `mksquashfs -comp lzo` (used by the unsquashfs tests) makes real LZO blocks to
+  wrap.
 
 ## Tier 3: WebAssembly / licensing
 
