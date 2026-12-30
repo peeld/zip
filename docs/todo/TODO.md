@@ -4,7 +4,9 @@
 Image phase 7 is done: contact sheets, layered files, `frames`, animated output,
 `animate` and `sheet` ([../done/2026-12-29-sheet.md](../done/2026-12-29-sheet.md);
 the others are in [../done/](../done/) from 2026-12-26 on), and so is `crop`
-([../done/2026-12-29-crop.md](../done/2026-12-29-crop.md)). Of the archive commands in
+([../done/2026-12-29-crop.md](../done/2026-12-29-crop.md)). `.icns` and a Canon
+`.cr2`'s preview are read too ([../done/2026-12-30-icns.md](../done/2026-12-30-icns.md));
+the next easy image formats are `.cr3` previews, `.dds` and `.exr` (HEIC is on hold). Of the archive commands in
 [new-ops.md](new-ops.md), `uncompress`, `unlzop`, `unxar` and `uncab` are done
 ([../done/2026-12-29-uncompress.md](../done/2026-12-29-uncompress.md),
 [../done/2026-12-30-unlzop.md](../done/2026-12-30-unlzop.md),
@@ -16,7 +18,7 @@ table in [new-ops.md](new-ops.md). It has no plan yet.
 - Work is on the `zlib` branch (the name is from an older feature), one commit per
   feature, well ahead of `main` and not pushed. Run `git status` first: a finished feature waits there, uncommitted, until
   someone asks for the commit.
-- The last full test run, with `uncab` in: 2045 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
+- The last full test run, with .icns and .cr2 in: 2059 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
   Now and then a `cli-zc*.zip: no password / a wrong one` check fails by chance: 1 wrong ZipCrypto password in 256
   gets past its check byte, and 7-Zip salts those zips afresh each run. Run it again. Use a Python with a recent Pillow; see the README, "Test".
 - Still to try by hand: a .Z file made by a real `compress`, a real macOS .xip and a .pkg with a pbzx payload, and the

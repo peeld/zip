@@ -645,7 +645,8 @@ export function tgaHeader(b) {
   const base = h.type & ~8;
   if (h.mapType > 1 || !TGA_BPP[base] || (h.type & ~11) || !TGA_BPP[base].includes(h.bpp) || !h.width || !h.height) return null;
   if (base === 1 && (h.mapType !== 1 || !h.mapLength || ![15, 16, 24, 32].includes(h.mapBits))) return null;
-  if (h.mapType === 0 && (h.mapFirst || h.mapLength || h.mapBits)) return null;
+  // Without a colour map these mean nothing, and some programs leave junk in them.
+  if (h.mapType === 0) h.mapFirst = h.mapLength = h.mapBits = 0;
   if (h.descriptor & 0xc0) return null; // interleaving: obsolete, never seen
   return h;
 }

@@ -850,7 +850,8 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   `P1`-`P7` header, TGA by a plausible header plus the TGA 2.0 footer
   (`TRUEVISION-XFILE.`) or a `.tga` name. TGA alpha: a 32-bit TGA (or one
   with 16-bit pixels and an alpha bit in the descriptor) has alpha unless
-  every alpha byte is 0, which some writers leave.
+  every alpha byte is 0, which some writers leave. With no colour map its
+  three header fields mean nothing, and some writers leave junk there: ignored.
 - **TIFF is ours (`lib/tiff.js`, `lib/ccitt.js`)**, loaded only when a
   TIFF turns up (Firefox and Chrome don't decode TIFF; Safari does, but ours
   is used everywhere so the result is the same). `readTiff(bytes, check, page)`
@@ -872,19 +873,46 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   Predictors 2 (8 / 16 / 32-bit) and 3 (floating point: byte planes, most
   significant first). Refused with the reason, before decoding (`imageInfo`
   throws it, so the op rejects the file): JPEG 2000, WebP, JPEG XL, LERC,
-  old-style JPEG (6), CIELab / LogLuv / camera CFA data, mixed sample sizes.
+  old-style JPEG (6) kept as tables and strips, CIELab / LogLuv / camera CFA data, mixed sample sizes.
   A cut-off strip decodes as far as it goes; a missing one is black.
   `tiffInfo(blob)` reads the IFDs with `Blob.slice` (libtiff writes them
   after the image data, so the first 1 MB isn't enough): size after
   orientation, alpha, depth, pages (IFDs chained, counted to 1000), EXIF /
   GPS / XMP / IPTC / Photoshop / text tags / ICC. A camera raw (DNGVersion
-  or SubIFDs) is read as its IFD0 preview and `imageNotes` says so. ICC
+  or SubIFDs, or a Canon .cr2: `CR` at byte 8) is read as its IFD0 preview and `imageNotes` says so. ICC
   profiles aren't applied: the note says colours aren't converted.
   `writeTiff(rows, w, h)`: 8-bit RGB (RGBA with unassociated alpha if any
   pixel isn't opaque), little-endian, LZW with predictor 2 in 256-row
   strips, the IFD at the end. The LZW encoder follows libtiff: widen when the
   next code passes `2^width - 1`, clear at 4094, and count the decoder's
   extra entry before the end code. ~0.6 s each way for 12 megapixels in Node.
+- **Old-style JPEG (6) that is one whole JPEG file** is read, by `wholeJpeg`
+  in `lib/tiff.js`: from tag 513 (JPEGInterchangeFormat), or the only strip,
+  it walks the markers and needs a size and image data before the end. The
+  JPEG's header gives the size, channels and depth, as the TIFF's tags may be
+  missing. A .cr2 has four IFDs: the full-size preview (a strip), the 160 × 120
+  thumbnail (513 / 514 and nothing else), a small uncompressed 16-bit RGB
+  image, and the sensor's data (lossless JPEG, SOF3: refused, and its size is
+  from the tags, since the JPEG's is two samples wide). EXIF blocks are cut out
+  before `createImageBitmap`, which would turn the image itself.
+- **icns (`lib/icns.js`)**, loaded only for one (`icns` in `sniffType`). The
+  file is `icns`, its length, then chunks of type, length (counting those 8
+  bytes) and data. The type gives the size; `IMAGES` lists them.
+  `icnsImages(blob)` reads only headers, and each image has `data` (a PNG as it
+  is) or `decode()`, as `lib/frames.js` wants them:
+  - `ic07`-`ic14`, `icp4`-`icp6`, `icsb` / `icsB`, `sb24` / `SB24`: PNG, or JPEG
+    2000 (listed as an error). `ic04` / `ic05` are `ARGB` and four packed channels.
+    `icp4` / `icp5` may be packed RGB. `ic05` and `ic10`-`ic14` are @2x sizes.
+  - `is32`, `il32`, `ih32`, `it32` (16, 32, 48, 128): red, green and blue one
+    after another, packed: a byte under 128 means that many + 1 bytes follow,
+    any other means the next byte (it - 125) times. `it32` starts with four zero
+    bytes. Alpha is 8 bits a pixel in `s8mk`, `l8mk`, `h8mk`, `t8mk`; without
+    one, the 1-bit mask. Pillow reads one whose length is exactly w × h × 3 as unpacked;
+    a real one that long was packed.
+  - `ICN#`, `ics#`, `ich#`, `icm#`: 1 bit a pixel (1 is black), then a 1-bit
+    mask. `icl4` / `icl8` and the like: indexes into the Mac's system palettes,
+    using that mask.
+  `largest` is what `convert` takes: the biggest that can be read, then the most bits.
 - **Photoshop (.psd, .psb) is ours (`lib/psd.js`)**, loaded only for one.
   `sniffType` knows `8BPS` (version 1 PSD, 2 PSB). `psdInfo(blob)` reads the
   header, the image resources (1057 version info: `hasRealMergedData`; 1039
@@ -1023,6 +1051,8 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
     (planes 1 and the DIB's bits, since a CUR keeps its hotspot there), the
     DIB. A palette shorter than 2^bits (`biClrUsed`) is padded to full size:
     see "Browser gotchas".
+  - ICNS (`format: 'icns'`, `kind: 'icons'`): `lib/icns.js` (above). `scale` 2
+    marks an @2x image, which the op names `16x16@2x.png`.
   - OpenRaster layers (`kind: 'layers'`): `oraStack(xml)` finds `<stack>` and
     `<layer>` by pattern (no DOMParser in a worker), unescapes attributes, and
     gives each layer its path (groups as folders, names made safe), offset,
@@ -1276,7 +1306,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`), pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), icns, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`, `.pbzx`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress, pbzx) whose first decompressed

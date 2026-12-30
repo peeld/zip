@@ -59,7 +59,7 @@ const NAMES = {
   ora: 'OpenRaster image', kra: 'Krita image', psd: 'Photoshop image',
 };
 const COMPRESSED = { gz: 'gzip', xz: 'xz', zst: 'zstd', bz2: 'bzip2', lz4: 'lz4', lz: 'lzip', lzo: 'lzop', pbzx: 'pbzx' };
-const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd']);
+const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd', 'icns']);
 
 async function byType(file, b, type, found) {
   const [inner, outer] = type.split('.');
@@ -148,7 +148,7 @@ async function image(file, found) {
   if (i.pages > 1) parts.push(`${i.pages} pages`);
   if (i.sizes > 1) parts.push(`${i.sizes} sizes`);
   if (i.layers != null) parts.push(`${i.layers} layer${i.layers === 1 ? '' : 's'}`);
-  if (i.raw) parts.push('camera raw');
+  if (i.raw && !/raw/.test(i.label)) parts.push('camera raw');
   if (i.script) parts.push('has scripts');
   if (i.meta?.length) parts.push(i.meta.join(', '));
   return parts.join(', ');

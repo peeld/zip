@@ -177,8 +177,9 @@ below are what was built, and so are TIFF pages and ICO / CUR
 ([../done/2026-12-28-pages-icons.md](../done/2026-12-28-pages-icons.md)):
 `kind` is 'pages' or 'icons', each item its own size, never combined. So are
 ORA and PSD layers ([../done/2026-12-28-layers.md](../done/2026-12-28-layers.md)):
-`kind` is 'layers'. The rest of the list (.icns, multi-image PNM, KRA layers,
-XCF) is still to do.
+`kind` is 'layers'. So is .icns
+([../done/2026-12-30-icns.md](../done/2026-12-30-icns.md)). The rest of the list
+(multi-image PNM, KRA layers, XCF) is still to do.
 
 `lib/frames.js` (name open), loaded only when needed:
 `readFrames(blob) -> { kind: 'animation' | 'layers' | 'pages', width,
@@ -221,8 +222,8 @@ Formats, each its own small module:
 - ~~**TIFF pages:**~~ done: `tiffPages` lists the IFD chain, `readTiff`
   takes a page index, each page its own size. SubIFDs aren't followed.
 - ~~**ICO**~~ / CUR: done, every image as an item (a BMP one wrapped in an
-  ICO of its own). Left: **.icns / multi-image PNM**. `.icns` is mostly PNG
-  (and JPEG 2000, which we refuse) in typed chunks.
+  ICO of its own), and **.icns** (`lib/icns.js`; its JPEG 2000 images are
+  refused). Left: **multi-image PNM**.
 - **OpenRaster (.ora):** a zip (`mimetype` first, `image/openraster`)
   with `stack.xml` (layer names, x / y, opacity, `visibility`,
   `composite-op`, nested `<stack>` = groups), the layer PNGs and

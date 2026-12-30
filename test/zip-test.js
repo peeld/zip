@@ -1924,6 +1924,9 @@ async function run() {
     try { await imageInfo(bare); } catch (e) { bareMsg = e.message; }
     check(bareMsg.startsWith('not an image') && (await imageInfo(new File([bare], 'x.TGA'))).format === 'tga',
       'imageInfo: a TGA without its footer is one only by name');
+    // Some programs leave junk in the colour map fields of a TGA that has no colour map.
+    const junk = await img('junk.tga'), [jpng, rpng] = await Promise.all([junk, await img('rle.tga')].map(async (f) => bytes(await convertImage(f, { type: 'png' })).catch(() => [])));
+    check(fmt(await info('junk.tga').catch(() => ({}))) === 'tga 64x48 d8 o1 []' && jpng.length > 0 && same(jpng, rpng), 'convert: a TGA with junk in its unused colour map fields');
     const bareTga = await streamToBlob(offload('image', new File([bare], 'x.tga'), { type: 'png' })).catch((e) => e);
     const sig = bareTga instanceof Blob ? new Uint8Array(await bareTga.slice(0, 4).arrayBuffer()) : [];
     check(sig[1] === 0x50 && sig[2] === 0x4e && sig[3] === 0x47, `convert: a footerless TGA by its name, through offload (${bareTga.message || sig})`);
@@ -2191,7 +2194,7 @@ async function run() {
     for (const b of [await img('opaque.bmp'), new Blob(['GIF89a\x40\x00\x30\x00\x00\x00\x00;'])]) {
       try { await readFrames(b); refused.push('read'); } catch (e) { refused.push(e.message); }
     }
-    check(refused[0] === 'not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, OpenRaster or Photoshop)' && refused[1] === 'this GIF has no frames' && MAX_FRAMES === 10000,
+    check(refused[0] === 'not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, ICNS, OpenRaster or Photoshop)' && refused[1] === 'this GIF has no frames' && MAX_FRAMES === 10000,
       `readFrames: refuses what it can't read (${refused.join(' | ')})`);
 
     // convert -f: one frame, drawn in the worker. run_tests.py checks the uploads (frames-out/convert-*) against Pillow.
@@ -2250,7 +2253,7 @@ async function run() {
 
     // TIFF pages and ICO / CUR images: each its own size, never combined. run_tests.py checks the PNGs (pages-out/*) against Pillow.
     const pg = {};
-    for (const n of ['pages.tiff', 'sizes.ico', 'mixed.ico', 'pointer.cur']) {
+    for (const n of ['pages.tiff', 'sizes.ico', 'mixed.ico', 'pointer.cur', 'icon.icns', 'raw.cr2']) {
       try { pg[n] = await readFrames(await img(n)); } catch (e) { check(false, `readFrames ${n}: ${e.message}`); }
     }
     const pdesc = (a) => a && `${a.label} ${a.kind} ${a.width}x${a.height}: ${a.frames.map((f) => `${f.w}x${f.h} ${f.stored}${f.note ? ` (${f.note})` : ''}${f.error ? ` [${f.error}]` : ''}`).join(' | ')}`;
@@ -2261,6 +2264,37 @@ async function run() {
       && pdesc(pg['mixed.ico']) === 'ICO icons 32x32: 32x32 PNG, 32-bit | 32x32 BMP, 32-bit | 32x32 BMP, 8-bit | 16x16 BMP, 32-bit'
       && pdesc(pg['pointer.cur']) === 'CUR icons 32x32: 16x16 BMP, 32-bit (hotspot 5,7) | 32x32 BMP, 32-bit (hotspot 5,7)',
       `readFrames: an ICO's and a CUR's images (${pdesc(pg['mixed.ico'])} / ${pdesc(pg['pointer.cur'])})`);
+    check(pdesc(pg['icon.icns']) === "ICNS icons 256x256: 32x32 black and white | 32x32 8-bit, the Mac's palette | 48x48 4-bit, the Mac's palette | 16x16 RGB and a mask, 32-bit"
+      + " | 128x128 RGB and a mask, 32-bit | 16x16 ARGB, 32-bit | 32x32 PNG, 32-bit (16 × 16 @2x) | 64x64 PNG, 32-bit | 256x256 JPEG 2000 [can't decode it: JPEG 2000 isn't read]",
+      `readFrames: an .icns file's images (${pdesc(pg['icon.icns'])})`);
+    check(pdesc(pg['raw.cr2']) === "Canon raw (CR2) pages 70x50: 48x64 JPEG, YCbCr, 8-bit | 24x16 JPEG, YCbCr, 8-bit | 20x10 uncompressed, RGB, 16-bit"
+      + " | 70x50 lossless JPEG, CFA (camera raw), 14-bit [can't decode it: lossless JPEG (the camera's raw data) isn't read]",
+      `readFrames: a .cr2's previews and its raw image (${pdesc(pg['raw.cr2'])})`);
+    const icns = await imageInfo(await img('icon.icns')), cr2 = await imageInfo(await img('raw.cr2'));
+    const says = (i) => `${i.format} ${i.width}x${i.height}${i.alpha ? ' alpha' : ''} d${i.depth} o${i.orientation} [${i.meta}]`;
+    check(says(icns) === 'icns 128x128 alpha d8 o1 []' && icns.label === 'ICNS' && icns.sizes === 9
+      && imageNotes(icns, 'png').join('; ') === "9 icon sizes: only one is kept (-f picks one); its 256 × 256 (JPEG 2000) image can't be read: the next largest is used; lossless"
+      && imageNotes(icns, 'ico').join('; ').includes('made again from the largest of its 9 sizes that can be read'),
+      `imageInfo: an .icns is its largest image that can be read (${says(icns)} ${imageNotes(icns, 'png').join('; ')})`);
+    check(says(cr2) === 'tif 48x64 d8 o6 []' && cr2.label === 'Canon raw (CR2)' && cr2.raw && cr2.pages === 4
+      && imageNotes(cr2, 'jpeg').includes('a camera raw file: only its preview image (the first in the file) is read'), `imageInfo: a .cr2 is its preview (${says(cr2)} ${cr2.label})`);
+    const said = await Promise.all(['icon.icns', 'raw.cr2'].map(async (n) => (await describeFile(new File([await img(n)], n))).text));
+    check(said.join(' | ') === 'ICNS image, 128 × 128, with alpha, 9 sizes | Canon raw (CR2) image, 48 × 64, 4 pages', `describeFile: .icns and .cr2 (${said.join(' | ')})`);
+    for (const [n, i] of [['icon.icns', 4], ['raw.cr2', 0]]) {
+      const png = await convertImage(await img(n), { type: 'png' }).catch((e) => e);
+      if (png instanceof Blob) await post(`/upload/pages-out/convert-${n}-${i}.png`, png);
+      else check(false, `convertImage ${n}: ${png.message}`);
+    }
+    // One with nothing to convert, one cut off in the middle of an image, and one that's only a header.
+    const icnsBytes = await bytes(await img('icon.icns'));
+    const chunkAt = (t) => { for (let at = 8; ; at += new DataView(icnsBytes.buffer).getUint32(at + 4)) if (String.fromCharCode(...icnsBytes.subarray(at, at + 4)) === t) return at; };
+    const icnsOf = (b) => { const h = new Uint8Array(8); h.set(icnsBytes.subarray(0, 4)); new DataView(h.buffer).setUint32(4, 8 + b.length); return new Blob([h, b]); };
+    const icnsErr = async (b) => imageInfo(b).then(says, (e) => e.message);
+    const onlyJp2 = await icnsErr(icnsOf(icnsBytes.subarray(chunkAt('ic08')))), none = await icnsErr(icnsOf(new Uint8Array()));
+    const cutFrames = await readFrames(new Blob([icnsBytes.subarray(0, chunkAt('it32') + 100)]));
+    check(onlyJp2 === "ICNS, 256 × 256: can't decode it: JPEG 2000 isn't read" && none === 'ICNS: it has no images in it'
+      && cutFrames.notes.join() === 'the file is cut off' && cutFrames.frames.length === 5 && cutFrames.frames[4].error === 'its data is cut off'
+      && cutFrames.frames.slice(0, 4).every((f) => !f.error), `.icns: only JPEG 2000, empty, or cut off (${onlyJp2} | ${none} | ${cutFrames.frames.map((f) => f.error)})`);
     for (const n of Object.keys(pg)) {
       try {
         for await (const { index, blob } of framePngs(pg[n]).all()) await post(`/upload/pages-out/${n}-${index}.png`, blob);
@@ -2281,6 +2315,10 @@ async function run() {
     await cadd('mixed.ico');
     const ti = await convertTo({ to: 'png', frame: '3' }, 'convert-mixed.ico-2.png', 'pages-out');
     check(ti?.includes('only image 3 of 4 is kept') && !ti.includes('icon sizes'), `convert op: -f 3 of an ICO (${ti})`);
+    await cadd('icon.icns');
+    const tIcns = await convertTo({ to: 'png', frame: '8' }, 'convert-icon.icns-7.png', 'pages-out');
+    check(tIcns?.startsWith('ICNS, 64 × 64') && tIcns.includes('only image 8 of 9 is kept'), `convert op: -f 8 of an .icns (${tIcns})`);
+    await cadd('mixed.ico');
     capi.setOptions({ frame: '' });
     await sleep(100);
     check(ctext().includes('4 icon sizes: only one is kept (-f picks one)'), `convert op: an ICO without -f says -f picks one (${ctext()})`);
@@ -2634,7 +2672,7 @@ async function run() {
     check(opener('notes.txt', null) === null && opener('a.pdf', 'pdf') === null && opener('x.zip', 'png') === 'convert'
       && openerFor(OPS, [f('a.zip'), f('b.zip')]) === null, 'openerFor: nothing for a file no op reads, or for several files; content beats the name');
     const both = (name, type, several) => openersFor(OPS, [f(name)], [type], several).map((o) => o.id).join();
-    check(both('a.gif', 'gif', 'frames') === 'convert,frames' && both('a.gif', 'gif', null) === 'convert' && both('a.ico', null, 'sizes') === 'convert,frames'
+    check(both('a.gif', 'gif', 'frames') === 'convert,frames' && both('a.gif', 'gif', null) === 'convert' && both('a.ico', null, 'sizes') === 'convert,frames' && both('a.icns', 'icns', 'sizes') === 'convert,frames'
       && both('a.psd', 'psd', 'layers') === 'frames,convert' && both('a.kra', 'kra', null) === 'convert' && both('a.zip', 'zip', null) === 'unzip'
       && both('a.txt', null, null) === '' && both('icon.dat', null, 'sizes') === 'frames',
       'openersFor: layers open in frames, then convert; an animation, pages or sizes in convert, then frames');
@@ -3403,6 +3441,9 @@ async function run() {
         await api.addFiles([{ path: 'mixed.ico', file: new File([await fx2('img/mixed.ico')], 'mixed.ico') }]);
         check(rows().map((r) => r[0]).join() === '32x32-32bit.png,32x32-32bit (2).png,32x32-8bit.png,16x16.png'
           && status() === 'mixed.ico: ICO, 4 images · 16 to 32 px', `frames op: an ICO's images, named by size (${status()} | ${rows().map((r) => r[0]).join()})`);
+        await api.addFiles([{ path: 'icon.icns', file: new File([await fx2('img/icon.icns')], 'icon.icns') }]);
+        check(rows().map((r) => r[0]).join() === '32x32-1bit.png,32x32-8bit.png,48x48.png,16x16-32bit.png,128x128.png,16x16-32bit (2).png,16x16@2x.png,64x64.png,256x256.png'
+          && status() === "icon.icns: ICNS, 9 images · 16 to 256 px · 1 can't be read (not extracted)", `frames op: an .icns file's images, named as Apple does (${status()} | ${rows().map((r) => r[0]).join()})`);
         // OpenRaster layers: the merged image first, groups as folders, the one with no file listed with the reason.
         await api.addFiles([{ path: 'stack.ora', file: new File([await fx2('img/stack.ora')], 'stack.ora') }]);
         const ro = rows();
@@ -3425,7 +3466,7 @@ async function run() {
           && status() === "layers.psd: Photoshop, 5 layers · 48 × 32 · 1 hidden · 1 can't be read (not extracted)",
           `frames op: a Photoshop file's layers (${status()} | ${rpsd.join(' / ')})`);
         await api.addFiles([{ path: 'a.bmp', file: new File([await fx2('img/opaque.bmp')], 'a.bmp') }]);
-        check(status() === 'a.bmp: not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, OpenRaster or Photoshop)' && !rows().length, `frames op: says what it can't read (${status()})`);
+        check(status() === 'a.bmp: not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, ICNS, OpenRaster or Photoshop)' && !rows().length, `frames op: says what it can't read (${status()})`);
         root.remove();
       }
       if (op.id === 'untar') {

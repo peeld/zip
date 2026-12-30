@@ -2426,7 +2426,7 @@ ADD_WASM = bytes.fromhex(
 
 
 try:
-    from PIL import Image, ImageCms, ImageOps, ImageSequence, PngImagePlugin
+    from PIL import Image, ImageCms, ImageColor, ImageOps, ImageSequence, PngImagePlugin
 except ImportError:
     Image = None
 
@@ -2662,6 +2662,9 @@ def make_image_fixtures(work: Path) -> bool:
     (d / "alpha.qoi").write_bytes(qoi_encode(40, 24, list(ap.getdata())))
     ap.save(d / "alpha.tga")                                   # 32-bit, bottom-up
     opaque.save(d / "rle.tga", compression="tga_rle")         # 24-bit RLE
+    junk = bytearray((d / "rle.tga").read_bytes())             # no colour map, but its fields filled in
+    junk[3:8] = bytes.fromhex("2902000018")
+    (d / "junk.tga").write_bytes(junk)
     opaque.save(d / "top.tga", orientation=1)                  # top-down
     opaque.quantize(16).save(d / "palette.tga")                # colour-mapped
     opaque.save(d / "opaque.ppm")                              # P6
@@ -3024,13 +3027,139 @@ def ico_entries(path: Path) -> list:
 
 # TIFF pages and ICO / CUR images for `frames` (lib/frames.js), with what Pillow says each holds:
 # (file, [(size, how Pillow gets that one)]). The browser's PNGs (pages-out/<file>-<n>.png) are checked against them.
-PAGE_FIXTURES = ["pages.tiff", "sizes.ico", "mixed.ico", "pointer.cur"]
+PAGE_FIXTURES = ["pages.tiff", "sizes.ico", "mixed.ico", "pointer.cur", "icon.icns", "raw.cr2"]
+
+
+def icns_pack(data: bytes) -> bytes:
+    """One channel of an old .icns image: 3 to 130 of one byte as (125 + n, byte), others as (n - 1, the n bytes)."""
+    out, lit, i = b"", b"", 0
+    while i < len(data):
+        n = 1
+        while n < 130 and i + n < len(data) and data[i + n] == data[i]:
+            n += 1
+        if n < 3:
+            lit += data[i:i + 1]
+            i += 1
+        if lit and (n >= 3 or len(lit) == 128 or i == len(data)):
+            out, lit = out + bytes([len(lit) - 1]) + lit, b""
+        if n >= 3:
+            out += bytes([125 + n, data[i]])
+            i += n
+    return out
+
+
+def icns_images() -> tuple:
+    """img/icon.icns: (its chunks, what each image in it should come out as: None for the JPEG 2000 one)."""
+    def png(im):
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def shape(w, h):  # a flat top (long runs), then a pattern
+        im = alpha_pattern(w, h)
+        im.paste((200, 30, 60, 255), (0, 0, w, h // 3))
+        return im
+
+    chunks, refs = [(b"TOC ", bytes(16)), (b"icnV", struct.pack(">f", 1.0))], []
+    # The oldest: 1 bit a pixel (1 is black), then the mask that the palette image of that size uses too.
+    bits, mask = Image.new("1", (32, 32)), Image.new("L", (32, 32))
+    bits.putdata([255 * ((x // 3 + y // 5) % 2) for y in range(32) for x in range(32)])
+    mask.paste(255, (2, 1, 29, 31))
+    chunks.append((b"ICN#", bits.tobytes() + mask.convert("1", dither=0).tobytes()))
+    ref = bits.convert("L").point(lambda v: 255 - v).convert("RGBA")
+    ref.putalpha(mask)
+    refs.append(ref)
+    # The Mac's 256 colours: white to black in steps of 0x33, blue fastest, then four ramps, and black last.
+    steps, ramp = range(255, -1, -51), [v for v in range(0xEE, 0, -0x11) if v % 0x33]
+    table = [(r, g, b) for r in steps for g in steps for b in steps][:-1]
+    table += [(v, 0, 0) for v in ramp] + [(0, v, 0) for v in ramp] + [(0, 0, v) for v in ramp] + [(v, v, v) for v in ramp] + [(0, 0, 0)]
+    idx = bytes(i % 256 for i in range(1024))
+    chunks.append((b"icl8", idx))
+    ref = Image.new("RGB", (32, 32))
+    ref.putdata([table[i] for i in idx])
+    ref.putalpha(mask)
+    refs.append(ref)
+    # The 16 colours, with no mask in the file: opaque.
+    sixteen = ["#ffffff", "#fcf305", "#ff6402", "#dd0806", "#f20884", "#4600a5", "#0000d4", "#02abea",
+               "#1fb714", "#006411", "#562c05", "#90713a", "#c0c0c0", "#808080", "#404040", "#000000"]
+    chunks.append((b"ich4", bytes(((2 * i) % 16) << 4 | (2 * i + 1) % 16 for i in range(48 * 24))))
+    ref = Image.new("RGB", (48, 48))
+    ref.putdata([ImageColor.getrgb(sixteen[i % 16]) for i in range(48 * 48)])
+    refs.append(ref.convert("RGBA"))
+    # Packed channels with the alpha in a chunk of its own; the 128 x 128 one starts with four zero bytes.
+    for kind, alpha, w in ((b"is32", b"s8mk", 16), (b"it32", b"t8mk", 128)):
+        im = shape(w, w)
+        r, g, b, a = (c.tobytes() for c in im.split())
+        chunks += [(kind, (bytes(4) if w == 128 else b"") + b"".join(map(icns_pack, (r, g, b)))), (alpha, a)]
+        refs.append(im)
+    im = shape(16, 16)
+    r, g, b, a = (c.tobytes() for c in im.split())
+    chunks.append((b"ic04", b"ARGB" + b"".join(map(icns_pack, (a, r, g, b)))))
+    refs.append(im)
+    for kind, w in ((b"ic11", 32), (b"icp6", 64)):
+        chunks.append((kind, png(shape(w, w))))
+        refs.append(shape(w, w))
+    chunks.append((b"ic08", bytes.fromhex("0000000c6a5020200d0a870a") + bytes(52)))
+    refs.append(None)
+    return chunks, refs
+
+
+def icns_file(chunks: list) -> bytes:
+    body = b"".join(kind + struct.pack(">I", 8 + len(data)) + data for kind, data in chunks)
+    return b"icns" + struct.pack(">I", 8 + len(body)) + body
+
+
+def cr2_jpegs() -> list:
+    """img/raw.cr2's preview (as stored: lying on its side) and thumbnail, as JPEG files."""
+    out = []
+    for w, h, exif in ((64, 48, True), (24, 16, False)):
+        buf, e = io.BytesIO(), Image.Exif()
+        e[0x0112] = 6  # says so again: turning it for both would be wrong
+        pattern(w, h).save(buf, "JPEG", quality=95, subsampling=0, **({"exif": e} if exif else {}))
+        out.append(buf.getvalue())
+    return out
+
+
+def cr2_file() -> bytes:
+    """img/raw.cr2: a Canon raw as the camera lays it out: a JPEG preview (a strip of "old-style JPEG", turned by the
+    Orientation tag), a JPEG thumbnail given by tags 513 and 514 alone, a small 16-bit RGB image, and the sensor's
+    data as lossless JPEG (just its headers here)."""
+    preview, thumb = cr2_jpegs()
+    rgb16 = b"".join(struct.pack("<H", 257 * c) for p in pattern(20, 10).getdata() for c in p)
+    sensor = bytes.fromhex("ffd8 ffc3 000e 0e 0030 0020 02 011100 021100 ffda 000a 02 0100 0200 01 00 00") + bytes(40)
+    # The header, then "CR", version 2.0 and where the raw IFD is.
+    out = bytearray(b"II*\0" + bytes(4) + b"CR\2\0" + bytes(4))
+    nxt = 4
+    for data, fields in (
+            (preview, {256: 64, 257: 48, 259: 6, 273: "AT", 274: 6, 279: "SIZE"}),
+            (thumb, {513: "AT", 514: "SIZE"}),
+            (rgb16, {256: 20, 257: 10, 258: [16, 16, 16], 259: 1, 262: 2, 273: "AT", 277: 3, 278: 10, 279: "SIZE"}),
+            (sensor, {256: 70, 257: 50, 259: 6, 273: "AT", 279: "SIZE"})):
+        at = len(out)
+        out += data + b"\0" * (len(data) % 2)
+        bits_at = len(out)
+        out += struct.pack("<3H", 16, 16, 16)
+        struct.pack_into("<I", out, nxt, len(out))
+        if data is sensor:
+            struct.pack_into("<I", out, 12, len(out))
+        out += struct.pack("<H", len(fields))
+        for tag, v in fields.items():
+            if isinstance(v, list):
+                out += struct.pack("<HHII", tag, 3, 3, bits_at)
+            else:
+                out += struct.pack("<HHII", tag, 4, 1, {"AT": at, "SIZE": len(data)}.get(v, v))
+        nxt = len(out)
+        out += bytes(4)
+    return bytes(out)
 
 
 def make_page_fixtures(d: Path):
     """img/pages.tiff: pages of different sizes, kinds and compressions, then a thumbnail with a name and a
     JPEG 2000 page (which lib/tiff.js doesn't read) added by hand. img/sizes.ico: PNG entries (Pillow's
-    default); mixed.ico: three images of one size (PNG, 32-bit and 8-bit BMP) and a small one; pointer.cur: BMP cursors."""
+    default); mixed.ico: three images of one size (PNG, 32-bit and 8-bit BMP) and a small one; pointer.cur: BMP cursors.
+    icon.icns, raw.cr2: see icns_images and cr2_file."""
+    (d / "icon.icns").write_bytes(icns_file(icns_images()[0]))
+    (d / "raw.cr2").write_bytes(cr2_file())
     grey = pattern(20, 50).convert("L")
     pattern(40, 30).save(d / "pages.tiff", save_all=True, append_images=[grey, alpha_pattern(16, 16)], compression="tiff_lzw")
     thumb = pattern(8, 6)
@@ -3286,7 +3415,13 @@ def verify_convert_layers(work: Path, results: list):
 
 
 def page_refs(src: Path, name: str) -> list:
-    """Pillow's reading of each page / image of a PAGE_FIXTURES file, as RGBA (None: one Pillow can't read either)."""
+    """Each page / image of a PAGE_FIXTURES file as RGBA: Pillow's reading, or what went into one built by hand
+    (None: one that can't be read)."""
+    if name == "icon.icns":
+        return icns_images()[1]
+    if name == "raw.cr2":
+        preview, thumb = (Image.open(io.BytesIO(j)).convert("RGBA") for j in cr2_jpegs())
+        return [preview.transpose(Image.ROTATE_270), thumb, pattern(20, 10).convert("RGBA"), None]
     if name.endswith((".tif", ".tiff")):
         im = Image.open(src / name)
         out = []
@@ -3336,7 +3471,9 @@ def verify_pages(work: Path, results: list):
         # Through the canvas, which premultiplies: a clear pixel's colour is gone, a nearly clear one's rough.
         check(same and alpha_ok and worst <= 5,
               f"frames: {name}: {len(got)} of {len(refs)} images drawn, as Pillow reads them ({sizes}, alpha exact: {alpha_ok}, colour off by {worst} where alpha > 50)")
-    for up, name, i in [("convert-pages.tiff-1.png", "pages.tiff", 1), ("convert-mixed.ico-2.png", "mixed.ico", 2)]:
+    for up, name, i in [("convert-pages.tiff-1.png", "pages.tiff", 1), ("convert-mixed.ico-2.png", "mixed.ico", 2),
+                        ("convert-icon.icns-4.png", "icon.icns", 4), ("convert-icon.icns-7.png", "icon.icns", 7),
+                        ("convert-raw.cr2-0.png", "raw.cr2", 0)]:
         p = out / up
         if not p.exists():
             check(False, f"convert -f: {up} wasn't made")

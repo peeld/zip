@@ -15,7 +15,8 @@ const TYPES = [
   ['avif', 'image/avif', 4, ascii('ftypavis')], // an AVIF sequence
   ['qoi', 'image/qoi', 0, ascii('qoif')],
   ['psd', 'image/vnd.adobe.photoshop', 0, ascii('8BPS')], // and .psb (version 2)
-  ['tif', 'image/tiff', 0, ascii('II*\0')],
+  ['icns', 'image/icns', 0, ascii('icns')], // macOS icons
+  ['tif', 'image/tiff', 0, ascii('II*\0')], // and camera raws: .cr2, .dng, …
   ['tif', 'image/tiff', 0, ascii('MM\0*')],
   ['tif', 'image/tiff', 0, ascii('II+\0')], // BigTIFF
   ['tif', 'image/tiff', 0, ascii('MM\0+')],

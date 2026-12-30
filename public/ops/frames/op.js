@@ -4,7 +4,7 @@
 // at that moment, combined with the frames before it as a browser plays it;
 // --raw gives each frame as stored instead (its own rectangle, often just the
 // part that changed). Also the pages of a TIFF (alias `pages`) and the images
-// of an ICO / CUR, each its own size; and the layers of an OpenRaster or Photoshop file
+// of an ICO / CUR / ICNS, each its own size; and the layers of an OpenRaster or Photoshop file
 // (alias `layers`): its merged image first, then each layer alone on the
 // image's canvas (--raw: as stored), groups as folders.
 //
@@ -28,9 +28,9 @@ function unique(names) {
   });
 }
 
-/** An ICO's names: '32x32.png', and its bits when two images share a size ('32x32-8bit.png'). */
+/** An icon file's names: '32x32.png', '16x16@2x.png' (as Apple's iconutil names them), and the bits when two images share a size ('32x32-8bit.png'). */
 function iconNames(frames) {
-  const base = frames.map((f) => `${f.w}x${f.h}`);
+  const base = frames.map((f) => (f.scale === 2 ? `${f.w / 2}x${f.h / 2}@2x` : `${f.w}x${f.h}`));
   const shared = (k) => base.filter((b) => b === k).length > 1;
   return unique(frames.map((f, i) => `${base[i]}${shared(base[i]) && f.bits ? `-${f.bits}bit` : ''}.png`));
 }

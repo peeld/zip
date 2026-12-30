@@ -1,5 +1,5 @@
 // The frames of an animated GIF, APNG or animated WebP, for the `frames` op;
-// also the pages of a TIFF and the images of an ICO / CUR, which are items of
+// also the pages of a TIFF and the images of an ICO / CUR / ICNS, which are items of
 // their own size, never combined (`kind`: 'pages' or 'icons'); and the layers
 // of an OpenRaster or Photoshop file (`kind`: 'layers'), each placed on the image's canvas
 // but not combined: the merged image the file stores is the combined one.
@@ -24,6 +24,7 @@
 //   the alpha flag when an ALPH chunk comes first.
 // - ICO / CUR: a PNG entry is a PNG file as it is; a BMP one (a DIB with an
 //   AND mask) becomes an ICO of that one image, its palette padded to full size.
+// - ICNS: lib/icns.js; its PNGs as they are, the older kinds decoded there.
 // - TIFF: lib/tiff.js decodes the page itself (the browser can't).
 // - OpenRaster: a zip; stack.xml lists the layer PNGs, top first, with their
 //   offsets, opacity, mode and visibility; nested <stack>s are groups.
@@ -109,7 +110,7 @@ const frame = (f) => ({ x: 0, y: 0, delay: 0, dispose: 'none', blend: 'over', da
  *     kind: 'animation', width, height (the canvas), loop (0: forever; GIF:
  *     repeats after the first play; APNG / WebP: plays in all; null: no loop
  *     count, plays once), frames, notes: [short phrases: a cut-off file, odd delays] }
- * A TIFF ('tif', kind 'pages') or ICO / CUR ('ico', kind 'icons') gives its
+ * A TIFF ('tif', kind 'pages'), ICO / CUR ('ico', kind 'icons') or ICNS ('icns', the same) gives its
  * pages or images as frames, each its own size at 0,0; width and height are
  * the largest one's. An OpenRaster file ('ora', kind 'layers') gives its merged
  * image and then its layers, bottom first, at their offsets on its canvas; so
@@ -120,8 +121,9 @@ export async function readFrames(blob) {
   const start = new Uint8Array(await blob.slice(0, 128).arrayBuffer());
   const magic = str(start, 0, 4);
   if (['II*\0', 'MM\0*', 'II+\0', 'MM\0+'].includes(magic)) {
-    return pages(await tiffFrames(blob, await import('./tiff.js'), magic.includes('+')));
+    return pages(await tiffFrames(blob, await import('./tiff.js')));
   }
+  if (magic === 'icns') return pages(await icnsFrames(blob));
   if (magic === '8BPS') return psdFrames(blob, await import('./psd.js'));
   if (magic === 'PK\x03\x04') {
     const type = zipImageType(start);
@@ -134,7 +136,7 @@ export async function readFrames(blob) {
   else if (be32(b, 0) === 0x89504e47 && be32(b, 4) === 0x0d0a1a0a) anim = pngFrames(blob, b);
   else if (str(b, 0, 4) === 'RIFF' && str(b, 8, 4) === 'WEBP') anim = webpFrames(blob, b);
   else if (isIco(b)) return pages(icoFrames(blob, b));
-  else throw new Error('not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, OpenRaster or Photoshop)');
+  else throw new Error('not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, ICNS, OpenRaster or Photoshop)');
   anim.kind = 'animation';
   if (!anim.frames.length) throw new Error(`this ${anim.label} has no frames`);
   const big = tooBig(anim.width, anim.height);
@@ -390,8 +392,8 @@ function pages(anim) {
   return { ...anim, width: largest.w, height: largest.h, loop: null };
 }
 
-async function tiffFrames(blob, tiff, big) {
-  const list = await tiff.tiffPages(blob, MAX_FRAMES);
+async function tiffFrames(blob, tiff) {
+  const list = await tiff.tiffPages(blob, MAX_FRAMES), label = (await tiff.tiffInfo(blob)).label;
   tooMany(list.length);
   // Every page decodes from the whole file: read it once, when the first one is asked for.
   let bytes = null;
@@ -407,7 +409,7 @@ async function tiffFrames(blob, tiff, big) {
     error: p.unsupported && `can't decode it: ${p.unsupported}`,
     decode: async () => tiff.readTiff(await all(), check, k),
   }));
-  return { format: 'tif', label: big ? 'BigTIFF' : 'TIFF', kind: 'pages', frames, notes: [] };
+  return { format: 'tif', label, kind: 'pages', frames, notes: [] };
 }
 
 function icoFrames(blob, b) {
@@ -469,6 +471,13 @@ function icoFrames(blob, b) {
     frames.push(f);
   }
   return { format: 'ico', label, kind: 'icons', frames, notes };
+}
+
+/** A macOS .icns: lib/icns.js lists its images. `scale` 2 is an @2x image: twice the size it's drawn at. */
+async function icnsFrames(blob) {
+  const { images, notes } = await (await import('./icns.js')).icnsImages(blob);
+  const frames = images.map(({ type, ...f }) => frame({ ...f, note: f.scale > 1 ? `${f.w / 2} × ${f.h / 2} @2x` : '' }));
+  return { format: 'icns', label: 'ICNS', kind: 'icons', frames, notes };
 }
 
 // ---------------------------------------------------------------- OpenRaster layers

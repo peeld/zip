@@ -163,6 +163,15 @@ async function load(blob, inner = false) {
   }
   if (format === 'tif') return (await import('./tiff.js')).readTiff(new Uint8Array(await blob.arrayBuffer()), checkSize);
   if (format === 'psd') return (await import('./psd.js')).readPsd(blob, checkSize);
+  if (format === 'icns') {
+    const { icnsImages, largest } = await import('./icns.js');
+    const best = largest((await icnsImages(blob)).images);
+    if (!best) throw new Error("can't decode this image: this .icns has no image that can be read");
+    if (best.decode) return best.decode();
+    checkSize(best.w, best.h);
+    const bitmap = await decode(best.data);
+    return { width: bitmap.width, height: bitmap.height, bitmap };
+  }
   const bitmap = await decode(blob);
   return { width: bitmap.width, height: bitmap.height, bitmap };
 }
@@ -575,7 +584,7 @@ function svgInfo(text, info) {
 const HEAD = 1 << 20; // header bytes read by imageInfo
 
 const LABELS = { png: 'PNG', jpg: 'JPEG', gif: 'GIF', webp: 'WebP', bmp: 'BMP', avif: 'AVIF', ico: 'ICO', tif: 'TIFF', qoi: 'QOI', pnm: 'PNM', tga: 'TGA', svg: 'SVG',
-  ora: 'OpenRaster', kra: 'Krita', psd: 'Photoshop' };
+  ora: 'OpenRaster', kra: 'Krita', psd: 'Photoshop', icns: 'ICNS' };
 // Zips of layers with a flattened copy (mergedimage.png): see layeredParts.
 const LAYERED = new Set(['ora', 'kra']);
 
@@ -625,7 +634,7 @@ const SHOWN = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'im
 /**
  * Whether the viewer can show these first bytes of `name` as an image:
  * { format, label, mime (to give the blob: URL), convert (true: to PNG first,
- * for TGA / QOI / PNM / TIFF, and OpenRaster / Krita for their merged image) }, or null.
+ * for TGA / QOI / PNM / TIFF / ICNS, and OpenRaster / Krita for their merged image) }, or null.
  */
 export async function previewType(b, name = '') {
   if (isSvg(b)) return { format: 'svg', label: 'SVG', mime: 'image/svg+xml', convert: false };
@@ -641,17 +650,18 @@ export async function previewType(b, name = '') {
  *     label ('PNG', …; PNM: 'PBM', 'PGM', 'PPM' or 'PAM'),
  *     width, height (as shown: after EXIF rotation; null if not found),
  *     alpha (can hold transparency), animated, depth (bits per channel),
- *     orientation (EXIF, 1-8; JPEG and TIFF only), sizes (ICO: how many),
+ *     orientation (EXIF, 1-8; JPEG and TIFF only), sizes (ICO, ICNS: how many),
  *     meta: ['EXIF', 'GPS location', 'XMP', 'ICC profile', 'text', …] }
  * A TIFF also has pages, compression ('LZW', …) and raw (a camera raw
- * file); its label is 'TIFF' or 'BigTIFF'. An SVG also has vector, sizeFrom (svgSize's `from`), script, external
+ * file); its label is 'TIFF', 'BigTIFF' or 'Canon raw (CR2)'. An ICNS gives its
+ * largest image that can be read, and `larger` when a bigger one can't be ('512 × 512 (JPEG 2000)'). An SVG also has vector, sizeFrom (svgSize's `from`), script, external
  * (links to other files), gzipped (.svgz); its size is read from the first 1 MB.
  * A Photoshop file ('psd'; label 'Photoshop' or 'Photoshop PSB') also has
  * layers, and colour ('CMYK', 'grey', 'Lab', 'indexed', 'bitmap', 'duotone')
  * when it isn't RGB.
  * OpenRaster and Krita ('ora', 'kra') give their merged image's size, alpha and
  * depth, and layers (how many; null if the layer list couldn't be read).
- * Throws if it isn't an image format this reads (or a TIFF it can't decode,
+ * Throws if it isn't an image format this reads (or a TIFF or ICNS it can't decode,
  * or a layered file without a merged image).
  */
 export async function imageInfo(blob) {
@@ -668,8 +678,9 @@ export async function imageInfo(blob) {
   if (format === 'tif') return tiffImageInfo(blob, info(format));
   if (LAYERED.has(format)) return layeredInfo(blob, info(format));
   if (format === 'psd') return psdImageInfo(blob, info(format));
+  if (format === 'icns') return icnsInfo(blob, info(format));
   const parse = PARSERS[format];
-  if (!parse) throw new Error('not an image this can convert (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, TGA, QOI, PNM or SVG)');
+  if (!parse) throw new Error('not an image this can convert (PNG, JPEG, GIF, WebP, BMP, ICO, ICNS, AVIF, TIFF, TGA, QOI, PNM or SVG)');
   const i = info(format);
   try {
     parse(b, i);
@@ -687,9 +698,20 @@ export async function imageInfo(blob) {
 async function tiffImageInfo(blob, i) {
   const t = await (await import('./tiff.js')).tiffInfo(blob);
   const size = t.width ? `, ${t.width} × ${t.height}` : '';
-  if (t.unsupported) throw new Error(`TIFF${size} (${t.compression}): can't convert it: ${t.unsupported}`);
+  if (t.unsupported) throw new Error(`${t.label}${size} (${t.compression}): can't convert it: ${t.unsupported}`);
   const { width, height, alpha, depth, orientation, pages, compression, raw, meta } = t;
-  return Object.assign(i, { width, height, alpha, depth, orientation, pages, compression, raw, meta, label: t.big ? 'BigTIFF' : 'TIFF' });
+  return Object.assign(i, { width, height, alpha, depth, orientation, pages, compression, raw, meta, label: t.label });
+}
+
+/** imageInfo for a macOS .icns (lib/icns.js). Throws if none of its images can be read, saying why. */
+async function icnsInfo(blob, i) {
+  const { icnsImages, largest } = await import('./icns.js');
+  const { images } = await icnsImages(blob);
+  if (!images.length) throw new Error('ICNS: it has no images in it');
+  const best = largest(images);
+  if (!best) throw new Error(`ICNS, ${images[0].w} × ${images[0].h}: ${images[0].error}`);
+  const larger = images.find((m) => m.w * m.h > best.w * best.h);
+  return Object.assign(i, { width: best.w, height: best.h, alpha: true, sizes: images.length, ...(larger && { larger: `${larger.w} × ${larger.h} (${larger.stored})` }) });
 }
 
 /** Orientation and GPS from an EXIF block (a TIFF header and IFD0). */
@@ -1011,7 +1033,8 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
   if (info.format === 'psd' && info.depth === 32) notes.push('32-bit (linear light): made sRGB, clipped to 0-1');
   if (info.pages > 1 && !info.frame) notes.push(`${info.pages >= 1000 ? '1000 or more' : info.pages} pages: only the first is kept (-f picks another)`);
   if (info.raw) notes.push('a camera raw file: only its preview image (the first in the file) is read');
-  if (info.sizes > 1 && !info.frame) notes.push(out.id === 'ico' ? `made again from the largest of its ${info.sizes} sizes` : `${info.sizes} icon sizes: only one is kept (-f picks one)`);
+  if (info.sizes > 1 && !info.frame) notes.push(out.id === 'ico' ? `made again from the largest of its ${info.sizes} sizes${info.larger ? ' that can be read' : ''}` : `${info.sizes} icon sizes: only one is kept (-f picks one)`);
+  if (info.larger && !info.frame) notes.push(`its ${info.larger} image can't be read: the next largest is used`);
   if (info.orientation > 1) notes.push(`turned upright from its ${info.format === 'tif' ? 'Orientation tag' : 'EXIF orientation'}`);
   if (info.script) notes.push("its scripts don't run");
   if (info.external) notes.push('files it links to are left out');

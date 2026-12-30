@@ -11,7 +11,8 @@
 // 1-32 bits a sample (unsigned, signed, float); bilevel, grey, RGB, palette,
 // CMYK, and YCbCr inside JPEG; alpha (associated or not); the Orientation tag.
 // Compression: none, LZW, Deflate, PackBits, JPEG, CCITT (lib/ccitt.js), and
-// LZMA / zstd through lib/xz.js and lib/zstd.js. Predictors 2 and 3.
+// LZMA / zstd through lib/xz.js and lib/zstd.js. Predictors 2 and 3. Old-style
+// JPEG when it's one whole JPEG file, as the previews in a camera raw (.cr2) are.
 
 const bad = (what) => new Error(`can't decode this TIFF: ${what}`);
 
@@ -21,7 +22,7 @@ const T = {
   Orientation: 274, SamplesPerPixel: 277, RowsPerStrip: 278, StripByteCounts: 279, PlanarConfig: 284,
   PageName: 285, T4Options: 292, T6Options: 293, Software: 305, Artist: 315, HostComputer: 316,
   Predictor: 317, ColorMap: 320, TileWidth: 322, TileLength: 323, TileOffsets: 324, TileByteCounts: 325,
-  SubIFDs: 330, InkSet: 332, ExtraSamples: 338, SampleFormat: 339, JPEGTables: 347, YCbCrSubSampling: 530,
+  SubIFDs: 330, InkSet: 332, JPEGStart: 513, JPEGLength: 514, ExtraSamples: 338, SampleFormat: 339, JPEGTables: 347, YCbCrSubSampling: 530,
   XMP: 700, Copyright: 33432, IPTC: 33723, Photoshop: 34377, ExifIFD: 34665, ICC: 34675, GPSIFD: 34853,
   DNGVersion: 50706,
 };
@@ -34,7 +35,8 @@ export const COMPRESSIONS = {
   8: 'Deflate', 32946: 'Deflate', 32773: 'PackBits', 34925: 'LZMA', 50000: 'zstd', 50001: 'WebP', 34712: 'JPEG 2000',
   34887: 'LERC', 34892: 'lossy JPEG (DNG)', 50002: 'JPEG XL', 65000: 'Kodak DCR',
 };
-const DECODED = new Set([1, 2, 3, 4, 5, 7, 8, 32946, 32773, 34925, 50000]);
+const DECODED = new Set([1, 2, 3, 4, 5, 7, // and 6 when it's a whole JPEG (wholeJpeg)
+  8, 32946, 32773, 34925, 50000]);
 
 const PHOTOMETRICS = { 0: 'grey', 1: 'grey', 2: 'RGB', 3: 'palette', 4: 'mask', 5: 'CMYK', 6: 'YCbCr', 8: 'CIELab', 9: 'ICC Lab', 10: 'ITU Lab', 32844: 'LogL', 32845: 'LogLuv', 32803: 'CFA (camera raw)', 34892: 'linear raw' };
 
@@ -51,7 +53,7 @@ export function isTiff(b) {
 /**
  * The file's structure, read through `read(at, n)` (a Promise of up to n
  * bytes at `at`): { le, big, ifd0 (Map tag -> field), ifds (every chained
- * IFD's fields, ifd0 first), pages, get(field) -> Promise<number[]>,
+ * IFD's fields, ifd0 first), pages, cr2 (a Canon raw), read, size, get(field) -> Promise<number[]>,
  * bytes(field) -> Promise<Uint8Array>, subIfd(offset) }.
  * `pages`: how many IFDs are chained (counted up to `maxPages`).
  */
@@ -135,11 +137,49 @@ async function parse(read, size, maxPages = 1) {
     ifds.push(next.fields);
     at = next.next;
   }
-  return { le, big, ifd0: first.fields, ifds, pages: ifds.length, get, bytes, subIfd: async (at) => (await ifd(at))?.fields || null };
+  const cr2 = !big && head[8] === 0x43 && head[9] === 0x52; // 'CR' after the TIFF header
+  return { le, big, cr2, read, size, ifd0: first.fields, ifds, pages: ifds.length, get, bytes, subIfd: async (at) => (await ifd(at))?.fields || null };
 }
 
 /** The same file, read at page `k` (from 0) in place of IFD0. */
 const atPage = (t, k) => ({ ...t, ifd0: t.ifds[k] });
+
+/**
+ * The JPEG file that is the whole of an old-style JPEG image: { at, size,
+ * width, height, depth, channels, lossless, exif ([start, end] of each EXIF block in
+ * it) }, or null. TIFF 6's own way (tables and strips kept apart) isn't
+ * this: it was dropped for compression 7, and isn't read.
+ */
+async function wholeJpeg(t) {
+  const f = t.ifd0;
+  const one = async (tag) => (f.has(tag) ? (await t.get(f.get(tag)))[0] : undefined);
+  const strips = f.has(T.StripOffsets) && f.get(T.StripOffsets).count === 1;
+  for (const [start, length] of [[T.JPEGStart, T.JPEGLength], ...(strips ? [[T.StripOffsets, T.StripByteCounts]] : [])]) {
+    const at = await one(start);
+    if (!at || at >= t.size) continue;
+    const size = Math.min(await one(length) || Infinity, t.size - at);
+    const j = { at, size, exif: [] };
+    const soi = await t.read(at, 2);
+    if (soi[0] !== 0xff || soi[1] !== 0xd8) continue;
+    // Marker by marker to the image data; a JPEG with none is only tables.
+    for (let p = 2, n = 0; p + 4 < size && n < 500; n++) {
+      const m = await t.read(at + p, 10);
+      if (m[0] !== 0xff) break;
+      if (m[1] === 0xff) { p++; continue; } // padding
+      const len = (m[2] << 8) | m[3];
+      if (m[1] === 0xda) {
+        if (!j.width || p + 2 + len >= size) break;
+        return j;
+      }
+      if (m[1] >= 0xc0 && m[1] <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m[1])) {
+        Object.assign(j, { depth: m[4], height: (m[5] << 8) | m[6], width: (m[7] << 8) | m[8], channels: m[9], lossless: (m[1] & 3) === 3 });
+      }
+      if (m[1] === 0xe1) j.exif.push([p, p + 2 + len]);
+      p += 2 + len;
+    }
+  }
+  return null;
+}
 
 /** The numbers IFD0 says about the image, checked enough to decode it. */
 async function layout(t) {
@@ -176,12 +216,25 @@ async function layout(t) {
   if (L.photometric === 5 && L.inkSet === 1) L.colours = 4;
   const alphaKind = L.extra[0] ?? (spp > L.colours && L.photometric !== 5 ? 2 : 0); // unspecified 4th / 2nd sample: alpha
   L.alpha = spp > L.colours && (alphaKind === 1 || alphaKind === 2) ? alphaKind : 0;
+  // A thumbnail given by JPEGStart alone has no Compression.
+  if (L.compression === 6 || (f.has(T.JPEGStart) && !f.has(T.StripOffsets) && !f.has(T.TileOffsets))) {
+    L.compression = 6;
+    const j = await wholeJpeg(t);
+    if (j) {
+      // Its own header is right about it: the tags may be missing. (Lossless: a raw's sensor data, whose JPEG has an odd shape.)
+      L.jpeg = j;
+      if (!j.lossless || !width) Object.assign(L, { width: j.width, height: j.height });
+      Object.assign(L, { spp: j.channels, bps: j.depth, bpsAll: [j.depth], alpha: 0, tiled: false,
+        photometric: j.lossless ? 32803 : { 1: 1, 3: 6 }[j.channels] ?? 5 });
+    }
+  }
   return L;
 }
 
 /** Why this TIFF can't be decoded here, or null. */
 function unsupported(L) {
   const { compression: c, photometric: p, bps, format, spp } = L;
+  if (L.jpeg) return L.jpeg.lossless ? "lossless JPEG (the camera's raw data) isn't read" : null;
   if (!DECODED.has(c)) return `${COMPRESSIONS[c] || `compression ${c}`} isn't read`;
   if (![0, 1, 2, 3, 5, 6].includes(p)) return `${PHOTOMETRICS[p] || `photometric ${p}`} images aren't read`;
   if (p === 6 && c !== 7) return 'YCbCr is only read inside JPEG';
@@ -202,13 +255,16 @@ function unsupported(L) {
   return null;
 }
 
+const compressionOf = (L) => (L.jpeg ? (L.jpeg.lossless ? 'lossless JPEG' : 'JPEG') : COMPRESSIONS[L.compression] || `compression ${L.compression}`);
+const labelOf = (t) => (t.cr2 ? 'Canon raw (CR2)' : t.big ? 'BigTIFF' : 'TIFF');
+
 /** What a header says, without decoding: for lib/image.js imageInfo. */
 const TEXT_TAGS = [T.DocumentName, T.ImageDescription, T.PageName, T.Software, T.Artist, T.HostComputer, T.Copyright];
 
 /**
  * What a TIFF's header says: { width, height (after its Orientation), alpha, depth,
  * orientation, pages, compression ('LZW', …), raw (a camera raw: IFD0 is
- * its preview), meta: [...], unsupported (why it won't decode, or null) }.
+ * its preview), label ('TIFF', 'BigTIFF', 'Canon raw (CR2)'), meta: [...], unsupported (why it won't decode, or null) }.
  */
 export async function tiffInfo(blob) {
   const read = async (at, n) => new Uint8Array(await blob.slice(at, at + n).arrayBuffer());
@@ -230,8 +286,8 @@ export async function tiffInfo(blob) {
   return {
     width: swap ? L.height : L.width, height: swap ? L.width : L.height,
     alpha: !!L.alpha, depth: L.bps, orientation: L.orientation, pages: t.pages,
-    compression: COMPRESSIONS[L.compression] || `compression ${L.compression}`,
-    raw: f.has(T.DNGVersion) || f.has(T.SubIFDs), big: t.big,
+    compression: compressionOf(L), label: labelOf(t),
+    raw: t.cr2 || f.has(T.DNGVersion) || f.has(T.SubIFDs), big: t.big,
     meta, unsupported: unsupported(L),
   };
 }
@@ -257,7 +313,7 @@ export async function tiffPages(blob, max = 10000) {
     pages.push({
       width: swap ? L.height : L.width, height: swap ? L.width : L.height, depth: L.bps, alpha: !!L.alpha,
       colour: L.photometric === 0 || L.photometric === 1 ? (L.bps === 1 ? 'bilevel' : 'grey') : PHOTOMETRICS[L.photometric] || `photometric ${L.photometric}`,
-      compression: COMPRESSIONS[L.compression] || `compression ${L.compression}`,
+      compression: compressionOf(L),
       kind: sub & 4 ? 'mask' : sub & 1 ? 'thumbnail' : '',
       name: f.has(T.PageName) ? new TextDecoder().decode(await t.bytes(f.get(T.PageName))).replace(/\0[^]*$/, '').trim() : '',
       unsupported: unsupported(L) || (!L.width || !L.height ? `it says it's ${L.width} × ${L.height}` : null),
@@ -368,10 +424,11 @@ async function decompress(c, src, expected, L, width, rows) {
   }
 }
 
-/** A JPEG strip or tile (JPEGTables spliced in front) as RGBA, through the browser's decoder. */
+/** A JPEG strip or tile (JPEGTables spliced in front), or a JPEG in parts, as RGBA, through the browser's decoder. */
 async function jpegChunk(src, tables) {
   let data = src;
-  if (tables?.length > 4 && src[0] === 0xff && src[1] === 0xd8) {
+  if (Array.isArray(src)) data = new Uint8Array(await new Blob(src).arrayBuffer());
+  else if (tables?.length > 4 && src[0] === 0xff && src[1] === 0xd8) {
     data = new Uint8Array(tables.length - 2 + src.length - 2);
     data.set(tables.subarray(0, tables.length - 2)); // tables without their EOI
     data.set(src.subarray(2), tables.length - 2);     // the chunk without its SOI
@@ -380,7 +437,7 @@ async function jpegChunk(src, tables) {
   try {
     bmp = await createImageBitmap(new Blob([data], { type: 'image/jpeg' }));
   } catch (e) {
-    throw bad(`a JPEG strip won't decode (${e?.message || e})`);
+    throw bad(`its JPEG won't decode (${e?.message || e})`);
   }
   const canvas = new OffscreenCanvas(bmp.width, bmp.height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -556,6 +613,15 @@ export async function readTiff(b, check, page = 0) {
   const { width, height, spp, bps, tileW, tileH, compression: c } = L;
   if (!width || !height) throw bad(`it says it's ${width} × ${height}`);
   check(width, height);
+  if (L.jpeg) {
+    // Without its EXIF: the browser would turn it, and then the Orientation tag would again.
+    const { at, size, exif } = L.jpeg;
+    const parts = [];
+    let from = 0;
+    for (const [s, e] of [...exif, [size, size]]) { parts.push(b.subarray(at + from, at + s)); from = e; }
+    const j = await jpegChunk(parts, null);
+    return { ...orient(j.data, j.width, j.height, L.orientation), depth: bps };
+  }
   const f = t.ifd0;
   const offsets = await t.get(f.get(L.tiled ? T.TileOffsets : T.StripOffsets));
   const counts = await t.get(f.get(L.tiled ? T.TileByteCounts : T.StripByteCounts));
