@@ -55,7 +55,7 @@ const PICTURE = [
 
 // `group` is the heading the op is listed under in `help` (GROUPS gives the
 // heading order); `help <group>` lists just that group.
-export const GROUPS = { general: 'any file', archive: 'archives', compress: 'compression', encode: 'encoding', image: 'images', check: 'checksums' };
+export const GROUPS = { general: 'any file', archive: 'archives', compress: 'compression', encode: 'encoding', image: 'images', audio: 'sound', check: 'checksums' };
 
 export const OPS = [
   { id: 'unzip', group: 'archive', title: 'Open a zip', description: 'View the files in a zip archive and extract them.',
@@ -228,6 +228,23 @@ export const OPS = [
       { name: 'quality', short: 'q', type: 'int', min: 1, max: 100, placeholder: 'lossless', remember: false, help: "make a smaller file: images as JPEGs of this quality, where that's smaller (transparent ones stay lossless)" },
     ],
     aliases: { img2pdf: '', topdf: '' } },
+  // Like convert, takes sound only while it's the running command: a dropped song still goes to zip.
+  { id: 'audio', group: 'audio', title: 'Play, inspect and convert sound', description: 'Play a sound file, see what each channel holds, and write it as WAV, FLAC, MP3 or AIFF: merged to mono, split into channels, or without the empty ones.',
+    input: { accept: '.wav,.wave,.bwf,.rf64,.aif,.aiff,.aifc,.au,.snd,.flac,.mp3,.mp2,.aac,.m4a,.m4b,.mp4,.m4v,.mov,.ogg,.oga,.opus,audio/*',
+      sniff: ['wav', 'aiff', 'au', 'flac', 'mp3', 'ogg', 'mp4'] },
+    options: [
+      { name: 'to', positional: true, type: 'choice', default: 'wav', help: 'the format to write', values: [['wav', 'WAV'], ['flac', 'FLAC'], ['mp3', 'MP3'], ['aiff', 'AIFF']], aliases: { aif: 'aiff', wave: 'wav' } },
+      { name: 'channels', short: 'c', type: 'choice', default: 'keep', remember: false, help: 'keep: as they are; mono: merged into one; split: a mono file for each',
+        values: [['keep', 'as they are'], ['mono', 'merge to mono'], ['split', 'split, a file each']], aliases: { merge: 'mono' } },
+      { name: 'keep', short: 'k', type: 'text', what: 'all|active|1,3', placeholder: 'all', remember: false, help: "the channels to keep, by number; active: leave out the ones that never reach -60 dB" },
+      { name: 'rate', short: 'r', type: 'choice', default: 'same', remember: false, help: 'samples a second, in Hz',
+        values: [['same', "the file's own"], ...[8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000, 192000].map((r) => [String(r), `${r} Hz`])], aliases: { '44.1k': '44100', '48k': '48000', '96k': '96000' } },
+      { name: 'bits', short: 'b', type: 'choice', default: 'same', remember: false, help: "WAV / FLAC / AIFF: bits a sample (same: the file's own, 16 from a lossy one); float: 32-bit float, WAV only",
+        values: [['same', "the file's own"], ['16', '16-bit'], ['24', '24-bit'], ['32', '32-bit'], ['float', '32-bit float']] },
+      { name: 'bitrate', short: 'q', type: 'choice', default: '192', help: 'MP3: kb/s', values: ['64', '96', '128', '160', '192', '224', '256', '320'].map((k) => [k, `${k} kb/s`]) },
+      { name: 'tags', type: 'bool', default: true, help: 'keep the title, artist, album, … (--no-tags: leave them out)' },
+    ],
+    aliases: { towav: 'wav', toflac: 'flac', tomp3: 'mp3' } },
   // Takes any files while running. A checksum list dropped with them
   // (SHA256SUMS, *.md5, *.sfv, …) is read as the list to check against.
   { id: 'hash', group: 'check', title: 'Checksums', description: 'Hash files (SHA-256, MD5, …) and check them against a hash or a SHA256SUMS list.',

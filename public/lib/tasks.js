@@ -53,6 +53,10 @@ export const TASKS = {
   sheet: async (blob, { what, how }, onTile) => (await (await import('./sheet.js')).drawSheet(what, how, onTile)).stream(),
   /** Images as a PDF; args { pages, plan, quality } for lib/pdf.js writePdf. Progress is in pages; `blob` isn't used. */
   pdf: async (blob, { pages, ...how }, onPage) => (await (await import('./pdf.js')).writePdf(pages, how, onPage)).stream(),
+  /** Sound written as WAV, AIFF, FLAC or MP3; args the job for lib/pcm.js convertAudio. */
+  audio: async (blob, job, onBytes) => (await (await import('./pcm.js')).convertAudio(blob, job, onBytes)).stream(),
+  /** How loud each channel is, as JSON; args the `src` from lib/audio.js audioInfo. */
+  levels: async (blob, src, onBytes) => new Blob([JSON.stringify(await (await import('./pcm.js')).audioLevels(blob, src, onBytes))]).stream(),
   /** A small PNG of an image, for a contact sheet tile; args { size, maxPixels } for lib/image.js thumbnail. */
   thumb: async (blob, args, onBytes) => {
     const out = await (await import('./image.js')).thumbnail(blob, args || {});

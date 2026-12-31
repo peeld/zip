@@ -17,7 +17,9 @@
 //   transform   ({ file, info, stream, onBytes }) => ReadableStream of the output.
 //               stream() is the file's bytes, already counted for the progress
 //               bar. An op that reads the file another way (Blob.slice) reports
-//               progress itself with onBytes(n).
+//               progress itself with onBytes(n). Or, for several files, an array
+//               of { name, stream } (audio: a file a channel), made one after
+//               another; or a promise of either. It's also given `name`, the name box's.
 //   outName     (file, info) => suggested output file name.
 //   inspect     optional async (file) => info: { text, size }. Runs when a file
 //               arrives; `text` is shown under the file name. Throw to reject the file.
@@ -117,9 +119,15 @@ export function transformOp({ verb, transform, outName, inspect, save = {}, choi
       try {
         const onBytes = (n) => t.progress(read += n, src.size);
         const stream = () => src.stream().pipeThrough(countBytes(onBytes));
-        const blob = await streamToBlob(transform({ file: src, info, stream, onBytes, choice: picked, options }));
-        made.add(name, blob, typeof save === 'function' ? save(picked, info) : save);
-        t.status(`${src.name} -> ${name} (${fmtBytes(blob.size)})`);
+        const result = await transform({ file: src, info, stream, onBytes, choice: picked, options, name });
+        const several = Array.isArray(result);
+        let size = 0;
+        for (const one of several ? result : [{ name, stream: result }]) {
+          const blob = await streamToBlob(one.stream);
+          made.add(one.name, blob, typeof save === 'function' ? save(picked, info) : save);
+          size += blob.size;
+        }
+        t.status(`${src.name} -> ${several && result.length !== 1 ? `${result.length} files` : several ? result[0].name : name} (${fmtBytes(size)})`);
       } catch (e) {
         t.fail(e);
       } finally {

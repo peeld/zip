@@ -1,0 +1,13 @@
+mp3.wasm.js: the LAME 3.100 MP3 encoder, compiled to WebAssembly.
+
+From the npm package wasm-media-encoders 0.7.0, file wasm/mp3.wasm,
+unmodified: the same bytes as base64, made by tools/wasm2js.py (its first lines
+give the size and SHA-256 of the .wasm).
+
+Licences
+- LAME: LGPL 2 or later (COPYING.LGPL-2). Source: https://lame.sourceforge.io
+- The C wrapper around it: MIT (LICENSE.wrapper).
+  Source and build scripts: https://github.com/arseneyr/wasm-media-encoders
+
+It is a separate file, loaded by lib/mp3.js only when an MP3 is made, so it can
+be replaced with another build that has the same exports.

@@ -38,6 +38,8 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
     allows `img-src blob:`. What's left is the browser's decoder itself (as for
     PNG / JPEG) and a deliberately heavy SVG hanging the tab. SVG can only be
     rasterised on the page, not in a worker, so cap its output size.
+  - **Sound through `<audio>`** (`core/player.js`), also only from a `blob:` URL
+    (`media-src blob:`). It has no script or links either; what's left is the browser's decoder.
   - HTML and PDF have no such mode: they stay text / hex only.
 - **Native browser APIs where they exist** (`CompressionStream`), then a
   light third-party library if one fits (rules: [adding-an-op.md](adding-an-op.md),
@@ -1203,6 +1205,26 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   layer compression, PSB 16-bit and 32-bit float) are compared the same way,
   placed on the canvas by Pillow and as stored.
 
+## Sound (`lib/audio.js`, `lib/pcm.js`, `lib/flac.js`, `lib/mp3.js`)
+`audioInfo(file)` reads headers only. `core/sound.js` `openSound(file)` puts the rest together for the op and the viewer.
+- **Who decodes.** WAV (RF64 too), AIFF / AIFF-C, AU: ours, PCM of 8 to 32 bits, float, µ-law, A-law. FLAC:
+  ours, all of it, every frame's CRC checked. Anything else (ADPCM in a WAV, MP3, AAC, ALAC, Ogg): the
+  browser's `decodeAudioData`, on the page, as a worker has no `OfflineAudioContext`. It resamples to its
+  context's rate, so the context is made at the file's. Its output becomes one Blob, a channel after
+  another (`src.planar`), so a worker reads it like any PCM.
+- **Samples** are Float64Array blocks from -1 to 1. A double holds a 32-bit whole number exactly; a 32-bit float
+  only 24 bits, so 32-bit PCM written as float isn't called lossless.
+- **Lengths.** MP3: the Xing / Info / VBRI frame count, else a guess from the bitrate ("about"). Ogg: the last page's
+  position. A WAV whose sizes were never filled in (0 or 0xffffffff) runs to the end of the file.
+- **Speakers** are named from the WAVE mask or the usual layout; not for an AIFF or AU with over two channels, whose orders differ.
+- **Rate changes**: windowed sinc, 64 zero crossings, Kaiser (beta 9), cut at 95% of the lower rate's half.
+- **Dither** (triangular) is added when samples fall between the output's steps; the seed is fixed, so the same input gives the same file.
+- **FLAC writing**: blocks of 4096, fixed or 8th order linear predictors, up to 64 Rice partitions: about `flac -5`'s size.
+- **MP3 writing**: LAME 3.100, from `wasm-media-encoders` 0.7.0 (`public/vendor/lame/VERSION`), picked over lamejs (a hand
+  port of LAME to JS, slower) and ffmpeg.wasm (30 MB). Its wrapper takes the channels, rate, bitrate, VBR quality and
+  output rate as five 32-bit values. Rates it doesn't have are changed by us first.
+- **Tags** go out as LIST INFO (WAV), Vorbis comments (FLAC) or ID3v2.3 in UTF-16 (MP3, and AIFF's `ID3 ` chunk).
+
 ## squashfs (`lib/squashfs.js`, `lib/lzo.js`)
 - Our own, decode only (~350 lines, and ~110 for LZO1X), written from the
   squashfs 4 layout (squashfs-tools' `squashfs_fs.h`). A superblock, data
@@ -1345,7 +1367,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
 webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), icns, dds, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
-ogg, flac, wav, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
+ogg, flac, wav, aiff, au, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`, `.pbzx`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress, pbzx) whose first decompressed
 bytes are a tar / cpio header, `lzma` for a legacy .lzma header (see xz above), `uu`
@@ -1387,6 +1409,8 @@ How `file` and `open` use it:
   `biClrUsed` to 0. Without `-f`, `convert` hands the whole ICO to the
   browser, so it would show the same fault if the image the browser picks
   is one of those (not seen or tested).
+- Firefox's `decodeAudioData` divides a 16-bit WAV's positive samples by 32767
+  and its negative ones by 32768, but a FLAC's all by 32768. The same sound in both differs by up to one step.
 - Firefox's `new Response(stream).blob()` turns a stream error into a bare
   AbortError. Use `streamToBlob` from `core/streams.js`.
 - `Object.assign(obj, { get x() {} })` copies the getter's value once, not

@@ -27,6 +27,7 @@ import { button, fmtBytes } from './core/ui.js';
 import { tokenize, quote, parseArgs, formatArgs, defaults, sameValue, optionHelp, completeArg, optionsForm } from './core/options.js';
 import { loadSettings, saveSettings, loadHistory, saveHistory, clearAll } from './core/store.js';
 import { isUrl, fetchUrl } from './core/net.js';
+import { ABOUT, about } from './core/about.js';
 
 const out = document.getElementById('out');
 const form = document.getElementById('prompt');
@@ -36,6 +37,9 @@ const drop = document.getElementById('drop');
 const fileList = document.getElementById('files');
 const fileView = document.getElementById('file-view');
 const net = document.getElementById('net');
+const banner = document.getElementById('banner');
+const folderBtn = document.getElementById('choose-folder');
+const welcome = document.getElementById('welcome');
 const uploaded = []; // { path, file }[] for this visit, in arrival order
 const loaded = new Map(); // op id -> { panel, api } (kept, so op state survives)
 let current = null; // id of the op on screen
@@ -47,6 +51,9 @@ const BUILTINS = [
   { id: 'help', description: 'list commands' },
   { id: 'clear', description: 'clear the screen' },
   { id: 'reset', description: 'forget saved options and history (reset <command>: its options)' },
+  { id: 'info', description: 'what this is, and who made it' },
+  { id: 'thanks', description: 'credits for the libraries, tools and help behind it' },
+  { id: 'eula', description: 'the terms: be nice, use at your own risk' },
 ];
 const ALIASES = { '?': 'help', ls: 'help', cls: 'clear' };
 // An op's own aliases (registry `aliases`): name -> { op, pre: the words it stands for }.
@@ -71,17 +78,43 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 const line = (text, className = '') => el('div', { className, textContent: text });
+/** Give a help line a hanging indent: where it wraps, it carries on `n` columns in (style.css .help). */
+const hang = (node, n) => { node.style.setProperty('--hang', `${n}ch`); return node; };
+/** A help line hung from its last column: '  -q <n>  text' from the text, '  takes: .zip' from the list. */
+const hung = (text, className) => hang(line(text, className), /^ *\S.*? {2,}(?=\S)|^ *(?:[a-z]+: +)?/.exec(text)[0].length);
 const echo = (cmd) => el('div', { className: 'echo' }, el('span', { className: 'ps1', textContent: '>' }), ` ${cmd}`);
 
 /** Replace the output area. Op panels are detached, not destroyed. */
 function screen(cmd, ...nodes) {
   hint.textContent = '';
   out.replaceChildren(...(cmd ? [echo(cmd)] : []), ...nodes);
+  // The output column and the rules around it are drawn only when there's something in it (style.css).
+  document.body.classList.toggle('open', out.hasChildNodes());
+}
+
+/**
+ * `clear`: take everything off the screen, the banner too, down to one line and the prompt.
+ * The file list stays (it has its own [clear]), and so does a fetch that's still going.
+ */
+function clearScreen() {
+  screen(null);
+  banner.hidden = folderBtn.hidden = true;
+  markPicked(null);
+  closeView();
+  net.querySelectorAll('.fetch:not(.busy)').forEach((f) => f.remove());
+}
+
+/** Close the frame the page opens with; the line at the top takes over. */
+function hideWelcome() {
+  if (welcome.hidden) return;
+  const focused = welcome.contains(document.activeElement);
+  welcome.hidden = true;
+  if (focused) input.focus();
 }
 
 function setCurrent(id) {
   current = id;
-  document.title = id ? `${id} · zipmedia` : 'zipmedia';
+  document.title = id ? `${id} · cmd.zip.media` : 'cmd.zip.media';
   updateLink();
 }
 
@@ -143,27 +176,27 @@ function help(arg = '') {
   }
 
   const w = Math.max(...names().map((n) => n.length)) + 2;
-  const item = ({ id, description }) => el('div', {}, '  ', cmdLink(id), ' '.repeat(w - id.length) + description);
+  const item = ({ id, description }) => hang(el('div', {}, '  ', cmdLink(id), ' '.repeat(w - id.length) + description), w + 2);
   const lines = [];
   for (const g of groups) lines.push(line(`${GROUPS[g]}:`), ...OPS.filter((o) => o.group === g).map(item), line(' '));
   if (arg) return el('div', { className: 'help' }, ...lines);
   const other = OPS.filter((o) => !GROUPS[o.group]);
   if (other.length) lines.push(line('other:'), ...other.map(item), line(' '));
   return el('div', { className: 'help' },
-    el('div', {}, el('a', {
-      href: 'https://github.com/peeld/zip/issues', target: '_blank', rel: 'noopener',
-      textContent: 'Log an issue or feature request',
-    })),
-    line(' '),
-    ...lines,
-    line('shell:'),
-    ...BUILTINS.map(item),
-    line(' '),
     line('help <command> or help <group> for more.', 'muted'),
     line('drop files on the page to open them with the right command.', 'muted'),
     line('or paste a URL (https://…) at the prompt: it\'s fetched in a network frame, then opened the same way.', 'muted'),
     line('keys: tab completes, up/down recalls history', 'muted'),
-    line('options you set and the history are kept in this browser for next time; reset forgets them.', 'muted'));
+    line('options you set and the history are kept in this browser for next time; reset forgets them.', 'muted'),
+    line(' '),
+    el('div', {}, el('a', {
+      href: 'https://github.com/peeld/zip/issues', target: '_blank', rel: 'noopener',
+      textContent: 'Log an issue or feature request',
+    }), ...Object.keys(ABOUT).flatMap((id) => [' · ', cmdLink(id)])),
+    line(' '),
+    ...lines,
+    line('shell:'),
+    ...BUILTINS.filter((b) => !Object.hasOwn(ABOUT, b.id)).map(item)); // those are linked at the top
 }
 
 /** What a file-type `accept` list looks like to a person: ".zip, .gz" (mime types dropped). */
@@ -173,16 +206,26 @@ const takes = ({ accept = '', multiple, folders } = {}) => {
   return `${what}${multiple && exts.length ? ' (several)' : ''}${folders ? ', folders' : ''}`;
 };
 
+/** An op's options in two columns. A flag too long for the first has its text on the next line. */
+function optionLines(op) {
+  const rows = optionHelp(op).map((l) => {
+    const n = /^ *\S.*? {2,}(?=\S)/.exec(l)[0].length;
+    return [`    ${l.slice(0, n).trimEnd()}`, l.slice(n)];
+  });
+  const w = Math.max(...rows.map(([f]) => f.length).filter((n) => n <= 30), 8) + 2;
+  return rows.flatMap(([f, text]) => (f.length + 2 > w ? [line(f), hang(line(' '.repeat(w) + text), w)] : [hang(line(f.padEnd(w) + text), w)]));
+}
+
 function helpCmd(op) {
   return el('div', { className: 'help' },
     el('div', {}, cmdLink(op.id), ` - ${op.title}`),
-    line(`  ${op.description}`),
-    ...(op.aliases ? [line(`  also:  ${Object.entries(op.aliases).map(([a, w]) => (w ? `${a} (${op.id} ${w})` : a)).join(', ')}`)] : []),
-    ...(op.input ? [line(`  takes: ${takes(op.input)}`)] : []),
-    ...(op.options ? [line('  options:'), ...optionHelp(op).map((l) => line(`    ${l}`))] : []),
-    ...(op.options && formatArgs(op, optionValues(op)) ? [line(`  set:   ${op.id} ${formatArgs(op, optionValues(op))}`), line(`         ('reset ${op.id}' for the defaults)`, 'muted')] : []),
-    line(`  group: ${GROUPS[op.group] || 'other'}`),
-    line(`  link:  ${linkFor(op)}`, 'muted'));
+    hung(`  ${op.description}`),
+    ...(op.aliases ? [hung(`  also:  ${Object.entries(op.aliases).map(([a, w]) => (w ? `${a} (${op.id} ${w})` : a)).join(', ')}`)] : []),
+    ...(op.input ? [hung(`  takes: ${takes(op.input)}`)] : []),
+    ...(op.options ? [hung('  options:'), ...optionLines(op)] : []),
+    ...(op.options && formatArgs(op, optionValues(op)) ? [hung(`  set:   ${op.id} ${formatArgs(op, optionValues(op))}`), hung(`         ('reset ${op.id}' for the defaults)`, 'muted')] : []),
+    hung(`  group: ${GROUPS[op.group] || 'other'}`),
+    hung(`  link:  ${linkFor(op)}`, 'muted'));
 }
 
 /** An op's option values now: what its panel says if it's loaded, else what was set this visit, else the defaults. */
@@ -282,6 +325,7 @@ async function runOp(op, cmd, values = {}, before = []) {
 function run(cmd) {
   cmd = cmd.trim();
   if (!cmd) return;
+  hideWelcome();
   if (past[past.length - 1] !== cmd) {
     past.push(cmd);
     if (past.length > 200) past.splice(0, past.length - 100);
@@ -312,9 +356,10 @@ function run(cmd) {
     return runOp(op, cmd, values);
   }
   setCurrent(null);
-  if (name === 'clear') screen(null);
+  if (name === 'clear') clearScreen();
   else if (name === 'help') screen(cmd, help(args[0]));
   else if (name === 'reset') screen(cmd, reset(args[0]));
+  else if (Object.hasOwn(ABOUT, name)) screen(cmd, about(name, cmdLink));
   else screen(cmd, line(`${name}: command not found. type 'help' for a list.`, 'error'));
 }
 
@@ -376,15 +421,19 @@ function fileName(path, onclick) {
   return b;
 }
 
-/** A name in the list was clicked: show it in the viewer and hand it to the running op. */
-function pick(f) {
+/** Mark a file's row as the picked one (null: none). In place: re-rendering would take keyboard focus off the name. */
+function markPicked(f) {
   picked = f;
-  // Mark the row in place: re-rendering would take keyboard focus off the name.
   fileList.querySelectorAll('.file').forEach((row) => {
     const on = row.file === f;
     row.classList.toggle('picked', on);
     if (on) row.setAttribute('aria-current', 'true'); else row.removeAttribute('aria-current');
   });
+}
+
+/** A name in the list was clicked: show it in the viewer and hand it to the running op. */
+function pick(f) {
+  markPicked(f);
   viewFile(f);
   return route([f]);
 }
@@ -431,6 +480,7 @@ function closeView() {
 /** New files from a drop, a chooser or a URL: list them, then open them. `cmd`: the line that brought them. */
 function openFiles(files, cmd) {
   if (!files.length) return;
+  hideWelcome();
   remember(files);
   return route(files, cmd);
 }
@@ -594,6 +644,7 @@ const typedArgs = () => [...(typedCmd()?.pre || []), ...tokenize(input.value).sl
 function syncPopup() {
   const op = typedOp();
   if (!op?.options) return hidePopup();
+  hideWelcome(); // it could cover the popup
   const { values, errors, bad } = parseArgs(op, typedArgs());
   const shown = { ...optionValues(op), ...values };
   if (popupOp !== op) {
@@ -705,23 +756,34 @@ input.addEventListener('keydown', (e) => {
   }
 });
 
-document.getElementById('choose-files').onclick = async () => {
+const pickFiles = async () => {
   const op = OPS.find((o) => o.id === current);
   const { multiple = true, accept = '' } = op?.input || {};
   openFiles(await chooseFiles({ multiple, accept }));
 };
-document.getElementById('choose-folder').onclick = async () => openFiles(await chooseFiles({ folder: true }));
-document.getElementById('motd-help').onclick = () => run('help');
+const pickFolder = async () => openFiles(await chooseFiles({ folder: true }));
+document.getElementById('choose-files').onclick = document.getElementById('welcome-files').onclick = pickFiles;
+folderBtn.onclick = document.getElementById('welcome-folder').onclick = pickFolder;
+document.getElementById('show-help').onclick = () => run('help');
 
-// The whole page is a drop target; the zone at the top lights up.
+// The frame closes on its [x], a click anywhere outside it, or Escape.
+document.getElementById('welcome-close').onclick = hideWelcome;
+addEventListener('click', (e) => {
+  // chooseFiles clicks an input it adds to the page: that isn't the user clicking outside.
+  if (!welcome.contains(e.target) && !e.target.matches?.('input[type=file]')) hideWelcome();
+});
+addEventListener('keydown', (e) => { if (e.key === 'Escape') hideWelcome(); });
+
+// The whole page is a drop target; the zone at the top (or the frame, while it's open) lights up.
+const lightUp = (on) => [drop, welcome].forEach((n) => n.classList.toggle('over', on));
 addEventListener('dragover', (e) => {
   if (![...e.dataTransfer.types].includes('Files')) return;
   e.preventDefault();
-  drop.classList.add('over');
+  lightUp(true);
 });
-addEventListener('dragleave', (e) => { if (!e.relatedTarget) drop.classList.remove('over'); });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) lightUp(false); });
 addEventListener('drop', async (e) => {
-  drop.classList.remove('over');
+  lightUp(false);
   if (![...e.dataTransfer.types].includes('Files')) return;
   e.preventDefault();
   openFiles(await filesFromDrop(e.dataTransfer));
@@ -738,3 +800,4 @@ out.addEventListener('change', () => { persist(); updateLink(); });
 
 const start = linkLine(location.hash);
 if (start) run(start);
+else welcome.hidden = false;

@@ -6,12 +6,16 @@
 // converted to PNG first (lib/image.js, in a worker for big files).
 // An animated GIF / APNG / WebP plays in the <img>, with a row under it to
 // pause and step through the frames (lib/frames.js draws them).
+// A sound file gets a player (core/player.js) above its bytes.
 import { el, button, fmtBytes } from './ui.js';
+import { player } from './player.js';
 
 // Bigger images aren't previewed: the whole file is read, and decoded on the page.
 export const PREVIEW_BYTES = 64 << 20;
 export const PREVIEW_SVG_BYTES = 8 << 20; // SVG is rasterised on the page: a heavy one can stall the tab
 export const PREVIEW_PIXELS = 100e6;
+const SOUNDS = ['wav', 'aiff', 'au', 'flac', 'mp3', 'ogg'];
+const SOUND_NAME = /\.(wav|wave|aiff?|aifc|au|flac|mp3|mp2|aac|m4a|m4b|ogg|oga|opus)$/i;
 const TINY = 48; // raster images up to this size are shown bigger, pixelated
 const FRAME_CACHE_BYTES = 64 << 20; // frames already drawn, kept so stepping back doesn't redraw from the first
 
@@ -71,9 +75,10 @@ export function viewer() {
   const hexBtn = button('Hex', () => render('hex'));
   const closeBtn = button('Close', () => close(), { link: true });
   const frames = stepper(img, () => shown, (msg) => { note.textContent += ` · ${msg}`; });
+  const sound = player();
   const panel = el('div', { className: 'viewer', hidden: true },
     el('div', { className: 'row' }, title, info, note, el('span', { className: 'spacer' }), imageBtn, textBtn, hexBtn, closeBtn),
-    pre, img, frames.el);
+    sound.el, pre, img, frames.el);
 
   let bytes = new Uint8Array();
   let text = null;
@@ -105,6 +110,7 @@ export function viewer() {
     url = null;
     imageReady = false;
     frames.reset();
+    sound.stop();
     img.removeAttribute('src');
     img.hidden = true;
     img.classList.remove('tiny');
@@ -119,11 +125,33 @@ export function viewer() {
     bytes = new Uint8Array();
   }
 
+  /** A player for `source` if it's a sound file, by its first bytes, or its name where they don't say. */
+  async function listen(id, name, total, source) {
+    const { sniffType } = await import('../lib/magic.js');
+    const type = sniffType(bytes)?.ext;
+    if (type && type !== 'mp4' ? !SOUNDS.includes(type) : !SOUND_NAME.test(name)) return;
+    const say = (msg) => { if (id === shown) note.textContent = ` · ${msg}`; };
+    if (total != null && total > PREVIEW_BYTES) return say(`too big to play here (over ${fmtBytes(PREVIEW_BYTES)})`);
+    try {
+      const blob = typeof source === 'function' ? await source() : source;
+      if (id !== shown) return;
+      if (blob.size > PREVIEW_BYTES) return say(`too big to play here (over ${fmtBytes(PREVIEW_BYTES)})`);
+      const [{ openSound }, { audioText }] = await Promise.all([import('./sound.js'), import('../lib/audio.js')]);
+      const s = await openSound(new File([blob], name));
+      if (id !== shown) return;
+      say(audioText(s.info));
+      sound.load(blob, () => s.playable());
+    } catch (e) {
+      say(`can't play it: ${e.message}`);
+    }
+  }
+
   /** Show `source` as an image if it is one this can preview; else leave the text / hex view as it is. */
   async function preview(id, name, total, source) {
     const { previewType, imageInfo } = await import('../lib/image.js');
     const kind = await previewType(bytes, name).catch(() => null);
-    if (!kind || id !== shown) return;
+    if (id !== shown) return;
+    if (!kind) return listen(id, name, total, source);
     const say = (msg) => { if (id === shown) note.textContent = ` · ${msg}`; };
     const cap = kind.format === 'svg' ? PREVIEW_SVG_BYTES : PREVIEW_BYTES;
     if (total != null && total > cap) return say(`too big to preview (over ${fmtBytes(cap)})`);
@@ -171,6 +199,8 @@ export function viewer() {
     get content() { return pre.textContent; },
     /** The <img> of the image preview (src is a blob: URL, or unset). */
     get image() { return img; },
+    /** The sound player (core/player.js): hidden unless it's a sound file. */
+    get sound() { return sound; },
     /** The frame stepper: { count (0: not an animation), index (the frame shown, from 0; null while playing) }. */
     get frames() { return { count: frames.count, index: frames.index }; },
     async show(name, data, total = data.length, { blob } = {}) {

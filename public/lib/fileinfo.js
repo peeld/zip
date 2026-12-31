@@ -53,7 +53,7 @@ const NAMES = {
   zip: 'Zip archive', gz: 'gzip compressed data', bz2: 'bzip2 compressed data', xz: 'xz compressed data',
   '7z': '7-Zip archive', rar: 'RAR archive', zst: 'Zstandard compressed data', lz4: 'LZ4 compressed data', lz: 'lzip compressed data', lzo: 'lzop compressed data', Z: 'Unix compress data (.Z)', pbzx: 'pbzx compressed data (xz chunks, from a macOS package)', xar: 'xar archive', cab: 'Microsoft Cabinet archive (.cab)',
   tar: 'tar archive', rpm: 'RPM package', deb: 'Debian package', a: 'ar archive', cpio: 'cpio archive',
-  wasm: 'WebAssembly module', mp3: 'MP3 audio', ogg: 'Ogg data', flac: 'FLAC audio', wav: 'WAVE audio',
+  wasm: 'WebAssembly module', mp3: 'MP3 audio', ogg: 'Ogg data', flac: 'FLAC audio', wav: 'WAVE audio', aiff: 'AIFF audio', au: 'Sun / NeXT .au audio',
   mp4: 'ISO media (MP4)', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
   zlib: 'zlib compressed data', squashfs: 'squashfs filesystem', appimage: 'AppImage', uu: 'uuencoded text', hex: 'hex dump', svg: 'SVG image', svgz: 'SVG image, gzip-compressed',
   ora: 'OpenRaster image', kra: 'Krita image', psd: 'Photoshop image',
@@ -111,6 +111,10 @@ async function byType(file, b, type, found) {
     case 'mp4': return isoMedia(b);
     case 'mp3': return 'MP3 audio (ID3 tag)';
     case 'flac': return flac(b);
+    case 'aiff': case 'au': {
+      const { audioInfo, audioText } = await import('./audio.js');
+      return audioText(await audioInfo(file));
+    }
     case 'uu': {
       const m = /^begin(-base64)? \S+ ([^\r\n]*)/.exec(latin1(b.subarray(0, 512)));
       return `uuencoded text${m[1] ? ' (base64)' : ''}, file ${quoted(m[2])}`;
@@ -399,6 +403,12 @@ async function bySignature(file, b, found) {
     }
   }
   if (at(b, 4, ascii('ftyp'))) return isoMedia(b);
+  // An MP3 or AAC with no tag in front: only its frames, two in a row, say so.
+  if (b[0] === 0xff && ((b[1] & 0xe6) === 0xe2 || (b[1] & 0xf6) === 0xf0)) {
+    const { audioInfo, audioText } = await import('./audio.js');
+    const info = await audioInfo(file).catch(() => null);
+    if (info) return audioText(info);
+  }
   if (at(b, 0, [0, 0, 1, 0]) || at(b, 0, [0, 0, 2, 0]) || /\.(tga|icb|vda|vst)$/i.test(file.name)) {
     // ICO / CUR, PNM and TGA have no real magic number: image.js checks them more carefully.
     const { sniffImage } = await import('./image.js');

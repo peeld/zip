@@ -69,10 +69,14 @@ public/
     pdf.js                        imagePages, pdfPlan, writePdf (images as a PDF, a page each), jpegParts, PAPERS
     crop.js                       parseRatio, parseArea, areaText, fitRatio, moveBox, resizeBox (the crop box's arithmetic)
     frames.js                     readFrames, frameLabel, framePngs, duration, loopText (the frames of a GIF / APNG / WebP, combined on a canvas)
-  vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
+    audio.js                      audioInfo, audioText, tagsText (what a sound file is), audioPlan, keptChannels, channelNotes, OUTPUTS
+    pcm.js                        audioLevels, convertAudio (samples read, mixed, resampled, written as WAV / AIFF / FLAC / MP3)
+    flac.js                       decodeFlac, flacEncoder
+    mp3.js                        mp3Encoder (LAME, public/vendor/lame/)
+  vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (lame)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ unxar/ uncab/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/ pdf/   one op.js each
+    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ unxar/ uncab/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/ pdf/ audio/   one op.js each
 ```
 
 Rules:
@@ -149,6 +153,9 @@ Rules:
    puts them between the file's description and the name. `show` runs after each
    `inspect`; `options()` gives the registry options they set, so the popup
    and `transform` see them. See `ops/crop/op.js`.
+
+   **Several files out?** `transform` can return `[{ name, stream }]` instead (or
+   a promise of it): they're made one after another. See `ops/audio/op.js`.
 
    **Opening an archive?** `core/archive.js` `archiveOp({ noun, open })` is
    the whole unzip/untar UI (list, view, save one, extract all). `open(file)`
@@ -302,7 +309,8 @@ How to add one:
   (ReadableStream of Uint8Array) and don't import the vendor code directly.
 - Load it only when needed: import it from the op's `op.js` or
   `await import()` it on "run", never from `app.js` or `core/`.
-- Note the library and why it was picked in [formats.md](formats.md).
+- Note the library and why it was picked in [formats.md](formats.md), and credit
+  it, with its licence, in `thanks` (`core/about.js`).
 
 ## Saving: why `prepareSave` comes first
 

@@ -34,6 +34,13 @@ table in [new-ops.md](new-ops.md). It has no plan yet.
 - Still to try by hand: a real block-compressed (BC1 to BC7) .dds, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a real macOS .xip and a .pkg with a pbzx payload, and the
   commands the README's browser table marks "untested" in Chrome and Safari.
 
+## Home page
+- [ ] The page starts bare and `clear` strips it to one line ([../done/2026-12-31-bare-homepage.md](../done/2026-12-31-bare-homepage.md)); `help` wraps; `info`, `thanks` and `eula` are in.
+
+## Sound
+- [ ] `audio` plays, sums up and converts sound files ([../done/2026-12-31-audio.md](../done/2026-12-31-audio.md)). Follow-ups: trimming
+  and volume, Opus output (`AudioEncoder` where the browser has it, with our own Ogg writer), cover pictures, several files at once.
+
 ## PDF
 - [ ] `pdf` writes a PDF of images ([../done/2026-12-30-pdf.md](../done/2026-12-30-pdf.md)). Follow-ups: an animation's frames or a file's layers as pages, SVG, palette images stored as such, G4 for black and white.
 - [ ] Reading PDFs. Easy first step: list the images inside one and save them (JPEGs as they are), as `pdfimages` does; it needs a parser for objects, xref streams and object streams, on `lib/inflate.js`. Joining, splitting and reordering pages builds on the same parser. Drawing pages is another matter: pdf.js is about 1 MB with its worker. No plan yet.
@@ -48,7 +55,7 @@ table in [new-ops.md](new-ops.md). It has no plan yet.
 
 ## Viewer ("view" in unzip, untar, and the transform ops)
 - [ ] "Show more" button: load the next chunk (re-reads the entry from the start, which is cheap for small entries).
-- [ ] Audio/video preview: needs `media-src blob:` added to the CSP in `.htaccess` and `index.html`.
+- [ ] Video preview: `media-src blob:` is in the CSP now, and sound files have a player (`core/player.js`).
 - Rule: never show HTML/SVG/PDF as a live document; images (SVG included) only through `<img>` from a `blob:` URL (see `docs/ref/formats.md`, "Untrusted content").
 
 ## Shell / ops
@@ -63,4 +70,4 @@ table in [new-ops.md](new-ops.md). It has no plan yet.
 
 ## Later
 - [ ] Command line follow-ups: a `history` command, `help` usage text and a `man` alias, `tar` / `cpio` compressors past gzip, saying where dropped files went, a `theme` command. (`help` completion, per-op aliases and saved history are done.) See [commands.md](commands.md).
-- [ ] Other local media operations (audio/video) using the same static, no-upload approach.
+- [ ] Video operations using the same static, no-upload approach.

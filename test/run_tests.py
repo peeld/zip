@@ -13,6 +13,7 @@ import bz2
 import collections
 import ctypes
 import ctypes.util
+import concurrent.futures
 import functools
 import gzip
 import hashlib
@@ -23,6 +24,7 @@ import itertools
 import os
 import json
 import lzma
+import math
 import quopri
 import random
 import re
@@ -4211,6 +4213,127 @@ def verify_tiffs(out: Path, src: Path, load, check):
               f"convert -b: TIFF laid over a colour has no alpha ({im.mode}, {im.getpixel((8, 20))})")
 
 
+# The MD5 of the samples (whole numbers, little-endian) ffmpeg decodes test/audio/* to.
+AUDIO_MD5 = {
+    "ref.flac": "2bd5e9124cbe4d48e9820a37781382a8", "ref24.flac": "b1258885ee4b27d21b1b615ea8426984", "six.flac": "209e30bc3769a6089d9966ff4a02c01f",
+    "ulaw.wav": "7a83b16200281a339580907e681171e3", "alaw.wav": "cbcf7ac1c96183d6eefb1a7bf5326915",
+}
+
+
+def wav_file(channels: list, rate: int, width=2, code=1, sizes=None, riff=b"RIFF", first=b"") -> bytes:
+    """A WAVE of `channels` (lists of numbers, a channel each); `sizes`: what its header claims, for (RIFF, data)."""
+    if code == 3:
+        data = b"".join(struct.pack("<f", v) for fr in zip(*channels) for v in fr)
+    else:
+        data = b"".join(int(v).to_bytes(width, "little", signed=True) for fr in zip(*channels) for v in fr)
+    n = len(channels)
+    fmt = struct.pack("<4sIHHIIHH", b"fmt ", 16, code, n, rate, rate * n * width, n * width, width * 8)
+    whole, part = sizes or (4 + len(first) + len(fmt) + 8 + len(data), len(data))
+    return riff + struct.pack("<I", whole) + b"WAVE" + first + fmt + b"data" + struct.pack("<I", part) + data
+
+
+def tone(hz: float, rate: int, seconds: float, amp: float) -> list:
+    return [amp * math.sin(2 * math.pi * hz * i / rate) for i in range(int(rate * seconds))]
+
+
+def s24_channels() -> list:
+    return [[round(v) for v in tone(hz, 44100, 0.5, 8000000)] for hz in (440, 660)]
+
+
+def make_audio_fixtures(work: Path):
+    d = work / "audio"
+    d.mkdir()
+    a = [round(v) for v in tone(441, 44100, 1, 16384)]
+    (d / "quad.wav").write_bytes(wav_file([a, [0] * len(a), a, [-v for v in a]], 44100))
+    rnd = random.Random(5)
+    # Full-scale noise (stored plainly), an odd length, and quiet stretches.
+    noise = [[rnd.randrange(-32768, 32768) if i % 20000 < 9000 else rnd.randrange(-3, 4) for i in range(30001)] for _ in range(2)]
+    (d / "noise.wav").write_bytes(wav_file(noise, 44100))
+    (d / "tone.wav").write_bytes(wav_file([tone(1000, 44100, 0.5, 0.5)], 44100, 4, 3))
+    (d / "high.wav").write_bytes(wav_file([tone(15000, 44100, 0.5, 0.5)], 44100, 4, 3))
+    (d / "loud.wav").write_bytes(wav_file([tone(100, 48000, 0.5, 1.5)], 48000, 4, 3))
+    (d / "s32.wav").write_bytes(wav_file([[round(v) for v in tone(300, 8000, 0.5, 2e9)]], 8000, 4))
+    (d / "hires.wav").write_bytes(wav_file([[round(v) for v in tone(300, 96000, 0.3, 8000000)]], 96000, 3))
+    (d / "long.wav").write_bytes(wav_file([[round(v) for v in tone(hz, 44100, 5, 12000)] for hz in (220, 330)], 44100))
+    low = [round(v) for v in tone(300, 8000, 0.5, 20000)]
+    (d / "pipe.wav").write_bytes(wav_file([low], 8000, sizes=(0xFFFFFFFF, 0xFFFFFFFF)))
+    (d / "rf64.wav").write_bytes(wav_file([low], 8000, sizes=(0xFFFFFFFF, 0xFFFFFFFF), riff=b"RF64",
+                                          first=b"ds64" + struct.pack("<IQQQI", 28, 8000 + 72, 8000, 4000, 0)))
+    (d / "short.wav").write_bytes(wav_file([low], 8000)[:44 + 2000])
+    (d / "u8.au").write_bytes(struct.pack(">4sIIIII", b".snd", 24, 4000, 2, 8000, 1) + bytes((v >> 8) & 255 for v in low))
+    frames = b"".join(v.to_bytes(3, "big", signed=True) for fr in zip(*s24_channels()) for v in fr)
+    comm = struct.pack(">HIH", 2, 22050, 24) + bytes.fromhex("400eac44000000000000")  # 44100 as an 80-bit float
+    body = b"COMM" + struct.pack(">I", 18) + comm + b"SSND" + struct.pack(">III", len(frames) + 8, 0, 0) + frames
+    (d / "s24.aiff").write_bytes(b"FORM" + struct.pack(">I", 4 + len(body)) + b"AIFF" + body)
+    box = lambda kind, *parts: struct.pack(">I", 8 + sum(map(len, parts))) + kind + b"".join(parts)
+    hdlr = box(b"hdlr", bytes(8), b"vide", bytes(13))
+    (d / "video.mp4").write_bytes(box(b"ftyp", b"isom\0\0\0\0") + box(b"moov", box(b"trak", box(b"mdia", hdlr))))
+
+
+def wav_parts(data: bytes) -> dict:
+    """A WAVE's chunks by name, checking that the sizes add up."""
+    assert data[:4] == b"RIFF" and data[8:12] == b"WAVE" and struct.unpack("<I", data[4:8])[0] == len(data) - 8
+    parts, p = {}, 12
+    while p < len(data):
+        n = struct.unpack("<I", data[p + 4:p + 8])[0]
+        parts[data[p:p + 4].decode()] = data[p + 8:p + 8 + n]
+        p += 8 + n + (n & 1)
+    assert p == len(data)
+    return parts
+
+
+def verify_audio(work: Path, results: list):
+    def check(ok, msg):
+        results.append(f"{'PASS' if ok else 'FAIL'} {msg}")
+
+    def load(name):
+        try:
+            return (work / f"audio-{name}").read_bytes()
+        except OSError:
+            check(False, f"audio: {name} was not uploaded")
+
+    def ints(b, width):
+        return [int.from_bytes(b[i:i + width], "little", signed=True) for i in range(0, len(b), width)]
+
+    for name, md5 in AUDIO_MD5.items():
+        if data := load(f"{name}.wav"):
+            check(hashlib.md5(wav_parts(data)["data"]).hexdigest() == md5, f"audio: {name} decodes to the samples ffmpeg gets")
+    for name, width in (("ref.flac", 2), ("ref24.flac", 3), ("quad.wav", 2), ("noise.wav", 2)):
+        if not (flac := load(f"{name}.flac")):
+            continue
+        if name in AUDIO_MD5:
+            want = AUDIO_MD5[name]
+        else:
+            want = hashlib.md5(wav_parts((work / "audio" / name).read_bytes())["data"]).hexdigest()
+        info = flac[8:42]
+        packed = int.from_bytes(info[10:18], "big")
+        check(flac[:4] == b"fLaC" and info[18:].hex() == want and ((packed >> 36) & 31) + 1 == width * 8,
+              f"audio: our FLAC of {name} has the MD5 of the samples in its header")
+    left, right = s24_channels()
+    want24 = [v for fr in zip(left, right) for v in fr]
+    if data := load("s24.wav"):
+        p = wav_parts(data)
+        check(ints(p["data"], 3) == want24 and p["fmt "][:2] == b"\xfe\xff", "audio: 24-bit AIFF to WAV, every sample the same")
+    if data := load("s24.aiff"):
+        at = data.index(b"SSND") + 16
+        got = [int.from_bytes(data[i:i + 3], "big", signed=True) for i in range(at, len(data), 3)]
+        check(got == want24 and data[:4] == b"FORM" and struct.unpack(">I", data[4:8])[0] == len(data) - 8
+              and data[20:38] == struct.pack(">HIH", 2, 22050, 24) + bytes.fromhex("400eac44000000000000"), "audio: 24-bit AIFF written, every sample the same")
+    if (a := load("tags.wav")) and (b := load("untagged.wav")):
+        check("Tést".encode() in wav_parts(a).get("LIST", b"") and "LIST" not in wav_parts(b), "audio: tags are kept in a WAV, and left out with --no-tags")
+    if data := load("loud.wav"):
+        got = ints(wav_parts(data)["data"], 2)
+        check(max(got) == 32767 and min(got) == -32768, f"audio: float over full scale is clipped, not wrapped ({min(got)} to {max(got)})")
+    tone16 = [round(v) for v in tone(441, 44100, 1, 16384)]
+    if data := load("three.wav"):
+        got = ints(wav_parts(data)["data"], 2)
+        check(got[0::3] == tone16 and got[1::3] == tone16 and got[2::3] == [-v for v in tone16], "audio: without the empty channel, the others are untouched")
+    if data := load("mono.wav"):
+        got = ints(wav_parts(data)["data"], 2)
+        off = max(abs(g - v / 2) for g, v in zip(got, tone16))
+        check(len(got) == len(tone16) and off <= 1.5, f"audio: mono is the average of the two channels (off by {off} at most, with dither)")
+
+
 def make_wasm(work: Path) -> None:
     """add.wasm -> add.wasm.js through tools/wasm2js.py, the same way ops will ship wasm."""
     (work / "add.wasm").write_bytes(ADD_WASM)
@@ -4255,9 +4378,13 @@ def run_firefox(url, until=None, seconds=None):
 def main():
     if not shutil.which("firefox"):
         sys.exit("firefox not found")
+    only_audio = sys.argv[1:] == ["audio"]  # a quicker loop: just the sound tests
     work = Path(tempfile.mkdtemp(prefix="zipmedia-test-"))
-    make_fixtures(work)
-    done = threading.Event()
+    if not only_audio:
+        make_fixtures(work)
+    make_audio_fixtures(work)
+    done, audio_done = threading.Event(), threading.Event()
+    audio_result = {}
     browser_result = {}
     requested = []
     fetched = []  # requests the page's network frame made, with the headers that came with them
@@ -4308,6 +4435,9 @@ def main():
             if self.path == "/result":
                 browser_result.update(json.loads(body))
                 done.set()
+            elif self.path == "/result-audio":
+                audio_result.update(json.loads(body))
+                audio_done.set()
             elif self.path.startswith("/upload/"):
                 (work / self.path[len("/upload/"):]).write_bytes(body)
             self.send_response(204)
@@ -4321,7 +4451,15 @@ def main():
 
     base = f"http://127.0.0.1:{server.server_port}"
     try:
-        run_firefox(f"{base}/test/zip-test.html", until=done)
+        # The sound tests have a page and a Firefox of their own, at the same time as the rest.
+        pages = [("audio-test.html", audio_done)] + ([] if only_audio else [("zip-test.html", done)])
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            for job in [pool.submit(run_firefox, f"{base}/test/{page}", until=event) for page, event in pages]:
+                job.result()
+        if only_audio:
+            results = list(audio_result.get("log", []))
+            verify_audio(work, results)
+            return report(work, results)
         # Lazy loading: the bare page loads no op code; #unzip loads only unzip.
         requested.clear()
         run_firefox(f"{base}/public/index.html", seconds=8)
@@ -4343,7 +4481,7 @@ def main():
         (bool(fetched) and not any(r["referer"] or r["cookie"] for r in fetched), "URL: no Referer or Cookie sent with a fetch"),
     ]
 
-    results = list(browser_result.get("log", []))
+    results = list(browser_result.get("log", [])) + list(audio_result.get("log", []))
     results += [f"{'PASS' if ok else 'FAIL'} {msg}" for ok, msg in lazy]
     for name in ("written.zip", "stored.zip", "many.zip"):
         p = work / name
@@ -4370,7 +4508,11 @@ def main():
     verify_pages(work, results)
     verify_layers(work, results)
     verify_convert_layers(work, results)
+    verify_audio(work, results)
+    report(work, results)
 
+
+def report(work: Path, results: list):
     print("\n".join(results))
     fails = sum(r.startswith("FAIL") for r in results)
     skips = sum(r.startswith("SKIP") for r in results)

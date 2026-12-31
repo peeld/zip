@@ -3883,7 +3883,7 @@ async function optionsTests() {
   check(parseArgs(zipOp, ['a', 'b']).errors[0] === "'b': name is already a", 'zip options: one name');
   // Op aliases: unique, not a command or a built-in, and their words parse.
   {
-    const taken = new Set([...OPS.map((o) => o.id), 'help', 'clear', 'reset', '?', 'ls', 'cls']);
+    const taken = new Set([...OPS.map((o) => o.id), 'help', 'clear', 'reset', 'info', 'thanks', 'eula', '?', 'ls', 'cls']);
     const bad = [];
     for (const op of OPS) {
       for (const [name, words] of Object.entries(op.aliases || {})) {
@@ -4340,6 +4340,53 @@ async function shellTests() {
   const field = (name) => d.getElementById(`opt-convert-${name}`);
   const submit = async () => { d.getElementById('prompt').requestSubmit(); await sleep(300); };
   try {
+    // The page starts bare: no output column, no rules.
+    const ruled = (sel, side = 'Bottom') => w.getComputedStyle(d.querySelector(sel))[`border${side}Style`] !== 'none';
+    const rules = () => ['.head', '#drop', '.console'].filter((s) => ruled(s)).concat(ruled('#out', 'Left') ? '#out' : []).join();
+    check(rules() === '' && !d.body.classList.contains('open') && !d.querySelector('#out > :not(noscript)'), `shell: the page starts with no rules (${rules()})`);
+    // The frame it opens with, and what closes it.
+    const welcome = d.getElementById('welcome'), dropLine = d.getElementById('drop');
+    const framed = () => !welcome.hidden && w.getComputedStyle(dropLine).visibility === 'hidden';
+    const lined = () => welcome.hidden && w.getComputedStyle(dropLine).visibility === 'visible';
+    const box = welcome.getBoundingClientRect();
+    check(framed() && Math.abs(box.left + box.right - w.innerWidth) < 3 && Math.abs(box.top + box.bottom - w.innerHeight) < 3,
+      'shell: the page opens with a frame in the middle, in place of the line at the top');
+    const x = d.getElementById('welcome-close').getBoundingClientRect();
+    check(['Top', 'Right', 'Bottom', 'Left'].every((side) => ruled('#welcome', side)) && box.right - x.right < 20 && x.top - box.top < 20
+      && welcome.textContent.includes('View, Extract, Compress files.'), 'shell: the frame has a solid border, [x] at its top right, and says what the page does');
+    welcome.click();
+    check(framed(), 'shell: a click inside the frame leaves it open');
+    for (const [how, close] of [['[x]', () => d.getElementById('welcome-close').click()], ['a click outside', () => d.querySelector('.motd').click()], ['Escape', () => key('Escape')]]) {
+      welcome.hidden = false;
+      close();
+      check(lined(), `shell: ${how} closes the frame and shows the line`);
+    }
+    welcome.hidden = false;
+    d.getElementById('show-help').click();
+    check(lined(), 'shell: help closes the frame');
+    check(rules() === '#out' && d.querySelector('#out').getBoundingClientRect().top === 0 && w.getComputedStyle(d.querySelector('.layout')).display === 'grid',
+      `shell: help opens on the right, the full height of the page, with a rule between (${rules()})`);
+    const fits = () => d.documentElement.scrollWidth <= d.documentElement.clientWidth;
+    check(fits() && d.querySelector('#out .help').textContent.startsWith('help <command> or help <group> for more.'),
+      `shell: help starts with how to use it, and wraps inside its column (${d.documentElement.scrollWidth})`);
+    const helpText = d.querySelector('#out .help').textContent;
+    check(helpText.includes('Log an issue or feature request · info · thanks · eula') && !/\binfo\b|\bthanks\b|\beula\b/.test(helpText.split('shell:')[1]),
+      'shell: help links info, thanks and eula at the top, not under shell');
+    f.style.width = '600px';
+    check(fits(), `shell: help wraps on a narrow page (${d.documentElement.scrollWidth})`);
+    check(rules() === '.console' && w.getComputedStyle(d.querySelector('.layout')).display !== 'grid',
+      `shell: on a narrow page help goes under the prompt, below a rule (${rules()})`);
+    f.style.width = '1200px';
+    for (const [name, has] of [['info', 'never uploaded'], ['thanks', 'LAME'], ['eula', 'at your own risk']]) {
+      type(name);
+      await submit();
+      check(d.getElementById('out').textContent.startsWith(`> ${name}`) && d.getElementById('out').textContent.includes(has), `shell: ${name}`);
+    }
+    type('clear');
+    await submit();
+    check(rules() === '' && d.getElementById('banner').hidden && d.getElementById('choose-folder').hidden && !d.getElementById('out').hasChildNodes(),
+      `shell: clear leaves one line and the prompt (${rules()})`);
+
     type('convert');
     check(popup.hidden, 'shell: no popup until a space follows the command');
     type('convert ');
@@ -4706,6 +4753,18 @@ async function urlTests() {
 
     await run('ftp://example.com/a.zip');
     check(out().includes('command not found'), 'URL: only http(s) is fetched');
+
+    const had = listed();
+    d.querySelector('#files .file:not(.muted) .name').click();
+    await until(() => d.querySelector('#file-view .viewer:not([hidden])'));
+    await sleep(300);
+    const viewed = !!d.querySelector('#file-view .viewer:not([hidden])') && frames().length > 0;
+    await run('cls');
+    check(viewed && !d.querySelector('#file-view .viewer:not([hidden])') && !frames().length && out() === '' && !d.querySelector('.file.picked'),
+      `shell: cls closes the output, the viewer and finished network frames (${frames().length})`);
+    check(had.length > 0 && listed().join() === had.join(), `shell: cls keeps the file list (${listed()})`);
+    cmd.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    check(cmd.value === 'cls', `shell: cls keeps the command history (${cmd.value})`);
   } finally {
     f.remove();
     clearAll();

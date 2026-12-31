@@ -4,17 +4,36 @@ How the page works for the user, and where that lives in the code. Open work
 is in [../todo/commands.md](../todo/commands.md).
 
 ## Page layout
-Banner, message of the day, **one drop zone**, the `>` prompt, then the
-output area. Each command replaces the output area. The whole window is a
-drop target.
+The page starts bare: one line to drop or choose files, the CMD banner, a line
+saying files stay in the browser, a `help` link, and the `>` prompt, in one
+column with no rules. All of it is the terminal's column (`.side`), so with
+output the split runs the full height of the window, with nothing across the top. Each command replaces the output area. The whole window
+is a drop target.
 
-At 1100px and wider the page has two equal columns: the drop zone, the uploaded
+When the page opens, the line to drop or choose files is a bordered frame in the
+middle of the window instead (`#welcome`), under a line saying what the page does. Its `[x]`, a click outside it or Escape
+closes it, and the line at the top shows. So does using the page: running a
+command, opening a file, or the options popup. A link that runs a command
+(`#convert`) never shows it. The line keeps its space while the frame is open,
+so a click on `help` still lands on it.
+
+Rules come with what they divide. `screen()` in `app.js` sets `body.open` when
+there is output, which opens the output area and draws the rule beside it; the
+file list, the viewer and the network frames bring their own rule.
+
+`clear` empties the output, and closes the viewer and finished network frames.
+The banner counts as part of the screen, so it goes too, until the next visit;
+what's left is one line (`drop files here or [choose files]`) and the
+prompt. The file list, a fetch still going, the settings and the up / down
+history stay.
+
+With output, at 1100px and wider the page has two equal columns: the drop zone, the uploaded
 files, the file viewer and the prompt on the left (sticky), and the output
 area on the right. On narrower screens they stack in that order.
 
-The page is drawn like a technical diagram: 2px solid rules (`--line`, in
-`--rule`) divide sections (header, left column, output) and sub-sections (drop
-zone, file viewer, prompt; an op's title strip, its "made" list and viewer).
+With output the page is drawn like a technical diagram: 2px solid rules (`--line`, in
+`--rule`) divide sections (left column, output) and sub-sections (file list,
+file viewer; an op's title strip, its "made" list and viewer).
 They run edge to edge and meet in T-junctions: the column divider is
 `#out`'s left border, and `#out` stretches to the foot of the page. Spacing is
 padding inside each cell, never a margin between cells, so rules touch; a
@@ -53,7 +72,7 @@ gone on reload.
   `sha256sum` / `md5sum` / … / `crc32` = `hash <algo>`, `xxd` = `hex`,
   `base32` / `base32hex` / `ascii85` = `encode <format>`, `topng` /
   `tojpg` / `towebp` / `togif` / `toico` = `convert <format>`, `unlzma` = `unxz`, `lunzip` = `unlzip`,
-  `montage` = `sheet`, `img2pdf` / `topdf` = `pdf`.
+  `montage` = `sheet`, `img2pdf` / `topdf` = `pdf`, `towav` / `toflac` / `tomp3` = `audio <format>`.
   Words typed after an alias come after its own (`sha256sum md5` hashes
   both). The echo shows the line as typed; the popup, Tab completion and
   `help <alias>` (which shows the op, with an `also:` line) work the same
@@ -67,7 +86,8 @@ gone on reload.
   (title, description, accepted files, options, what's set now, `#<id>` link), `help <group>`,
   `clear` (alias `cls`), and `reset` (forget the saved settings and
   history) / `reset <cmd>` (that op's options back to the defaults, in its
-  panel too). Unknown commands print `command not found`.
+  panel too), and `info`, `thanks` and `eula` (their text is in
+  `core/about.js`; `help` links them at the top, not under "shell"). Unknown commands print `command not found`.
 - Tab completion (candidates on a hint line under the prompt) of the
   command, of `help <command or group>` and `reset <command with options>`
   (`argWords` in `app.js`), and of an op's flags and values (below); up/down
@@ -88,6 +108,7 @@ loading the op. The ops with options:
 | `animate` | `[to]`, `-n <name>`, `-d <ms>` (each image), `--loop <n>` (0: forever), and `convert`'s `-q`, `-w`, `-h`, `-b`, `-c`, `--no-dither` |
 | `sheet` | `[to]`, `-n <name>`, `-c <columns>`, `-w <px>` (a tile), `-b <colour>`, `--no-labels`, `-q <1-100>` |
 | `pdf` | `[paper]` (`fit`, `a4`, `letter`, `a3`, `a5`, `legal`), `-n <name>`, `-m <mm>`, `-q <1-100>` (JPEGs where that's smaller) |
+| `audio` | `[to]` (`wav`, `flac`, `mp3`, `aiff`), `-c keep\|mono\|split`, `-k all\|active\|1,3-4` (channels), `-r <Hz>`, `-b 16\|24\|32\|float`, `-q <kb/s>` (MP3), `--no-tags` |
 | `encode` / `decode` | `[format]` |
 | `zip` | `[name]`, `--compress` / `-0` (store) |
 | `tar` | `[name]`, `-z` / `--no-gzip`, `-H` / `--format pax\|ustar\|gnu` |
@@ -259,6 +280,11 @@ Folders and several files aren't sniffed. brotli has no magic number, so a
 (about 1 file in 1000 passes it by chance), so a zlib file must also inflate
 natively: to its end with a good Adler-32 when it's 64 KB or less, or to 4 KB of
 output. That routes a git loose object (no extension) to `unzlib`.
+
+## Help text
+`help`'s columns are made with spaces and wrap with a hanging indent, so a long
+description carries on under itself: `hung` / `hang` in `app.js` set `--hang`,
+`.help` in `style.css` uses it.
 
 ## Look
 Always dark (phosphor green), system monospace font, no web fonts.

@@ -54,6 +54,9 @@ const TYPES = [
   ['ogg', 'audio/ogg', 0, ascii('OggS')],
   ['flac', 'audio/flac', 0, ascii('fLaC')],
   ['wav', 'audio/wav', 8, ascii('WAVE')],
+  ['aiff', 'audio/aiff', 8, ascii('AIFF')],
+  ['aiff', 'audio/aiff', 8, ascii('AIFC')],
+  ['au', 'audio/basic', 0, ascii('.snd')],
   ['mp4', 'video/mp4', 4, ascii('ftyp')],
 ];
 
@@ -88,6 +91,7 @@ export function sniffType(b) {
       if (ext === 'webp' || ext === 'wav') { // RIFF container
         if (!ascii('RIFF').every((x, i) => b[i] === x)) continue;
       }
+      if (ext === 'aiff' && !ascii('FORM').every((x, i) => b[i] === x)) continue;
       if (ext === 'bmp' && !isBmp(b)) continue;
       if (ext === 'Z' && !((b[2] & 0x1f) >= 9 && (b[2] & 0x1f) <= 16)) continue;
       if (ext === 'appimage' && !(b.length >= 11 && b[8] === 0x41 && b[9] === 0x49 && b[10] === 2)) continue;

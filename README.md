@@ -1,6 +1,6 @@
 # ZipMedia
 
-File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, unxar, uncab, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, unlzop, uncompress, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet, pdf). Files are never uploaded: all the
+File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, unxar, uncab, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, unlzop, uncompress, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet, pdf, audio). Files are never uploaded: all the
 work happens in the user's tab. The site is plain static files with no build
 step. Third-party code is allowed only when it's light and earns its place,
 and it's vendored under `public/vendor/` (see
@@ -8,7 +8,7 @@ and it's vendored under `public/vendor/` (see
 
 ## Using it
 
-The page is a terminal-style prompt (`>`) under one drop zone. Type `help` to
+The page is a terminal-style prompt (`>`); files can be dropped anywhere on it. Type `help` to
 list commands, then a command such as `unzip` or `zip`. Or just drop files:
 a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz / .tar.lzo / .tar.Z in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz / .cpio.lzo / .cpio.Z or an .rpm in `uncpio` (and the `Payload` of a macOS .pkg), a .7z in `un7z`, an .iso in `uniso`, a squashfs image (.sqfs, a .snap, an AppImage) in `unsquashfs`, a .xar or a macOS .pkg / .xip in `unxar`, a Windows .cab / .msu in `uncab`, a .gz in
 `gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .lz in `unlzip`, a .lzo in `unlzop`, a .Z in `uncompress`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. Run `open` first and a dropped (or clicked) file goes to
@@ -30,6 +30,9 @@ packs the images on the list into one GIF, WebP or APNG, in name order
 frames, pages or layers of a single file (`sheet jpeg -c 6`). `pdf` puts them in a PDF, a page
 each, JPEGs without recompressing them (`pdf a4 -m 10`; `-q 80` for a smaller file). PDFs are only written, not read. `crop` cuts an image, or
 every frame of an animation, down to a box you drag on its preview (`crop 16:9` keeps the shape).
+`audio` plays a sound file (WAV, AIFF, AU, FLAC, MP3, AAC / M4A, Ogg, Opus), says what each channel holds, and
+writes it as WAV, FLAC, MP3 or AIFF: merged to mono (`audio mp3 -c mono`), a file a channel (`-c split`), or
+without the empty channels (`-k active`). Run it first, as with `convert`, or use `open`.
 `frames` (or `layers`) lists the layers of an OpenRaster or Photoshop file,
 even a PSD saved without "Maximize compatibility". In the viewer an animated GIF / APNG / WebP plays,
 with Pause and ◀ / ▶ under it to step through its frames. Commands with
@@ -58,9 +61,9 @@ public/              deploy this folder as the web root
   net/fetch.html     the network frame: fetches a URL typed at the prompt (the only part that can connect)
   style.css
   .htaccess          security headers for Apache
-  core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, wasm)
-  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
-  vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (none yet)
+  core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, about, wasm, player, sound, decode-audio)
+  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
+  vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (lame: MP3 writing)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
 test/
@@ -145,6 +148,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | sheet (contact sheet as an image) | untested | yes | untested |
 | pdf (images to PDF) | untested | yes | untested |
 | crop | untested | yes | untested |
+| audio | untested | yes | untested |
 | open / file | untested | yes | untested |
 | unxz / unzstd / bunzip2 / unlz4 / lz4 / unlzip / unlzop / uncompress | untested | yes | untested |
 | un7z / uniso / unsquashfs / unxar / uncab | untested | yes | untested |
@@ -183,6 +187,17 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 - An image that isn't a JPEG is stored at 8 bits a channel, losslessly, so a
   photo saved as PNG or WebP makes a big page: `-q` stores it as a JPEG.
 - Every page is held in memory until the PDF is made.
+
+## Limits of lib/audio.js, lib/pcm.js
+
+- MP3, AAC, ALAC, Ogg and Opus are decoded by the browser, whole, in memory: up
+  to about 95 minutes of CD-quality stereo, and only what that browser can decode. WAV, AIFF, AU and
+  FLAC are read a piece at a time, whatever their size.
+- WAV and AIFF are written up to 4 GB, FLAC up to 24 bits and 8 channels, MP3 up
+  to 2 channels and 48000 Hz, at a constant bitrate.
+- Mono is the plain average of the channels kept, the bass channel of a 5.1 file too.
+- Text tags are kept (title, artist, album, date, genre, track, comment); other
+  tags and cover pictures aren't.
 
 ## Limits of lib/psd.js
 
