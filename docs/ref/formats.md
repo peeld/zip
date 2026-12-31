@@ -1158,6 +1158,22 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   page of it in the worker (task `sheet`), one picture decoded at a time. A page
   stays within 16383 pixels a side (WebP's limit) and 64 megapixels. The canvas
   is opaque. Frames come from `framePngs(anim).all()`, once per page.
+- **A PDF of images** (`lib/pdf.js`, `pdf`; writing only): PDF 1.4, plain
+  numbered objects and a classic `xref` table, whose entries must be exactly 20
+  bytes. A page is three objects: the page, its content (`q … cm /Im Do Q`) and the image.
+  - **JPEG** (`/DCTDecode`): baseline, extended and progressive at 8 bits go in
+    as they are. `jpegParts` keeps only what a decoder needs: EXIF (the
+    location), XMP, comments and anything after the image go. It's decoded once
+    anyway, so a broken one fails here. PDF ignores EXIF orientation, so the
+    `cm` matrix turns the image (`TURNS`), and readers ignore an ICC profile inside
+    the JPEG, so it's lifted out as `/ICCBased`, once per different profile.
+    Adobe's CMYK is stored inverted: `/Decode [1 0 …]`.
+  - **Anything else** (`/FlateDecode`): 1-bit when it's only black and white,
+    8-bit grey, or RGB, with PNG's row filters (`/Predictor 15`) or without,
+    whichever is smaller. Transparency is a second, grey image (`/SMask`).
+  - **Size:** 1/72 inch units, from JFIF's density, PNG's `pHYs` or a TIFF's
+    resolution (x and y apart: a fax's differ). 72 or less means "don't
+    know", and that counts as 96. A page is 14400 units at most (Acrobat's limit).
 - **Memory:** the file is read whole once, to find the frames. After that,
   one canvas, the saved rectangle, and the PNG being handed on. At most
   `MAX_FRAMES` (10 000) frames; the canvas within `tooBig` (lib/image.js).

@@ -217,6 +217,17 @@ export const OPS = [
       { name: 'quality', short: 'q', type: 'int', min: 1, max: 100, default: 90, help: 'JPEG / WebP quality' },
     ],
     aliases: { montage: '' } },
+  // Takes files as animate does.
+  { id: 'pdf', group: 'image', title: 'Make a PDF from images', description: 'Put images in one PDF, a page each, in name order.',
+    input: { multiple: true, folders: true },
+    options: [
+      { name: 'paper', positional: true, type: 'choice', default: 'fit', help: 'the page size (fit: as big as its image)',
+        values: [['fit', 'Image size'], ['a4', 'A4'], ['letter', 'Letter'], ['a3', 'A3'], ['a5', 'A5'], ['legal', 'Legal']] },
+      { name: 'name', short: 'n', type: 'text', placeholder: 'images', remember: false, help: "the file's name (.pdf is added)" },
+      { name: 'margin', short: 'm', type: 'int', min: 0, max: 200, default: 0, help: 'space around the image, in mm' },
+      { name: 'quality', short: 'q', type: 'int', min: 1, max: 100, placeholder: 'lossless', remember: false, help: "make a smaller file: images as JPEGs of this quality, where that's smaller (transparent ones stay lossless)" },
+    ],
+    aliases: { img2pdf: '', topdf: '' } },
   // Takes any files while running. A checksum list dropped with them
   // (SHA256SUMS, *.md5, *.sfv, …) is read as the list to check against.
   { id: 'hash', group: 'check', title: 'Checksums', description: 'Hash files (SHA-256, MD5, …) and check them against a hash or a SHA256SUMS list.',

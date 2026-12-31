@@ -2426,7 +2426,7 @@ ADD_WASM = bytes.fromhex(
 
 
 try:
-    from PIL import Image, ImageCms, ImageColor, ImageOps, ImageSequence, PngImagePlugin
+    from PIL import Image, ImageChops, ImageCms, ImageColor, ImageOps, ImageSequence, ImageStat, PngImagePlugin, TiffImagePlugin
 except ImportError:
     Image = None
 
@@ -2688,7 +2688,41 @@ def make_image_fixtures(work: Path) -> bool:
     make_frame_fixtures(d)
     make_page_fixtures(d)
     make_layer_fixtures(d)
+    make_pdf_fixtures(d / "pdf")
     return True
+
+
+def make_pdf_fixtures(d: Path):
+    """img/pdf/*: turned-1.jpg to turned-8.jpg (every EXIF orientation of one picture, each with a location and,
+    after the image, bytes that aren't part of it), and one image of each kind lib/pdf.js writes differently."""
+    d.mkdir()
+    rot = Image.new("RGB", (40, 24))
+    for i, c in enumerate(QUADS):
+        rot.paste(c, (i % 2 * 20, i // 2 * 12, i % 2 * 20 + 20, i // 2 * 12 + 12))
+    icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    for o in range(1, 9):
+        exif = Image.Exif()
+        exif[0x0112] = o
+        exif[0x8825] = {1: "N", 2: (51.0, 30.0, 0.0)}
+        rot.save(d / f"turned-{o}.jpg", quality=95, exif=exif, icc_profile=icc, comment=b"a comment", progressive=o % 2 == 0)
+        with open(d / f"turned-{o}.jpg", "ab") as f:
+            f.write(b"a video clip")
+    big = pattern(64, 48)
+    big.convert("L").save(d / "1-grey.jpg", quality=95)
+    big.convert("CMYK").save(d / "2-cmyk.jpg", quality=95)          # Adobe's marker, inverted
+    big.save(d / "3-dense.jpg", quality=95, dpi=(192, 192))
+    big.save(d / "4-dense.png", dpi=(192, 96))                      # not square: 32 x 48 at 96
+    big.convert("L").save(d / "5-grey.png")
+    big.convert("1").save(d / "6-bits.png")
+    alpha_pattern(40, 24).save(d / "7-alpha.png")
+    noise = Image.new("RGB", (150, 100))
+    noise.putdata([tuple(random.Random(i).randbytes(3)) for i in range(15000)])
+    noise.save(d / "noise.png")
+    fax = Image.new("1", (204, 98), 1)
+    fax.paste(0, (10, 10, 100, 40))
+    turned = TiffImagePlugin.ImageFileDirectory_v2()
+    turned[274] = 6
+    fax.save(d / "fax.tif", compression="group4", dpi=(204, 98), tiffinfo=turned)
 
 
 def make_layered_fixtures(d: Path):
@@ -3696,6 +3730,120 @@ def verify_sheets(work: Path, results: list):
         check(max(off) <= 6 and edge == {back} and all(inked), f"sheet: {up}: every tile in its place (off by {off}, labels drawn: {inked}, background {edge})")
 
 
+def verify_pdfs(work: Path, results: list):
+    """PDFs the pdf op made (img-out/pdf-*): the file's own structure, then each page drawn by poppler and by
+    Ghostscript, against Pillow's reading of the image."""
+    def check(ok, msg):
+        results.append(f"{'PASS' if ok else 'FAIL'} {msg}")
+
+    if Image is None:
+        return
+    out, src = work / "img-out", work / "img" / "pdf"
+
+    def flat(im):
+        im = ImageOps.exif_transpose(im)
+        if im.mode == "CMYK":
+            return im.convert("RGB")
+        page = Image.new("RGBA", im.size, (255, 255, 255, 255))
+        page.alpha_composite(im.convert("RGBA"))
+        return page.convert("RGB")
+
+    names = ["1-grey.jpg", "2-cmyk.jpg", "3-dense.jpg", "4-dense.png", "5-grey.png", "6-bits.png", "7-alpha.png"]
+    kinds = [flat(Image.open(src / n)) for n in names]
+    kinds[2] = kinds[2].resize((32, 24), Image.BOX)
+    kinds[3] = kinds[3].resize((32, 48), Image.BOX)
+    tiff = [flat(f.copy()) for f in itertools.islice(ImageSequence.Iterator(Image.open(work / "img" / "pages.tiff")), 3)]
+    turned = [flat(Image.open(src / f"turned-{o}.jpg")) for o in range(1, 9)]
+    noise = flat(Image.open(src / "noise.png"))
+
+    # The structure: every entry of the table points at its object, every stream is as long as it says.
+    files = {n: (out / n).read_bytes() if (out / n).exists() else b"" for n in
+             ("pdf-turned.pdf", "pdf-kinds.pdf", "pdf-a4.pdf", "pdf-noise.pdf", "pdf-small.pdf", "pdf-fax.pdf")}
+    for name, b in files.items():
+        if not b:
+            check(False, f"pdf: {name} was not uploaded")
+            return
+        at = int(re.search(rb"startxref\n(\d+)\n%%EOF\n$", b)[1])
+        table = re.match(rb"xref\n0 (\d+)\n((?:\d{10} \d{5} [nf] \n)+)trailer", b[at:])
+        rows = [table[2][i:i + 20] for i in range(0, len(table[2]), 20)] if table else []
+        placed = all(b[int(r[:10]):].startswith(b"%d 0 obj\n" % i) for i, r in enumerate(rows) if i)
+        # By the table, not by searching: "stream" could turn up inside an image.
+        lengths = []
+        for r in rows[1:]:
+            m = re.match(rb"\d+ 0 obj\n<< [^\n]*/Length (\d+) >>\nstream\n", b[int(r[:10]):int(r[:10]) + 1000])
+            if m:
+                lengths.append(b[int(r[:10]) + m.end() + int(m[1]):].startswith(b"\nendstream\nendobj\n"))
+        check(bool(rows) and len(rows) == int(table[1]) and placed and lengths and all(lengths), f"pdf: {name}: the object table and {len(lengths)} stream lengths are right")
+
+    t = files["pdf-turned.pdf"]
+    check(not any(w in t for w in (b"Exif", b"a comment", b"a video clip")) and t.count(b"/ICCBased") == 8 and t.count(b"/N 3") == 1,
+          "pdf: a JPEG's location, comment and trailing bytes are left out; its colour profile is kept, once")
+    scan = lambda j: j[j.index(b"\xff\xda"):j.rindex(b"\xff\xd9") + 2]
+    originals = [(src / f"turned-{o}.jpg").read_bytes() for o in range(1, 9)]
+    check(all(scan(j) in t for j in originals), "pdf: the JPEGs' own compressed data, untouched")
+    k = files["pdf-kinds.pdf"]
+    check(k.count(b"/DCTDecode") == 3 and k.count(b"/SMask") == 2 and k.count(b"/BitsPerComponent 1 ") == 1 and b"/Decode [1 0 1 0 1 0 1 0]" in k,
+          "pdf: JPEGs kept, transparency as a soft mask, black and white at 1 bit, Adobe's CMYK the right way up")
+    check(files["pdf-noise.pdf"].count(b"/FlateDecode") == 1 and files["pdf-small.pdf"].count(b"/DCTDecode") == 1
+          and len(files["pdf-small.pdf"]) < len(files["pdf-noise.pdf"]) / 2, "pdf: -q makes a smaller file")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        def poppler(name, dpi=96):
+            # Drawn 10 times as big and reduced: poppler rounds an image's edges out to whole pixels, which at
+            # one pixel to a dot stretches it by one and blurs it. The exact pixels are checked with pdfimages.
+            subprocess.run(["pdftoppm", "-r", str(dpi * 10), out / name, f"{tmp}/p-{name}"], check=True, capture_output=True)
+            return [Image.open(p).convert("RGB").reduce(10) for p in sorted(Path(tmp).glob(f"p-{name}-*"))]
+
+        def ghostscript(name, dpi=96):
+            r = subprocess.run(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", f"-r{dpi}", f"-sOutputFile={tmp}/g-{name}-%03d.png", out / name],
+                               check=True, capture_output=True, text=True)
+            check(not (r.stdout + r.stderr).strip(), f"pdf: Ghostscript has nothing to say about {name} ({(r.stdout + r.stderr)[:200]})")
+            return [Image.open(p).convert("RGB") for p in sorted(Path(tmp).glob(f"g-{name}-*"))]
+
+        def off(a, b):
+            """The mean difference, and None for another size."""
+            return round(sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3, 1) if a.size == b.size else None
+
+        if shutil.which("pdfimages"):
+            subprocess.run(["pdfimages", "-png", out / "pdf-noise.pdf", f"{tmp}/n"], check=True)
+            subprocess.run(["pdfimages", "-png", out / "pdf-kinds.pdf", f"{tmp}/k"], check=True)
+            n = Image.open(f"{tmp}/n-000.png").convert("RGB")
+            k = [Image.open(p) for p in sorted(Path(tmp).glob("k-*.png"))]  # a mask comes after its image
+            rgba = [Image.merge("RGBA", (*k[i].convert("RGB").split(), k[i + 1].convert("L"))) for i in (6, 10)]
+            wants = [alpha_pattern(40, 24), alpha_pattern(16, 16)]
+            same = [off(n, noise) == 0, off(k[4].convert("RGB"), kinds[4]) == 0, off(k[5].convert("RGB"), kinds[5]) == 0, off(k[8].convert("RGB"), tiff[0]) == 0]
+            clear = [max(max(abs(p - q) for p, q in zip(u, v)) if v[3] > 50 else abs(u[3] - v[3]) for u, v in zip(a.getdata(), b.getdata())) for a, b in zip(rgba, wants)]
+            check(all(same) and max(clear) <= 3, f"pdf: pdfimages: the stored pixels are the image's, transparency too ({same}, off by {clear})")
+        else:
+            results.append("SKIP pdf: no pdfimages to take the pixels out with")
+        for tool, draw in (("pdftoppm", poppler), ("gs", ghostscript)):
+            if not shutil.which(tool):
+                results.append(f"SKIP pdf: no {tool} to draw the pages with")
+                continue
+            got = draw("pdf-turned.pdf")
+            diffs = [off(a, b) for a, b in zip(got, turned)]
+            check(len(got) == 8 and all(d is not None and d <= 4 for d in diffs), f"pdf: {tool}: every EXIF orientation is drawn upright (off by {diffs}, {[g.size for g in got]})")
+            got = draw("pdf-kinds.pdf")
+            diffs = [off(a, b) for a, b in zip(got, kinds + tiff)]
+            # CMYK (page 2) is each reader's own conversion; pages 3 and 4 are scaled by it.
+            most = [4, 30, 8, 8] + [4] * 6
+            check(len(got) == 10 and all(d is not None and d <= m for d, m in zip(diffs, most)),
+                  f"pdf: {tool}: each kind of image, and a TIFF's pages (off by {diffs}, {[g.size for g in got]})")
+            got = draw("pdf-noise.pdf")
+            if tool == "gs":
+                check(off(got[0], noise) == 0, f"pdf: gs: lossless is exact (off by {off(got[0], noise)})")
+            got = draw("pdf-fax.pdf", 98)[0]
+            # 204 x 98 at 204 x 98 dpi is an inch square; its black box, turned right: x 58-88 of 98, y 5-48.
+            box = got.convert("L").point(lambda v: 255 * (v < 128)).getbbox()
+            check(all(abs(a - b) <= 1 for a, b in zip(got.size + (box or (0,) * 4), (98, 98, 58, 5, 88, 48))), f"pdf: {tool}: a fax's uneven dots, turned ({got.size}, {box})")
+            got = draw("pdf-a4.pdf", 72)
+            # A4 with 10 mm margins: tall images on an upright page, wide ones on a turned page, filling it.
+            places = [(g.size, g.point(lambda v: 255 * (v < 250)).convert("L").getbbox()) for g in got]
+            ok = [abs(s[0] - w) <= 1 and abs(s[1] - h) <= 1 and b is not None and all(abs(p - q) <= 2 for p, q in zip(b, want))
+                  for (s, b), (w, h, want) in zip(places, [(842, 595, (77, 28, 765, 567)), (595, 842, (79, 28, 517, 814))])]
+            check(ok == [True, True], f"pdf: {tool}: A4, margins, turned for a wide image ({places})")
+
+
 def verify_crops(work: Path, results: list):
     """What the crop op made (img-out/crop-*): the same part of the original as Pillow cuts out, frame by frame."""
     def check(ok, msg):
@@ -4218,6 +4366,7 @@ def main():
     verify_animated(work, results)
     verify_sheets(work, results)
     verify_crops(work, results)
+    verify_pdfs(work, results)
     verify_pages(work, results)
     verify_layers(work, results)
     verify_convert_layers(work, results)

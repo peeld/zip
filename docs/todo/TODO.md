@@ -24,7 +24,7 @@ table in [new-ops.md](new-ops.md). It has no plan yet.
 - Work is on the `zlib` branch (the name is from an older feature), one commit per
   feature, well ahead of `main` and not pushed. Run `git status` first: a finished feature waits there, uncommitted, until
   someone asks for the commit.
-- The last full test run, with .dds in: 2096 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
+- The last full test run, with `pdf` in: 2138 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
   Now and then a `cli-zc*.zip: no password / a wrong one` check fails by chance: 1 wrong ZipCrypto password in 256
   gets past its check byte, and 7-Zip salts those zips afresh each run. Run it again. Use a Python with a recent Pillow; see the README, "Test".
 - A quicker loop than the full run (about 3.5 minutes): run one block of `test/zip-test.js` on its own page, with
@@ -33,6 +33,10 @@ table in [new-ops.md](new-ops.md). It has no plan yet.
 - Pillow isn't always right (BC6H, one kind of `.icns`): when it disagrees, find a second opinion before changing our code.
 - Still to try by hand: a real block-compressed (BC1 to BC7) .dds, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a real macOS .xip and a .pkg with a pbzx payload, and the
   commands the README's browser table marks "untested" in Chrome and Safari.
+
+## PDF
+- [ ] `pdf` writes a PDF of images ([../done/2026-12-30-pdf.md](../done/2026-12-30-pdf.md)). Follow-ups: an animation's frames or a file's layers as pages, SVG, palette images stored as such, G4 for black and white.
+- [ ] Reading PDFs. Easy first step: list the images inside one and save them (JPEGs as they are), as `pdfimages` does; it needs a parser for objects, xref streams and object streams, on `lib/inflate.js`. Joining, splitting and reordering pages builds on the same parser. Drawing pages is another matter: pdf.js is about 1 MB with its worker. No plan yet.
 
 ## Zip
 - [ ] Test ZIP64 writing with a file over 4 GB (only the >65535-entries path is tested now).

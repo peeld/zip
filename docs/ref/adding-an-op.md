@@ -66,12 +66,13 @@ public/
     psd.js                        readPsd, psdInfo (a Photoshop file's merged image; loaded by image.js only for one)
     animate.js                    convertAnimation, animationPlan (every frame of an animation, as an APNG, WebP or GIF), animateImages, imagesPlan (separate images as one)
     sheet.js                      sheetPlan, drawSheet (images or frames as labelled tiles on one image)
+    pdf.js                        imagePages, pdfPlan, writePdf (images as a PDF, a page each), jpegParts, PAPERS
     crop.js                       parseRatio, parseArea, areaText, fitRatio, moveBox, resizeBox (the crop box's arithmetic)
     frames.js                     readFrames, frameLabel, framePngs, duration, loopText (the frames of a GIF / APNG / WebP, combined on a canvas)
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (none yet)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ unxar/ uncab/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/   one op.js each
+    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ unxar/ uncab/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/ pdf/   one op.js each
 ```
 
 Rules:

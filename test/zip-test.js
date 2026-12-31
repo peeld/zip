@@ -3308,6 +3308,75 @@ async function run() {
         await api.setFiles([await src('opaque.png')]);
         check(go.disabled && says().startsWith('needs two images or more'), `sheet op: a single still isn't enough (${says()})`);
       }
+      if (op.id === 'pdf' && manifest.images) {
+        const { PAPERS, imagePages, jpegParts, pdfPlan, writePdf } = await import('../public/lib/pdf.js');
+        const { listImages } = await import('../public/lib/image.js');
+        const says = () => root.querySelector('.muted').textContent;
+        const go = root.querySelector('button.primary');
+        const nameBox = root.querySelector('input:not([type])');
+        const src = async (n) => ({ path: n, file: new File([await fx2(`img/${n}`)], n.split('/').pop()) });
+        const create = async (upload) => {
+          const old = new Set(api.products.items.map((p) => p.blob));
+          const made = () => api.products.items.find((p) => !old.has(p.blob));
+          go.click();
+          for (let i = 0; i < 150 && !made(); i++) await sleep(100);
+          if (!made()) { check(false, `pdf op: nothing made for ${upload} (${root.textContent.slice(0, 200)})`); return ''; }
+          await post(`/upload/img-out/${upload}`, made().blob);
+          return `${made().name} ${made().blob.type}`;
+        };
+        check(PAPERS.map((p) => p[0]).join() === op.options.find((o) => o.name === 'paper').values.map((v) => v[0]).join()
+          && PAPERS.map((p) => p[1]).join() === op.options.find((o) => o.name === 'paper').values.map((v) => v[1]).join(), 'pdf: the page sizes in the registry are the ones it has');
+        const size = (p) => `${Math.round(p.width)}x${Math.round(p.height)} ${p.box.map(Math.round)}`;
+        const wide = { width: 960, height: 480, dpi: null }, huge = { width: 30000, height: 300, dpi: null };
+        check(size(pdfPlan([wide]).pages[0]) === '720x360 0,0,720,360' && size(pdfPlan([{ ...wide, dpi: [192, 96] }]).pages[0]) === '360x360 0,0,360,360'
+          && size(pdfPlan([wide], { paper: 'letter' }).pages[0]) === '792x612 0,108,792,396' && size(pdfPlan([huge]).pages[0]) === '14400x144 0,0,14400,144'
+          && pdfPlan([wide], { paper: 'a5', margin: 70 }).error?.includes('no room on A5'), 'pdfPlan: size from the dots an inch, paper turned, the largest page, too wide a margin');
+        const head = jpegParts(new Uint8Array(await (await fx2('img/pdf/3-dense.jpg')).arrayBuffer()));
+        check(head.dpi.join() === '192,192' && head.width === 64 && head.channels === 3, `jpegParts: a header (${head.dpi})`);
+
+        // Every EXIF orientation; no metadata.
+        await api.setFiles(await Promise.all([8, 7, 6, 5, 4, 3, 2, 1].map((n) => src(`pdf/turned-${n}.jpg`))));
+        check(says() === '8 pages: 8 images in name order, pdf/turned-1.jpg to pdf/turned-8.jpg; each page the size of its image; JPEG as it is, metadata dropped', `pdf op: what it will make (${says()})`);
+        check(await create('pdf-turned.pdf') === 'images.pdf application/pdf', 'pdf op: JPEGs');
+        const kinds = ['1-grey.jpg', '2-cmyk.jpg', '3-dense.jpg', '4-dense.png', '5-grey.png', '6-bits.png', '7-alpha.png'];
+        api.setOptions({ name: 'scans.PDF' });
+        await api.setFiles([...await Promise.all(kinds.map((n) => src(`pdf/${n}`))), { ...await src('pages.tiff'), path: 'pdf/8.tiff' }, await src('logo.svg').catch(() => null), { path: 'notes.txt', file: new File(['x'], 'notes.txt') }].filter(Boolean));
+        check(says().startsWith('10 pages: 8 images') && says().includes('lossless, JPEGs as they are') && says().includes("2 TIFF pages left out (thumbnails, or can't be read)") && says().includes('notes.txt'), `pdf op: a TIFF's pages (${says()})`);
+        check(await create('pdf-kinds.pdf') === 'scans.pdf application/pdf', `pdf op: each kind of image (${nameBox.value})`);
+        await api.setFiles([await src('pdf/fax.tif')]);
+        check(says() === '1 page: pdf/fax.tif; 25 × 25 mm; lossless' && !go.disabled, `pdf op: one image is enough (${says()})`);
+        await create('pdf-fax.pdf');
+        await api.setFiles([await src('pdf/noise.png')]);
+        await create('pdf-noise.pdf');
+        api.setOptions({ quality: 40 });
+        check(says().endsWith("JPEG quality 40 where that's smaller"), `pdf op: -q (${says()})`);
+        await create('pdf-small.pdf');
+        // On paper.
+        const pick = root.querySelector('select');
+        pick.value = 'a4';
+        pick.dispatchEvent(new Event('change'));
+        api.setOptions({ margin: 10, quality: null });
+        const solid = async (w, h, name) => {
+          const c = new OffscreenCanvas(w, h);
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#204060';
+          ctx.fillRect(0, 0, w, h);
+          return { path: name, file: new File([await c.convertToBlob()], name) };
+        };
+        await api.setFiles([await solid(230, 180, 'a.png'), await solid(100, 180, 'b.png')]);
+        check(says().includes('; A4, turned for wide images, 10 mm margin; ') && api.getOptions().paper === 'a4', `pdf op: A4 (${says()})`);
+        await create('pdf-a4.pdf');
+        api.setOptions({ margin: 150 });
+        check(go.disabled && says() === 'a margin of 150 mm leaves no room on A4 (-m)', `pdf op: too wide a margin (${says()})`);
+        api.setOptions({ margin: 0, paper: 'fit' });
+        await api.setFiles([{ path: 'notes.txt', file: new File(['x'], 'notes.txt') }]);
+        check(go.disabled && says() === 'needs an image or more, has none; left out: notes.txt', `pdf op: no images (${says()})`);
+        // One that can't be decoded stops it, by name: a page that went missing quietly would be worse.
+        const { items } = await listImages([{ path: 'x/bad.png', file: new File([(await fx2('img/opaque.png')).slice(0, 40)], 'bad.png') }]);
+        const { pages } = await imagePages(items);
+        const why = await writePdf(pages, { plan: pdfPlan(pages) }).then(() => '', (e) => e.message);
+        check(why.startsWith("x/bad.png: can't decode this image"), `writePdf: names the image it can't decode (${why})`);
+      }
       if (op.id === 'crop' && manifest.images) {
         const { parseRatio, parseArea, areaText, fitRatio, moveBox, resizeBox } = await import('../public/lib/crop.js');
         const fails = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };

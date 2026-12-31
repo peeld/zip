@@ -53,7 +53,7 @@ gone on reload.
   `sha256sum` / `md5sum` / … / `crc32` = `hash <algo>`, `xxd` = `hex`,
   `base32` / `base32hex` / `ascii85` = `encode <format>`, `topng` /
   `tojpg` / `towebp` / `togif` / `toico` = `convert <format>`, `unlzma` = `unxz`, `lunzip` = `unlzip`,
-  `montage` = `sheet`.
+  `montage` = `sheet`, `img2pdf` / `topdf` = `pdf`.
   Words typed after an alias come after its own (`sha256sum md5` hashes
   both). The echo shows the line as typed; the popup, Tab completion and
   `help <alias>` (which shows the op, with an `also:` line) work the same
@@ -87,6 +87,7 @@ loading the op. The ops with options:
 | `frames` | `--raw` (each frame as stored, not combined) |
 | `animate` | `[to]`, `-n <name>`, `-d <ms>` (each image), `--loop <n>` (0: forever), and `convert`'s `-q`, `-w`, `-h`, `-b`, `-c`, `--no-dither` |
 | `sheet` | `[to]`, `-n <name>`, `-c <columns>`, `-w <px>` (a tile), `-b <colour>`, `--no-labels`, `-q <1-100>` |
+| `pdf` | `[paper]` (`fit`, `a4`, `letter`, `a3`, `a5`, `legal`), `-n <name>`, `-m <mm>`, `-q <1-100>` (JPEGs where that's smaller) |
 | `encode` / `decode` | `[format]` |
 | `zip` | `[name]`, `--compress` / `-0` (store) |
 | `tar` | `[name]`, `-z` / `--no-gzip`, `-H` / `--format pax\|ustar\|gnu` |

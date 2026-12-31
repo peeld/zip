@@ -315,6 +315,17 @@ export async function loadBitmap(blob) {
   return bitmapOf(src);
 }
 
+/**
+ * The image decoded, for a writer in another file: { width, height, rows(top, n)
+ * (RGBA), bitmap() (a Promise), close() }. `read(checkSize)`: a reader that gives
+ * { width, height, pixels }, in place of the one for the file (a TIFF's other pages).
+ */
+export async function imageRows(blob, read = null) {
+  const src = read ? await read(checkSize) : await load(blob);
+  checkSize(src.width, src.height);
+  return { width: src.width, height: src.height, rows: rowsOf(src), bitmap: () => bitmapOf(src), close: () => src.bitmap?.close() };
+}
+
 /** [width, height] as decoded: from the header (`info`: imageInfo's), or by decoding when that doesn't say. */
 export async function imageSize(blob, info) {
   if (info.width && info.height) return [info.width, info.height];

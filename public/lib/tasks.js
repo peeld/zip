@@ -51,6 +51,8 @@ export const TASKS = {
   animate: async (blob, { files, ...args }, onBytes) => (await (await import('./animate.js')).animateImages(files, args, onBytes)).stream(),
   /** One page of a contact sheet; args { what: { files, picked, labels }, how: { plan, page, … } } for lib/sheet.js drawSheet. Progress is in tiles; `blob` isn't used. */
   sheet: async (blob, { what, how }, onTile) => (await (await import('./sheet.js')).drawSheet(what, how, onTile)).stream(),
+  /** Images as a PDF; args { pages, plan, quality } for lib/pdf.js writePdf. Progress is in pages; `blob` isn't used. */
+  pdf: async (blob, { pages, ...how }, onPage) => (await (await import('./pdf.js')).writePdf(pages, how, onPage)).stream(),
   /** A small PNG of an image, for a contact sheet tile; args { size, maxPixels } for lib/image.js thumbnail. */
   thumb: async (blob, args, onBytes) => {
     const out = await (await import('./image.js')).thumbnail(blob, args || {});

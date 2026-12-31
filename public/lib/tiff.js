@@ -21,7 +21,7 @@ const T = {
   Photometric: 262, FillOrder: 266, DocumentName: 269, ImageDescription: 270, StripOffsets: 273,
   Orientation: 274, SamplesPerPixel: 277, RowsPerStrip: 278, StripByteCounts: 279, PlanarConfig: 284,
   PageName: 285, T4Options: 292, T6Options: 293, Software: 305, Artist: 315, HostComputer: 316,
-  Predictor: 317, ColorMap: 320, TileWidth: 322, TileLength: 323, TileOffsets: 324, TileByteCounts: 325,
+  XResolution: 282, YResolution: 283, ResolutionUnit: 296, Predictor: 317, ColorMap: 320, TileWidth: 322, TileLength: 323, TileOffsets: 324, TileByteCounts: 325,
   SubIFDs: 330, InkSet: 332, JPEGStart: 513, JPEGLength: 514, ExtraSamples: 338, SampleFormat: 339, JPEGTables: 347, YCbCrSubSampling: 530,
   XMP: 700, Copyright: 33432, IPTC: 33723, Photoshop: 34377, ExifIFD: 34665, ICC: 34675, GPSIFD: 34853,
   DNGVersion: 50706,
@@ -296,7 +296,8 @@ export async function tiffInfo(blob) {
  * Every page of a TIFF (the IFD chain, up to `max`; one more than that means
  * there are too many), each { width, height (after its Orientation), depth,
  * alpha, colour ('RGB', 'grey', 'palette', …), compression ('LZW', …), kind
- * (NewSubfileType: 'thumbnail', 'mask' or ''), name (its PageName), unsupported
+ * (NewSubfileType: 'thumbnail', 'mask' or ''), name (its PageName), dpi ([x, y]
+ * after its Orientation, or null), unsupported
  * (why it won't decode, or null) }. Images in SubIFDs (a camera raw's full
  * image, say) aren't pages: they're not listed.
  */
@@ -310,10 +311,14 @@ export async function tiffPages(blob, max = 10000) {
     const f = p.ifd0;
     const sub = f.has(T.NewSubfileType) ? (await t.get(f.get(T.NewSubfileType)))[0] : 0;
     const swap = L.orientation >= 5;
+    const res = async (tag) => (f.has(tag) ? (await t.get(f.get(tag)))[0] || 0 : 0);
+    const unit = { 2: 1, 3: 2.54 }[(await res(T.ResolutionUnit)) || 2]; // 1: no unit, only a shape
+    const dpi = [(await res(T.XResolution)) * unit, (await res(T.YResolution)) * unit];
     pages.push({
       width: swap ? L.height : L.width, height: swap ? L.width : L.height, depth: L.bps, alpha: !!L.alpha,
       colour: L.photometric === 0 || L.photometric === 1 ? (L.bps === 1 ? 'bilevel' : 'grey') : PHOTOMETRICS[L.photometric] || `photometric ${L.photometric}`,
       compression: compressionOf(L),
+      dpi: dpi[0] > 0 && dpi[1] > 0 ? (swap ? dpi.reverse() : dpi) : null,
       kind: sub & 4 ? 'mask' : sub & 1 ? 'thumbnail' : '',
       name: f.has(T.PageName) ? new TextDecoder().decode(await t.bytes(f.get(T.PageName))).replace(/\0[^]*$/, '').trim() : '',
       unsupported: unsupported(L) || (!L.width || !L.height ? `it says it's ${L.width} × ${L.height}` : null),

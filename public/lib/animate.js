@@ -295,13 +295,13 @@ async function pngData(px, width, x, y, w, h) {
   return a.length <= b.length ? a : b;
 }
 
-/** Fill `tries` with the row under filters 1-4 (Sub, Up, Average, Paeth); returns the filter with the smallest sum, 0 for none. */
-function filterRow(row, up, [sub, upr, avg, paeth]) {
+/** Fill `tries` with the row (`bpp` bytes a pixel) under filters 1-4 (Sub, Up, Average, Paeth); returns the filter with the smallest sum, 0 for none. */
+export function filterRow(row, up, [sub, upr, avg, paeth], bpp = 4) {
   const sums = [0, 0, 0, 0, 0];
   const size = (v) => (v < 128 ? v : 256 - v); // as a signed byte
   for (let i = 0; i < row.length; i++) {
     const v = row[i], b = up[i];
-    const a = i < 4 ? 0 : row[i - 4], c = i < 4 ? 0 : up[i - 4];
+    const a = i < bpp ? 0 : row[i - bpp], c = i < bpp ? 0 : up[i - bpp];
     const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - 2 * c);
     sums[0] += size(v);
     sums[1] += size(sub[i] = (v - a) & 255);
