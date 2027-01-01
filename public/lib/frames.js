@@ -25,6 +25,7 @@
 // - ICO / CUR: a PNG entry is a PNG file as it is; a BMP one (a DIB with an
 //   AND mask) becomes an ICO of that one image, its palette padded to full size.
 // - ICNS: lib/icns.js; its PNGs as they are, the older kinds decoded there.
+// - CR3: lib/cr3.js; its JPEGs as they are, but for the EXIF that turns them (`kind`: 'pages').
 // - DDS: lib/dds.js; a cube map's faces, an array's layers, a volume's slices (`kind`: 'images').
 // - TIFF: lib/tiff.js decodes the page itself (the browser can't).
 // - OpenRaster: a zip; stack.xml lists the layer PNGs, top first, with their
@@ -111,7 +112,7 @@ const frame = (f) => ({ x: 0, y: 0, delay: 0, dispose: 'none', blend: 'over', da
  *     kind: 'animation', width, height (the canvas), loop (0: forever; GIF:
  *     repeats after the first play; APNG / WebP: plays in all; null: no loop
  *     count, plays once), frames, notes: [short phrases: a cut-off file, odd delays] }
- * A TIFF ('tif', kind 'pages'), ICO / CUR ('ico', kind 'icons') or ICNS ('icns', the same) gives its
+ * A TIFF ('tif', kind 'pages'; so is a Canon raw's previews, 'cr3'), ICO / CUR ('ico', kind 'icons') or ICNS ('icns', the same) gives its
  * pages or images as frames, each its own size at 0,0 (so does a DDS: 'dds', kind 'images', each with a
  * `name`; `group` is 'cube map', 'array', 'volume' or ''); width and height are
  * the largest one's. An OpenRaster file ('ora', kind 'layers') gives its merged
@@ -126,6 +127,7 @@ export async function readFrames(blob) {
     return pages(await tiffFrames(blob, await import('./tiff.js')));
   }
   if (magic === 'icns') return pages(await icnsFrames(blob));
+  if (str(start, 4, 8) === 'ftypcrx ') return pages(await cr3Frames(blob));
   if (magic === 'DDS ') return pages(await ddsFrames(blob, await import('./dds.js')));
   if (magic === '8BPS') return psdFrames(blob, await import('./psd.js'));
   if (magic === 'PK\x03\x04') {
@@ -139,7 +141,7 @@ export async function readFrames(blob) {
   else if (be32(b, 0) === 0x89504e47 && be32(b, 4) === 0x0d0a1a0a) anim = pngFrames(blob, b);
   else if (str(b, 0, 4) === 'RIFF' && str(b, 8, 4) === 'WEBP') anim = webpFrames(blob, b);
   else if (isIco(b)) return pages(icoFrames(blob, b));
-  else throw new Error('not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, ICNS, DDS, OpenRaster or Photoshop)');
+  else throw new Error('not a file this reads frames from (GIF, APNG, WebP, TIFF, CR3, ICO, ICNS, DDS, OpenRaster or Photoshop)');
   anim.kind = 'animation';
   if (!anim.frames.length) throw new Error(`this ${anim.label} has no frames`);
   const big = tooBig(anim.width, anim.height);
@@ -481,6 +483,12 @@ async function icnsFrames(blob) {
   const { images, notes } = await (await import('./icns.js')).icnsImages(blob);
   const frames = images.map(({ type, ...f }) => frame({ ...f, note: f.scale > 1 ? `${f.w / 2} × ${f.h / 2} @2x` : '' }));
   return { format: 'icns', label: 'ICNS', kind: 'icons', frames, notes };
+}
+
+/** A Canon .cr3: lib/cr3.js lists its previews and raw images, largest preview first. */
+async function cr3Frames(blob) {
+  const { images, notes } = await (await import('./cr3.js')).cr3Images(blob);
+  return { format: 'cr3', label: 'Canon raw (CR3)', kind: 'pages', frames: images.map(({ raw, ...f }) => frame(f)), notes };
 }
 
 /** A DDS texture's images at their full size: a cube map's faces are named px, nx, … (+X, -X), as 3D tools do. */

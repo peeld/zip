@@ -3366,7 +3366,7 @@ def ico_entries(path: Path) -> list:
 
 # TIFF pages and ICO / CUR images for `frames` (lib/frames.js), with what Pillow says each holds:
 # (file, [(size, how Pillow gets that one)]). The browser's PNGs (pages-out/<file>-<n>.png) are checked against them.
-PAGE_FIXTURES = ["pages.tiff", "sizes.ico", "mixed.ico", "pointer.cur", "icon.icns", "raw.cr2", "cube.dds"]
+PAGE_FIXTURES = ["pages.tiff", "sizes.ico", "mixed.ico", "pointer.cur", "icon.icns", "raw.cr2", "raw.cr3", "cube.dds"]
 
 
 def icns_pack(data: bytes) -> bytes:
@@ -3492,6 +3492,50 @@ def cr2_file() -> bytes:
     return bytes(out)
 
 
+def cr3_jpegs() -> list:
+    """img/raw.cr3's previews, largest first, as stored: lying on their side. The first has EXIF of its own."""
+    out = []
+    for w, h in ((64, 48), (32, 24), (16, 12)):
+        buf, e = io.BytesIO(), Image.Exif()
+        e[0x0112] = 6  # says so again: turning it for both would be wrong
+        pattern(w, h).save(buf, "JPEG", quality=95, subsampling=0, **({"exif": e} if w == 64 else {}))
+        out.append(buf.getvalue())
+    return out
+
+
+def cr3_file() -> bytes:
+    """img/raw.cr3: a newer Canon raw, its boxes laid out as an EOS 250D's: in moov, Canon's uuid (EXIF as small TIFFs,
+    a thumbnail), a track for the full-size JPEG, one for the raw data and one for the camera's settings; then XMP, the
+    middle preview, and mdat with what the tracks point to."""
+    box = lambda kind, body: struct.pack(">I4s", 8 + len(body), kind) + body
+    uuid = lambda name, body: box(b"uuid", bytes.fromhex(name) + body)
+    full, middle, thumb = cr3_jpegs()
+
+    def tiff(*fields):
+        return b"II*\0" + struct.pack("<IH", 8, len(fields)) + b"".join(struct.pack("<HHII", *f) for f in fields) + bytes(4)
+
+    def trak(kind, w, h, extra, size, at):
+        entry = box(kind, struct.pack(">6xH16xHH", 1, w, h) + bytes(50) + extra)
+        stbl = (box(b"stsd", struct.pack(">II", 0, 1) + entry) + box(b"stsz", struct.pack(">4I", 0, 0, 1, size))
+                + box(b"free", bytes(4)) + box(b"co64", struct.pack(">IIQ", 0, 1, at)))
+        return box(b"trak", box(b"tkhd", bytes(84)) + box(b"mdia", box(b"hdlr", bytes(25)) + box(b"minf", box(b"vmhd", bytes(12)) + box(b"stbl", stbl))))
+
+    def head(at):
+        canon = (box(b"CNCV", b"CanonCR3_001/00.09.00/00.00.00") + box(b"CMT1", tiff((256, 3, 1, 64), (257, 3, 1, 48), (274, 3, 1, 6), (315, 2, 1, 0)))
+                 + box(b"CMT2", tiff((34855, 3, 1, 100))) + box(b"CMT4", tiff((0, 1, 4, 770), (1, 2, 2, ord("N"))))
+                 + box(b"THMB", struct.pack(">IHHIHH", 0, 16, 12, len(thumb), 1, 0) + thumb))
+        moov = (uuid("85c0b687820f11e08111f4ce462b6a48", canon) + box(b"mvhd", bytes(100))
+                + trak(b"CRAW", 64, 48, box(b"JPEG", bytes(4)), len(full), at) + trak(b"CRAW", 70, 50, box(b"CMP1", bytes(52)), 40, at + len(full))
+                + trak(b"CTMD", 0, 0, b"", 20, at + len(full) + 40))
+        return (box(b"ftyp", b"crx \0\0\0\1crx isom") + box(b"moov", moov) + uuid("be7acfcb97a942e89c71999491e3afac", b"<?xpacket?>")
+                + uuid("eaf42b5e1c984b88b9fbb7dc406e4d16", struct.pack(">II", 0, 1) + box(b"PRVW", struct.pack(">IHHHHI", 0, 1, 32, 24, 1, len(middle)) + middle)))
+
+    # mdat's length is 64-bit, as the camera writes it.
+    data = full + bytes(60)
+    at = len(head(0)) + 16
+    return head(at) + struct.pack(">I4sQ", 1, b"mdat", 16 + len(data)) + data
+
+
 def dds_file(w: int, h: int, body: bytes, *, dxgi=None, four=b"", masks=None, bits=32, flags=None, mips=1, depth=0,
              caps2=0, dimension=3, misc=0, layers=1, alpha_mode=0) -> bytes:
     """A .dds by the documented layout: `dxgi` for a DX10 header, else `four` letters or `masks` (R, G, B, A)."""
@@ -3608,11 +3652,12 @@ def make_page_fixtures(d: Path):
     """img/pages.tiff: pages of different sizes, kinds and compressions, then a thumbnail with a name and a
     JPEG 2000 page (which lib/tiff.js doesn't read) added by hand. img/sizes.ico: PNG entries (Pillow's
     default); mixed.ico: three images of one size (PNG, 32-bit and 8-bit BMP) and a small one; pointer.cur: BMP cursors.
-    icon.icns, raw.cr2, cube.dds: see icns_images, cr2_file and cube_file."""
+    icon.icns, raw.cr2, raw.cr3, cube.dds: see icns_images, cr2_file, cr3_file and cube_file."""
     make_dds_fixtures(d / "dds")
     (d / "cube.dds").write_bytes(cube_file())
     (d / "icon.icns").write_bytes(icns_file(icns_images()[0]))
     (d / "raw.cr2").write_bytes(cr2_file())
+    (d / "raw.cr3").write_bytes(cr3_file())
     grey = pattern(20, 50).convert("L")
     pattern(40, 30).save(d / "pages.tiff", save_all=True, append_images=[grey, alpha_pattern(16, 16)], compression="tiff_lzw")
     thumb = pattern(8, 6)
@@ -3877,6 +3922,8 @@ def page_refs(src: Path, name: str) -> list:
     if name == "raw.cr2":
         preview, thumb = (Image.open(io.BytesIO(j)).convert("RGBA") for j in cr2_jpegs())
         return [preview.transpose(Image.ROTATE_270), thumb, pattern(20, 10).convert("RGBA"), None]
+    if name == "raw.cr3":
+        return [Image.open(io.BytesIO(j)).convert("RGBA").transpose(Image.ROTATE_270) for j in cr3_jpegs()] + [None]
     if name.endswith((".tif", ".tiff")):
         im = Image.open(src / name)
         out = []
@@ -3928,7 +3975,7 @@ def verify_pages(work: Path, results: list):
               f"frames: {name}: {len(got)} of {len(refs)} images drawn, as Pillow reads them ({sizes}, alpha exact: {alpha_ok}, colour off by {worst} where alpha > 50)")
     for up, name, i in [("convert-pages.tiff-1.png", "pages.tiff", 1), ("convert-mixed.ico-2.png", "mixed.ico", 2),
                         ("convert-icon.icns-4.png", "icon.icns", 4), ("convert-icon.icns-7.png", "icon.icns", 7),
-                        ("convert-raw.cr2-0.png", "raw.cr2", 0), ("convert-cube.dds-0.png", "cube.dds", 0),
+                        ("convert-raw.cr2-0.png", "raw.cr2", 0), ("convert-raw.cr3-0.png", "raw.cr3", 0), ("convert-raw.cr3-1.png", "raw.cr3", 1), ("convert-cube.dds-0.png", "cube.dds", 0),
                         ("convert-cube.dds-3.png", "cube.dds", 3)]:
         p = out / up
         if not p.exists():

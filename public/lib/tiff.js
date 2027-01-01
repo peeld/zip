@@ -144,10 +144,40 @@ async function parse(read, size, maxPages = 1) {
 /** The same file, read at page `k` (from 0) in place of IFD0. */
 const atPage = (t, k) => ({ ...t, ifd0: t.ifds[k] });
 
+/** The first IFD of a TIFF on its own: { fields (Map tag -> { count, … }), get(tag) -> Promise<number[]> }. lib/cr3.js reads EXIF with it. */
+export async function firstIfd(blob) {
+  const t = await parse(async (at, n) => new Uint8Array(await blob.slice(at, at + n).arrayBuffer()), blob.size);
+  return { fields: t.ifd0, get: (tag) => t.get(t.ifd0.get(tag)) };
+}
+
 /**
- * The JPEG file that is the whole of an old-style JPEG image: { at, size,
- * width, height, depth, channels, lossless, exif ([start, end] of each EXIF block in
- * it) }, or null. TIFF 6's own way (tables and strips kept apart) isn't
+ * What the header of the JPEG file at `at` says: { at, size, width, height,
+ * depth, channels, lossless, exif ([start, end] of each EXIF block in it) }, or
+ * null if it isn't one with an image in it. `read(at, n)` gives n bytes of the file it's in.
+ */
+export async function jpegHeader(read, at, size) {
+  const j = { at, size, exif: [] };
+  const soi = await read(at, 2);
+  if (soi[0] !== 0xff || soi[1] !== 0xd8) return null;
+  // Marker by marker to the image data; a JPEG with none is only tables.
+  for (let p = 2, n = 0; p + 4 < size && n < 500; n++) {
+    const m = await read(at + p, 10);
+    if (m[0] !== 0xff) break;
+    if (m[1] === 0xff) { p++; continue; } // padding
+    const len = (m[2] << 8) | m[3];
+    if (m[1] === 0xda) return j.width && p + 2 + len < size ? j : null;
+    if (m[1] >= 0xc0 && m[1] <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m[1])) {
+      Object.assign(j, { depth: m[4], height: (m[5] << 8) | m[6], width: (m[7] << 8) | m[8], channels: m[9], lossless: (m[1] & 3) === 3 });
+    }
+    if (m[1] === 0xe1) j.exif.push([p, p + 2 + len]);
+    p += 2 + len;
+  }
+  return null;
+}
+
+/**
+ * The JPEG file that is the whole of an old-style JPEG image (jpegHeader's),
+ * or null. TIFF 6's own way (tables and strips kept apart) isn't
  * this: it was dropped for compression 7, and isn't read.
  */
 async function wholeJpeg(t) {
@@ -158,25 +188,8 @@ async function wholeJpeg(t) {
     const at = await one(start);
     if (!at || at >= t.size) continue;
     const size = Math.min(await one(length) || Infinity, t.size - at);
-    const j = { at, size, exif: [] };
-    const soi = await t.read(at, 2);
-    if (soi[0] !== 0xff || soi[1] !== 0xd8) continue;
-    // Marker by marker to the image data; a JPEG with none is only tables.
-    for (let p = 2, n = 0; p + 4 < size && n < 500; n++) {
-      const m = await t.read(at + p, 10);
-      if (m[0] !== 0xff) break;
-      if (m[1] === 0xff) { p++; continue; } // padding
-      const len = (m[2] << 8) | m[3];
-      if (m[1] === 0xda) {
-        if (!j.width || p + 2 + len >= size) break;
-        return j;
-      }
-      if (m[1] >= 0xc0 && m[1] <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m[1])) {
-        Object.assign(j, { depth: m[4], height: (m[5] << 8) | m[6], width: (m[7] << 8) | m[8], channels: m[9], lossless: (m[1] & 3) === 3 });
-      }
-      if (m[1] === 0xe1) j.exif.push([p, p + 2 + len]);
-      p += 2 + len;
-    }
+    const j = await jpegHeader(t.read, at, size);
+    if (j) return j;
   }
   return null;
 }

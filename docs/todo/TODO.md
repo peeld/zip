@@ -2,21 +2,12 @@
 
 ## Next up
 In this order, as a suggestion. None has a plan beyond what's here.
-1. **`.cr3` previews** (Canon's newer raw files) in `convert` and `frames`, as `.cr2` is read now
-   ([../done/2026-12-30-icns.md](../done/2026-12-30-icns.md)). An MP4-like box file (`ftypcrx `), not a TIFF.
-   `sniffType` calls it `mp4` now, so it needs a type of its own, before that one. Only the JPEGs in it are
-   wanted, not the raw data. One real file (a 24-megapixel camera's) has three:
-   - **full size**, 6000 × 4000: the first `trak` in `moov`. Its `stsd` entry is `CRAW` with the width and height, its size is in
-     `stsz` and its place in `co64`, both a single one. The other `CRAW` tracks are the raw data.
-   - **1620 × 1080**: a `PRVW` box in the top-level `uuid` box `eaf42b5e-1c98-4b88-b9fb-b7dc406e4d16`, 8 bytes in.
-   - **160 × 120**: a `THMB` box in the `uuid` box `85c0b687-820f-11e0-8111-f4ce462b6a48` in `moov`. That also has
-     `CMT1`, which should be a small TIFF with the orientation (not checked).
-2. **`unrar`**, which lists any RAR and extracts stored files: see the Tier 2 table in [new-ops.md](new-ops.md). Most
+1. **`unrar`**, which lists any RAR and extracts stored files: see the Tier 2 table in [new-ops.md](new-ops.md). Most
    files in real ones are compressed: of nine tried, every one had some compressed files, and three had nothing else. So it will often only list.
-3. **`.exr`**: floats in linear light, so shown as `lib/dds.js` shows them (sRGB, clipped to 0-1). It has its own
+2. **`.exr`**: floats in linear light, so shown as `lib/dds.js` shows them (sRGB, clipped to 0-1). It has its own
    compressions (ZIP, PIZ, PXR24, B44, DWA) and tiles as well as rows; start with none, RLE and ZIP, and refuse the rest by name.
 
-HEIC is on hold. Image phase 7, `crop`, `.icns`, `.dds`, `pdf`, `audio` and the archive commands up to `unlha` are done: see [../done/](../done/).
+HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `pdf`, `audio` and the archive commands up to `unlha` are done: see [../done/](../done/).
 
 ## Picking this up
 - Work is on `main`, one commit per feature (the `zlib` branch is older work, all of it
@@ -32,7 +23,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.dds`, `pdf`, `audio` and the 
 - For a format with no spec, another open source reader is the best check, and its own test files are good samples:
   `unlha` was compared with lhasa on 233 of them ([../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)).
 - Pillow isn't always right (BC6H, one kind of `.icns`): when it disagrees, find a second opinion before changing our code.
-- Still to try by hand: a real block-compressed (BC1 to BC7) .dds, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a real macOS .xip and a .pkg with a pbzx payload, and the
+- Still to try by hand: a .cr3 taken with the camera turned (or from another camera than an EOS 250D), a real block-compressed (BC1 to BC7) .dds, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a real macOS .xip and a .pkg with a pbzx payload, and the
   commands the README's browser table marks "untested" in Chrome and Safari.
 
 ## Home page

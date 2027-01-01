@@ -897,6 +897,18 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   image, and the sensor's data (lossless JPEG, SOF3: refused, and its size is
   from the tags, since the JPEG's is two samples wide). EXIF blocks are cut out
   before `createImageBitmap`, which would turn the image itself.
+- **cr3 (`lib/cr3.js`)**, loaded only for one (`ftypcrx ` in `sniffType`, before
+  mp4). Boxes, as in an MP4. `cr3Images(blob)` lists, largest first:
+  - the full-size JPEG: the `trak` in `moov` whose `stsd` entry is `CRAW` without a
+    `CMP1` box (those with one are raw data). Size in `stsz`, place in `co64`.
+    The entry's width and height are 32 bytes in. A `CTMD` track is the camera's settings.
+  - `PRVW`, 8 bytes into the top-level `uuid` box `eaf42b5e…`: width and height
+    at 6, length at 12, the JPEG at 16.
+  - `THMB`, in the `uuid` box `85c0b687…` in `moov`: width and height at 4, length at 8, the JPEG at 16.
+
+  Beside `THMB`, `CMT1` to `CMT4` are small TIFFs: IFD0 (with the Orientation, for every
+  image), EXIF, Canon's own, GPS. `load()` gives a JPEG with that orientation as its
+  only EXIF, for the browser to turn. Raw images are listed with an `error`.
 - **icns (`lib/icns.js`)**, loaded only for one (`icns` in `sniffType`). The
   file is `icns`, its length, then chunks of type, length (counting those 8
   bytes) and data. The type gives the size; `IMAGES` lists them.
@@ -1077,6 +1089,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
     see "Browser gotchas".
   - DDS (`format: 'dds'`, `kind: 'images'`): `lib/dds.js` (above). Each has a
     `name` (`px`, `layer-02`, `slice-01`); `group` is 'cube map', 'array', 'volume' or ''.
+  - CR3 (`format: 'cr3'`, `kind: 'pages'`): `lib/cr3.js` (above).
   - ICNS (`format: 'icns'`, `kind: 'icons'`): `lib/icns.js` (above). `scale` 2
     marks an @2x image, which the op names `16x16@2x.png`.
   - OpenRaster layers (`kind: 'layers'`): `oraStack(xml)` finds `<stack>` and
@@ -1391,7 +1404,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), icns, dds, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, lzh (an LHA method such as `-lh5-` at byte 2, and a header level up to 3), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), cr3 (`ftypcrx `, before mp4), icns, dds, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, lzh (an LHA method such as `-lh5-` at byte 2, and a header level up to 3), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, aiff, au, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`, `.pbzx`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress, pbzx) whose first decompressed

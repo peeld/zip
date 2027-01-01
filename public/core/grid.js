@@ -22,7 +22,7 @@ import { loadPref, savePref } from './store.js';
 import { streamToBlob } from './streams.js';
 import { PREVIEW_BYTES } from './viewer.js';
 
-const IMAGE_NAME = /\.(png|apng|jpe?g|jfif|gif|webp|bmp|dib|ico|icns|avif|tiff?|cr2|tga|dds|qoi|p[bgpn]m|pam|svg|ora|kra|psd|psb)$/i;
+const IMAGE_NAME = /\.(png|apng|jpe?g|jfif|gif|webp|bmp|dib|ico|icns|avif|tiff?|cr[23]|tga|dds|qoi|p[bgpn]m|pam|svg|ora|kra|psd|psb)$/i;
 /** Whether an entry's name says it's an image the grid can show. */
 export const isImageName = (name) => IMAGE_NAME.test(name);
 

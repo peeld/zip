@@ -1360,8 +1360,9 @@ async function run() {
       bmp[14] = 40;
       const avif = new TextEncoder().encode('\0\0\0\x1cftypavif\0\0\0\0');
       check(sniffType(bmp)?.ext === 'bmp' && sniffType(new TextEncoder().encode('BMW cars are fast, they say')) === null
-        && sniffType(avif)?.mime === 'image/avif' && sniffType(new TextEncoder().encode('\0\0\0\x1cftypisom'))?.ext === 'mp4',
-        'sniffType: BMP (with a real DIB header), AVIF before mp4');
+        && sniffType(avif)?.mime === 'image/avif' && sniffType(new TextEncoder().encode('\0\0\0\x1cftypisom'))?.ext === 'mp4'
+        && sniffType(new TextEncoder().encode('\0\0\0\x18ftypcrx '))?.ext === 'cr3',
+        'sniffType: BMP (with a real DIB header), AVIF and CR3 before mp4');
     }
     check(extForMime('image/svg+xml') === 'svg' && extForMime('application/pdf') === 'pdf' && extForMime('image/png') === 'png'
       && extForMime('application/vnd.ms-excel') === null, 'extForMime');
@@ -2209,7 +2210,7 @@ async function run() {
     for (const b of [await img('opaque.bmp'), new Blob(['GIF89a\x40\x00\x30\x00\x00\x00\x00;'])]) {
       try { await readFrames(b); refused.push('read'); } catch (e) { refused.push(e.message); }
     }
-    check(refused[0] === 'not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, ICNS, DDS, OpenRaster or Photoshop)' && refused[1] === 'this GIF has no frames' && MAX_FRAMES === 10000,
+    check(refused[0] === 'not a file this reads frames from (GIF, APNG, WebP, TIFF, CR3, ICO, ICNS, DDS, OpenRaster or Photoshop)' && refused[1] === 'this GIF has no frames' && MAX_FRAMES === 10000,
       `readFrames: refuses what it can't read (${refused.join(' | ')})`);
 
     // convert -f: one frame, drawn in the worker. run_tests.py checks the uploads (frames-out/convert-*) against Pillow.
@@ -2268,7 +2269,7 @@ async function run() {
 
     // TIFF pages and ICO / CUR images: each its own size, never combined. run_tests.py checks the PNGs (pages-out/*) against Pillow.
     const pg = {};
-    for (const n of ['pages.tiff', 'sizes.ico', 'mixed.ico', 'pointer.cur', 'icon.icns', 'raw.cr2', 'cube.dds']) {
+    for (const n of ['pages.tiff', 'sizes.ico', 'mixed.ico', 'pointer.cur', 'icon.icns', 'raw.cr2', 'raw.cr3', 'cube.dds']) {
       try { pg[n] = await readFrames(await img(n)); } catch (e) { check(false, `readFrames ${n}: ${e.message}`); }
     }
     const pdesc = (a) => a && `${a.label} ${a.kind} ${a.width}x${a.height}: ${a.frames.map((f) => `${f.w}x${f.h} ${f.stored}${f.note ? ` (${f.note})` : ''}${f.error ? ` [${f.error}]` : ''}`).join(' | ')}`;
@@ -2293,9 +2294,28 @@ async function run() {
       `imageInfo: an .icns is its largest image that can be read (${says(icns)} ${imageNotes(icns, 'png').join('; ')})`);
     check(says(cr2) === 'tif 48x64 d8 o6 []' && cr2.label === 'Canon raw (CR2)' && cr2.raw && cr2.pages === 4
       && imageNotes(cr2, 'jpeg').includes('a camera raw file: only its preview image (the first in the file) is read'), `imageInfo: a .cr2 is its preview (${says(cr2)} ${cr2.label})`);
-    const said = await Promise.all(['icon.icns', 'raw.cr2'].map(async (n) => (await describeFile(new File([await img(n)], n))).text));
-    check(said.join(' | ') === 'ICNS image, 128 × 128, with alpha, 9 sizes | Canon raw (CR2) image, 48 × 64, 4 pages', `describeFile: .icns and .cr2 (${said.join(' | ')})`);
-    for (const [n, i] of [['icon.icns', 4], ['raw.cr2', 0], ['cube.dds', 0]]) {
+    // .cr3: the previews largest first, turned as CMT1 says, then the raw data. The camera's settings track isn't an image.
+    check(pdesc(pg['raw.cr3']) === "Canon raw (CR3) pages 50x70: 48x64 JPEG, YCbCr, 8-bit | 24x32 JPEG, YCbCr, 8-bit | 12x16 JPEG, YCbCr, 8-bit"
+      + " | 50x70 camera raw [can't decode it: the camera's raw data isn't read]" && !pg['raw.cr3'].notes.length,
+      `readFrames: a .cr3's previews and its raw image (${pdesc(pg['raw.cr3'])}; ${pg['raw.cr3']?.notes})`);
+    const cr3 = await imageInfo(await img('raw.cr3'));
+    check(says(cr3) === 'cr3 48x64 d8 o6 [EXIF,GPS location,XMP]' && cr3.label === 'Canon raw (CR3)' && cr3.raw && cr3.pages === 4 && imageNotes(cr3, 'png').join('; ')
+      === '4 pages: only the first is kept (-f picks another); a camera raw file: only its preview image (the largest in the file) is read; turned upright from its Orientation tag; EXIF, GPS location, XMP dropped; lossless',
+      `imageInfo: a .cr3 is its largest preview (${says(cr3)} ${imageNotes(cr3, 'png').join('; ')})`);
+    // Cut off in the full-size JPEG: the middle preview is used. Cut off before any image, or a box with a length too short: says so.
+    const cr3Bytes = await bytes(await img('raw.cr3'));
+    const boxAt = (t) => { for (let i = 0; ; i++) if (String.fromCharCode(...cr3Bytes.subarray(i, i + 4)) === t) return i - 4; };
+    const cutCr3 = new Blob([cr3Bytes.subarray(0, boxAt('mdat') + 100)]), cutInfo = await imageInfo(cutCr3), cutList = await readFrames(cutCr3);
+    check(says(cutInfo) === 'cr3 24x32 d8 o6 [EXIF,GPS location,XMP]' && imageNotes(cutInfo, 'png').includes("its 48 × 64 image can't be read: the next largest is used")
+      && cutList.frames.map((f) => f.error).join('|') === "||its data is cut off|can't decode it: the camera's raw data isn't read" && cutList.notes.join() === 'the file is cut off',
+      `.cr3: cut off in the full-size preview (${says(cutInfo)} | ${cutList.frames.map((f) => f.error).join('|')} | ${cutList.notes})`);
+    const shortBox = cr3Bytes.slice();
+    shortBox.set([0, 0, 0, 4], boxAt('moov'));
+    const badCr3 = await Promise.all([cr3Bytes.subarray(0, 24), shortBox].map((b) => imageInfo(new Blob([b])).then(says, (e) => e.message)));
+    check(badCr3.every((m) => m === 'Canon raw (CR3): it has no preview image in it'), `.cr3: nothing in it, or damaged (${badCr3.join(' | ')})`);
+    const said = await Promise.all(['icon.icns', 'raw.cr2', 'raw.cr3'].map(async (n) => (await describeFile(new File([await img(n)], n))).text));
+    check(said.join(' | ') === 'ICNS image, 128 × 128, with alpha, 9 sizes | Canon raw (CR2) image, 48 × 64, 4 pages | Canon raw (CR3) image, 48 × 64, 4 pages, EXIF, GPS location, XMP', `describeFile: .icns, .cr2 and .cr3 (${said.join(' | ')})`);
+    for (const [n, i] of [['icon.icns', 4], ['raw.cr2', 0], ['raw.cr3', 0], ['cube.dds', 0]]) {
       const png = await convertImage(await img(n), { type: 'png' }).catch((e) => e);
       if (png instanceof Blob) await post(`/upload/pages-out/convert-${n}-${i}.png`, png);
       else check(false, `convertImage ${n}: ${png.message}`);
@@ -2373,6 +2393,9 @@ async function run() {
     await cadd('icon.icns');
     const tIcns = await convertTo({ to: 'png', frame: '8' }, 'convert-icon.icns-7.png', 'pages-out');
     check(tIcns?.startsWith('ICNS, 64 × 64') && tIcns.includes('only image 8 of 9 is kept'), `convert op: -f 8 of an .icns (${tIcns})`);
+    await cadd('raw.cr3');
+    const tCr3 = await convertTo({ to: 'png', frame: '2' }, 'convert-raw.cr3-1.png', 'pages-out');
+    check(tCr3?.startsWith('Canon raw (CR3), 24 × 32') && tCr3.includes('only page 2 of 4 is kept'), `convert op: -f 2 of a .cr3 (${tCr3})`);
     await cadd('cube.dds');
     const tDds = await convertTo({ to: 'png', frame: '4' }, 'convert-cube.dds-3.png', 'pages-out');
     check(tDds?.startsWith('DDS, 16 × 16') && tDds.includes('only image 4 of 6 is kept') && !tDds.includes('cube map of'), `convert op: -f 4 of a DDS cube map (${tDds})`);
@@ -3694,6 +3717,9 @@ async function run() {
         await api.addFiles([{ path: 'icon.icns', file: new File([await fx2('img/icon.icns')], 'icon.icns') }]);
         check(rows().map((r) => r[0]).join() === '32x32-1bit.png,32x32-8bit.png,48x48.png,16x16-32bit.png,128x128.png,16x16-32bit (2).png,16x16@2x.png,64x64.png,256x256.png'
           && status() === "icon.icns: ICNS, 9 images · 16 to 256 px · 1 can't be read (not extracted)", `frames op: an .icns file's images, named as Apple does (${status()} | ${rows().map((r) => r[0]).join()})`);
+        await api.addFiles([{ path: 'raw.cr3', file: new File([await fx2('img/raw.cr3')], 'raw.cr3') }]);
+        check(rows().map((r) => r[0]).join() === 'page-01.png,page-02.png,page-03.png,page-04.png'
+          && status() === "raw.cr3: Canon raw (CR3), 4 pages · up to 50 × 70 · 1 can't be read (not extracted)", `frames op: a .cr3's previews (${status()} | ${rows().map((r) => r[0]).join()})`);
         await api.addFiles([{ path: 'cube.dds', file: new File([await fx2('img/cube.dds')], 'cube.dds') }]);
         check(rows().map((r) => r[0]).join() === 'px.png,nx.png,py.png,ny.png,pz.png,nz.png'
           && status() === "cube.dds: DDS, cube map · 6 images · 16 × 16. Its smaller copies (1 mip level) aren't listed", `frames op: a DDS cube map's faces (${status()} | ${rows().map((r) => r[0]).join()})`);
@@ -3719,7 +3745,7 @@ async function run() {
           && status() === "layers.psd: Photoshop, 5 layers · 48 × 32 · 1 hidden · 1 can't be read (not extracted)",
           `frames op: a Photoshop file's layers (${status()} | ${rpsd.join(' / ')})`);
         await api.addFiles([{ path: 'a.bmp', file: new File([await fx2('img/opaque.bmp')], 'a.bmp') }]);
-        check(status() === 'a.bmp: not a file this reads frames from (GIF, APNG, WebP, TIFF, ICO, ICNS, DDS, OpenRaster or Photoshop)' && !rows().length, `frames op: says what it can't read (${status()})`);
+        check(status() === 'a.bmp: not a file this reads frames from (GIF, APNG, WebP, TIFF, CR3, ICO, ICNS, DDS, OpenRaster or Photoshop)' && !rows().length, `frames op: says what it can't read (${status()})`);
         root.remove();
       }
       if (op.id === 'untar') {

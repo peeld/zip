@@ -58,6 +58,7 @@ const TYPES = [
   ['aiff', 'audio/aiff', 8, ascii('AIFF')],
   ['aiff', 'audio/aiff', 8, ascii('AIFC')],
   ['au', 'audio/basic', 0, ascii('.snd')],
+  ['cr3', 'image/x-canon-cr3', 4, ascii('ftypcrx ')], // Canon raw
   ['mp4', 'video/mp4', 4, ascii('ftyp')],
 ];
 

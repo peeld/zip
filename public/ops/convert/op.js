@@ -108,7 +108,7 @@ async function layersOnly(file, typed, why) {
 
 /**
  * info with frames (the count) and frame (the one -f picks, from 1) when it's
- * an animation lib/frames.js reads. -f also picks a page of a TIFF or an image
+ * an animation lib/frames.js reads. -f also picks a page of a TIFF, a preview in a .cr3 or an image
  * of an ICO or ICNS; then `item` is 'page' or 'image', and the size is that one's; or
  * a layer (withLayer). When the output (an OUTPUTS entry) holds an animation, and -f
  * doesn't pick one frame, `kept` says what's kept and `animate` is lib/animate.js's options.
@@ -128,7 +128,7 @@ async function withFrames(file, info, { frame: typed, speed, loop }, out) {
   }
   const pick = lib.parseFrame(typed);
   let anim = null;
-  const several = (info.format === 'tif' && info.pages > 1) || (ICONS.includes(info.format) && info.sizes > 1) || info.images > 1;
+  const several = info.pages > 1 || (ICONS.includes(info.format) && info.sizes > 1) || info.images > 1;
   if ((info.animated && ANIMATIONS.includes(info.format)) || (several && pick != null)) {
     try {
       anim = await lib.readFrames(file);
@@ -148,7 +148,7 @@ async function withFrames(file, info, { frame: typed, speed, loop }, out) {
     return { ...out, width: f.w, height: f.h };
   }
   if (info.animated) throw new Error(`-f picks a frame of a GIF, APNG or WebP: of an animated ${info.label}, only the first frame can be read`);
-  if (pick !== 1 && pick !== 'last') throw new Error(`-f ${pick}: this ${info.label} has one ${info.format === 'tif' ? 'page' : ICONS.includes(info.format) || info.images ? 'image' : 'frame'}`);
+  if (pick !== 1 && pick !== 'last') throw new Error(`-f ${pick}: this ${info.label} has one ${'pages' in info ? 'page' : ICONS.includes(info.format) || info.images ? 'image' : 'frame'}`);
   return info;
 }
 

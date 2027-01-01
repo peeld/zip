@@ -173,6 +173,13 @@ async function load(blob, inner = false) {
     const bitmap = await decode(best.data);
     return { width: bitmap.width, height: bitmap.height, bitmap };
   }
+  if (format === 'cr3') {
+    const best = (await (await import('./cr3.js')).cr3Images(blob)).images.find((i) => !i.error);
+    if (!best) throw new Error("can't decode this image: this .cr3 has no preview that can be read");
+    checkSize(best.w, best.h);
+    const bitmap = await decode(await best.load());
+    return { width: bitmap.width, height: bitmap.height, bitmap };
+  }
   const bitmap = await decode(blob);
   return { width: bitmap.width, height: bitmap.height, bitmap };
 }
@@ -596,7 +603,7 @@ function svgInfo(text, info) {
 const HEAD = 1 << 20; // header bytes read by imageInfo
 
 const LABELS = { png: 'PNG', jpg: 'JPEG', gif: 'GIF', webp: 'WebP', bmp: 'BMP', avif: 'AVIF', ico: 'ICO', tif: 'TIFF', qoi: 'QOI', pnm: 'PNM', tga: 'TGA', svg: 'SVG',
-  ora: 'OpenRaster', kra: 'Krita', psd: 'Photoshop', icns: 'ICNS', dds: 'DDS' };
+  ora: 'OpenRaster', kra: 'Krita', psd: 'Photoshop', icns: 'ICNS', dds: 'DDS', cr3: 'Canon raw (CR3)' };
 // Zips of layers with a flattened copy (mergedimage.png): see layeredParts.
 const LAYERED = new Set(['ora', 'kra']);
 
@@ -665,7 +672,8 @@ export async function previewType(b, name = '') {
  *     orientation (EXIF, 1-8; JPEG and TIFF only), sizes (ICO, ICNS: how many),
  *     meta: ['EXIF', 'GPS location', 'XMP', 'ICC profile', 'text', …] }
  * A TIFF also has pages, compression ('LZW', …) and raw (a camera raw
- * file); its label is 'TIFF', 'BigTIFF' or 'Canon raw (CR2)'. An ICNS gives its
+ * file); its label is 'TIFF', 'BigTIFF' or 'Canon raw (CR2)'. A Canon
+ * .cr3 ('cr3') has pages and raw too, and is its largest preview. An ICNS gives its
  * largest image that can be read, and `larger` when a bigger one can't be ('512 × 512 (JPEG 2000)'). An SVG also has vector, sizeFrom (svgSize's `from`), script, external
  * (links to other files), gzipped (.svgz); its size is read from the first 1 MB.
  * A DDS texture has compression too ('BC7', 'RGBA float, 32-bit'), images (how many),
@@ -693,9 +701,10 @@ export async function imageInfo(blob) {
   if (LAYERED.has(format)) return layeredInfo(blob, info(format));
   if (format === 'psd') return psdImageInfo(blob, info(format));
   if (format === 'icns') return icnsInfo(blob, info(format));
+  if (format === 'cr3') return cr3Info(blob, info(format));
   if (format === 'dds') return ddsImageInfo(blob, info(format));
   const parse = PARSERS[format];
-  if (!parse) throw new Error('not an image this can convert (PNG, JPEG, GIF, WebP, BMP, ICO, ICNS, AVIF, TIFF, TGA, DDS, QOI, PNM or SVG)');
+  if (!parse) throw new Error('not an image this can convert (PNG, JPEG, GIF, WebP, BMP, ICO, ICNS, AVIF, TIFF, CR3, TGA, DDS, QOI, PNM or SVG)');
   const i = info(format);
   try {
     parse(b, i);
@@ -727,6 +736,15 @@ async function icnsInfo(blob, i) {
   if (!best) throw new Error(`ICNS, ${images[0].w} × ${images[0].h}: ${images[0].error}`);
   const larger = images.find((m) => m.w * m.h > best.w * best.h);
   return Object.assign(i, { width: best.w, height: best.h, alpha: true, sizes: images.length, ...(larger && { larger: `${larger.w} × ${larger.h} (${larger.stored})` }) });
+}
+
+/** imageInfo for a Canon .cr3 (lib/cr3.js): its largest preview. Throws if none can be read, saying why. */
+async function cr3Info(blob, i) {
+  const { images, orientation, meta } = await (await import('./cr3.js')).cr3Images(blob);
+  const best = images.find((m) => !m.error), lost = images.find((m) => !m.raw && m.error);
+  if (!best) throw new Error(`${i.label}: ${lost ? `its ${lost.w} × ${lost.h} preview: ${lost.error}` : 'it has no preview image in it'}`);
+  const larger = lost && lost.w * lost.h > best.w * best.h;
+  return Object.assign(i, { width: best.w, height: best.h, orientation, meta, pages: images.length, raw: true, ...(larger && { larger: `${lost.w} × ${lost.h}` }) });
 }
 
 /** imageInfo for a DDS texture (lib/dds.js): its first image. Throws for a pixel format it can't read, saying which. */
@@ -1056,10 +1074,10 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
   if (info.linear || (info.format === 'psd' && info.depth === 32)) notes.push(`${info.linear ? 'floating point' : '32-bit'} (linear light): made sRGB, clipped to 0-1`);
   if (info.pages > 1 && !info.frame) notes.push(`${info.pages >= 1000 ? '1000 or more' : info.pages} pages: only the first is kept (-f picks another)`);
   if (info.images > 1 && !info.frame) notes.push(`${info.kind === 'array' ? 'an array' : `a ${info.kind}`} of ${info.images} images: only the first is kept (-f picks another)`);
-  if (info.raw) notes.push('a camera raw file: only its preview image (the first in the file) is read');
+  if (info.raw) notes.push(`a camera raw file: only its preview image (the ${info.format === 'cr3' ? 'largest' : 'first'} in the file) is read`);
   if (info.sizes > 1 && !info.frame) notes.push(out.id === 'ico' ? `made again from the largest of its ${info.sizes} sizes${info.larger ? ' that can be read' : ''}` : `${info.sizes} icon sizes: only one is kept (-f picks one)`);
   if (info.larger && !info.frame) notes.push(`its ${info.larger} image can't be read: the next largest is used`);
-  if (info.orientation > 1) notes.push(`turned upright from its ${info.format === 'tif' ? 'Orientation tag' : 'EXIF orientation'}`);
+  if (info.orientation > 1) notes.push(`turned upright from its ${info.format === 'tif' || info.format === 'cr3' ? 'Orientation tag' : 'EXIF orientation'}`);
   if (info.script) notes.push("its scripts don't run");
   if (info.external) notes.push('files it links to are left out');
   if (info.depth > 8) notes.push(`${info.depth}-bit: written as 8-bit`);

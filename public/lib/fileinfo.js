@@ -56,10 +56,10 @@ const NAMES = {
   wasm: 'WebAssembly module', mp3: 'MP3 audio', ogg: 'Ogg data', flac: 'FLAC audio', wav: 'WAVE audio', aiff: 'AIFF audio', au: 'Sun / NeXT .au audio',
   mp4: 'ISO media (MP4)', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
   zlib: 'zlib compressed data', squashfs: 'squashfs filesystem', appimage: 'AppImage', uu: 'uuencoded text', hex: 'hex dump', svg: 'SVG image', svgz: 'SVG image, gzip-compressed',
-  ora: 'OpenRaster image', kra: 'Krita image', psd: 'Photoshop image',
+  ora: 'OpenRaster image', kra: 'Krita image', psd: 'Photoshop image', cr3: 'Canon raw image (CR3)',
 };
 const COMPRESSED = { gz: 'gzip', xz: 'xz', zst: 'zstd', bz2: 'bzip2', lz4: 'lz4', lz: 'lzip', lzo: 'lzop', pbzx: 'pbzx' };
-const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd', 'icns', 'dds']);
+const IMAGES = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd', 'icns', 'dds', 'cr3']);
 
 async function byType(file, b, type, found) {
   const [inner, outer] = type.split('.');
@@ -288,7 +288,6 @@ function isoMedia(b) {
   if (brand === 'qt  ') return 'QuickTime video';
   if (brand === 'M4A ' || brand === 'M4B ') return `MPEG-4 audio (${brand === 'M4B ' ? 'audiobook' : 'AAC'})`;
   if (brand.startsWith('3g')) return '3GPP video';
-  if (brand === 'crx ') return 'Canon raw image (CR3)';
   return `MP4 video (${brand.trim()})`;
 }
 

@@ -178,7 +178,8 @@ below are what was built, and so are TIFF pages and ICO / CUR
 `kind` is 'pages' or 'icons', each item its own size, never combined. So are
 ORA and PSD layers ([../done/2026-12-28-layers.md](../done/2026-12-28-layers.md)):
 `kind` is 'layers'. So is .icns
-([../done/2026-12-30-icns.md](../done/2026-12-30-icns.md)). A DDS texture's faces, layers
+([../done/2026-12-30-icns.md](../done/2026-12-30-icns.md)). A Canon .cr3's previews
+are 'pages' ([../done/2027-01-01-cr3.md](../done/2027-01-01-cr3.md)). A DDS texture's faces, layers
 or slices are `kind` 'images' ([../done/2026-12-30-dds.md](../done/2026-12-30-dds.md)). The rest of the list
 (multi-image PNM, KRA layers, XCF) is still to do.
 

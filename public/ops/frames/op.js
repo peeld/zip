@@ -3,7 +3,7 @@
 // extracted all, and shown as a contact sheet. Each frame is the whole picture
 // at that moment, combined with the frames before it as a browser plays it;
 // --raw gives each frame as stored instead (its own rectangle, often just the
-// part that changed). Also the pages of a TIFF (alias `pages`) and the images
+// part that changed). Also the pages of a TIFF (alias `pages`), the previews in a Canon .cr3 and the images
 // of an ICO / CUR / ICNS, each its own size; the faces, layers or slices of a DDS texture; and the layers of an OpenRaster or Photoshop file
 // (alias `layers`): its merged image first, then each layer alone on the
 // image's canvas (--raw: as stored), groups as folders.
