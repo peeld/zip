@@ -33,9 +33,28 @@ each command does, deploy, test dependencies).
 1. **Tests.** Fixtures are built (or hand-built by the spec) in
    `test/run_tests.py`; browser-side checks are `check(ok, message)` in
    `test/zip-test.js`; files the browser writes are uploaded back and
-   checked with Python / Pillow / system tools in `run_tests.py`. Run
-   `python3 test/run_tests.py` (headless Firefox, a few minutes); the result
-   line is `N passed, 0 failed, M skipped`.
+   checked with Python / Pillow / system tools in `run_tests.py`.
+   **Run only the tests for what changed**, by area: `python3 test/run_tests.py
+   viewer`, or a command's name (`crop`), or several (`--list` shows them;
+   they're in `test/areas.json`). Most take under 10 seconds. Say which areas
+   ran, and that the full suite didn't.
+   **Adding tests**, so that they run with their area:
+   - Library and UI checks: in that area's `if (wants('<area>')) { … }` block in
+     `test/zip-test.js`. A block must work on its own: don't use variables or
+     files made by another area's block.
+   - A command's checks: in the ops loop, under `if (op.id === '<id>')`. They
+     run with the area that lists the command.
+   - Sound: `test/audio-test.js`, which has a page of its own.
+   - Fixtures: a `make_*_fixtures` function called from `make_fixtures`. Area
+     runs remake their saved copy when that code changes.
+   - Files the browser uploads: a `verify_*` function, listed beside its area
+     at the end of `main()`.
+   - A new area: a line in `test/areas.json`, `"<area>": {"ops": ["<id>"]}`
+     (`[]` if it has no command; `"group"` is optional), then a `wants` block.
+     Every op must be in one area.
+   **Run the full suite only when asked**: `python3 test/run_tests.py`
+   (headless Firefox, several minutes); the result line is
+   `N passed, 0 failed, M skipped`.
 2. **Docs.** Write a `docs/done/<date>-<topic>.md` (what, how, tests, not done);
    update the line in `docs/todo/TODO.md` and the plan in `docs/todo/*.md`;
    add the reference notes to `docs/ref/`; keep the README's command and

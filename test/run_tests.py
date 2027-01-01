@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Run the lib/, core/ and op tests in headless Firefox.
 
-    python3 test/run_tests.py
+    python3 test/run_tests.py                 everything
+    python3 test/run_tests.py viewer          one area (test/areas.json), or several
+    python3 test/run_tests.py crop archives   a command's area, or a group of them
+    python3 test/run_tests.py --list          the areas
 
 Generates fixture zips with Info-ZIP `zip` and Python's zipfile, serves the repo
 on localhost, loads test/zip-test.html in headless Firefox, then verifies the
@@ -133,21 +136,27 @@ def make_fixtures(work: Path) -> dict:
     make_wasm(work)
     has_brotli = make_brotli_fixtures(work, png)
     zlibs = make_zlib_fixtures(work, text, png)
-    xzs = make_xz_fixtures(work, src, text, png)
-    zstds = make_zstd_fixtures(work, src, text, png)
-    lz4s = make_lz4_fixtures(work, src, text, png)
-    lzips = make_lzip_fixtures(work, src, text, png)
-    lzops = make_lzop_fixtures(work, src, text, png)
-    compresses = make_compress_fixtures(work, src, text, png)
-    xars = make_xar_fixtures(work, src)
-    cabs = make_cab_fixtures(work, src)
-    lhas = make_lha_fixtures(work)
-    bzip2s = make_bzip2_fixtures(work, src, text, png)
-    inflates = make_inflate_fixtures(work, text)
-    sevenzips = make_7z_fixtures(work, src)
-    isos = make_iso_fixtures(work, src)
-    sqfs = make_squashfs_fixtures(work)
-    images = make_image_fixtures(work)
+    # Each of these writes files of its own, so they run side by side: the slowest first.
+    with concurrent.futures.ProcessPoolExecutor(4) as pool:
+        lhas = pool.submit(make_lha_fixtures, work)
+        xzs = pool.submit(make_xz_fixtures, work, src, text, png)
+        cabs = pool.submit(make_cab_fixtures, work, src)
+        inflates = pool.submit(make_inflate_fixtures, work, text)
+        zstds = pool.submit(make_zstd_fixtures, work, src, text, png)
+        sevenzips = pool.submit(make_7z_fixtures, work, src)
+        compresses = pool.submit(make_compress_fixtures, work, src, text, png)
+        lz4s = pool.submit(make_lz4_fixtures, work, src, text, png)
+        lzips = pool.submit(make_lzip_fixtures, work, src, text, png)
+        lzops = pool.submit(make_lzop_fixtures, work, src, text, png)
+        xars = pool.submit(make_xar_fixtures, work, src)
+        bzip2s = pool.submit(make_bzip2_fixtures, work, src, text, png)
+        isos = pool.submit(make_iso_fixtures, work, src)
+        sqfs = pool.submit(make_squashfs_fixtures, work)
+        images = pool.submit(make_image_fixtures, work)
+    lhas, xzs, cabs, inflates, zstds, sevenzips, compresses, lz4s, \
+        lzips, lzops, xars, bzip2s, isos, sqfs, images = (f.result() for f in (
+            lhas, xzs, cabs, inflates, zstds, sevenzips, compresses, lz4s,
+            lzips, lzops, xars, bzip2s, isos, sqfs, images))
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
                                                     "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "cabs": cabs, "lhas": lhas, "compresses": compresses, "squashfs": sqfs,
@@ -4673,14 +4682,69 @@ def run_firefox(url, until=None, seconds=None):
         shutil.rmtree(profile, ignore_errors=True)
 
 
+AREAS = json.loads((ROOT / "test" / "areas.json").read_text())
+
+
+def pick_areas(words: list) -> list:
+    """The areas the words on the command line name: an area, a command in it, or a group. None given: None, for everything."""
+    groups = {a["group"] for a in AREAS.values() if "group" in a}
+    if "--list" in words:
+        for name, a in AREAS.items():
+            print(f"{name:<11} {a.get('group', ''):<12} {' '.join(a['ops'])}".rstrip())
+        sys.exit()
+    picked = []
+    for w in words:
+        found = [n for n, a in AREAS.items() if n == w] or [n for n, a in AREAS.items() if a.get("group") == w or w in a["ops"]]
+        if not found:
+            sys.exit(f"no test area '{w}'. Areas: {', '.join(AREAS)}. Groups: {', '.join(sorted(groups))}. A command's name works too.")
+        picked += [n for n in found if n not in picked]
+    return picked or None
+
+
+def cached_fixtures(work: Path) -> None:
+    """The fixtures for a run of some areas: a copy of the ones made last time, unless the code or the tools that make them
+    have changed. They're made in full, as one area's tests read another's files. A full run always makes new ones."""
+    code = Path(__file__).read_text().split("\ndef run_firefox(")[0]
+    code = re.sub(r"\ndef verify_.*?(?=\n(?:def|class|[A-Z_]+ =) )", "", code, flags=re.S)  # these make nothing
+    tools = "zip 7zz 7z 7za xz zstd bzip2 lzip lzop cpio ar dpkg-deb pigz git genisoimage mkisofs mkzftree mksquashfs".split()
+    modules = []
+    for m in ("PIL", "brotli", "lz4"):
+        try:
+            modules.append(f"{m} {getattr(__import__(m), '__version__', '')}")
+        except ImportError:
+            pass
+    wasm = (ROOT / "tools" / "wasm2js.py").read_text()
+    key = hashlib.sha256(repr((code, wasm, sys.version, [shutil.which(t) for t in tools], modules)).encode()).hexdigest()[:16]
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "zipmedia-tests"
+    kept = cache / key
+    if not kept.is_dir():
+        cache.mkdir(parents=True, exist_ok=True)
+        new = Path(tempfile.mkdtemp(prefix="new-", dir=cache))
+        try:
+            make_fixtures(new)
+            make_audio_fixtures(new)
+            for old in cache.glob("[0-9a-f]" * 16):
+                shutil.rmtree(old, ignore_errors=True)
+            new.rename(kept)
+        except OSError:
+            if not kept.is_dir():  # else another run got there first
+                raise
+        finally:
+            shutil.rmtree(new, ignore_errors=True)
+    subprocess.run(["cp", "-a", f"{kept}/.", str(work)], check=True)  # shutil.copytree refuses the named pipes
+
+
 def main():
+    areas = pick_areas(sys.argv[1:])
+    wants = lambda *names: areas is None or any(n in areas for n in names)
     if not shutil.which("firefox"):
         sys.exit("firefox not found")
-    only_audio = sys.argv[1:] == ["audio"]  # a quicker loop: just the sound tests
     work = Path(tempfile.mkdtemp(prefix="zipmedia-test-"))
-    if not only_audio:
+    if areas is None:
         make_fixtures(work)
-    make_audio_fixtures(work)
+        make_audio_fixtures(work)
+    elif areas != ["lazy"]:
+        cached_fixtures(work)
     done, audio_done = threading.Event(), threading.Event()
     audio_result = {}
     browser_result = {}
@@ -4749,64 +4813,64 @@ def main():
 
     base = f"http://127.0.0.1:{server.server_port}"
     try:
-        # The sound tests have a page and a Firefox of their own, at the same time as the rest.
-        pages = [("audio-test.html", audio_done)] + ([] if only_audio else [("zip-test.html", done)])
+        # The sound tests have a page and a Firefox of their own, at the same time as the rest
+        # (which mounts the audio op, as it does every other).
+        pages = [("audio-test.html", audio_done)] if wants("audio") else []
+        in_page = [a for a in areas or [] if a != "lazy"]
+        if areas is None or in_page:
+            pages.append(("zip-test.html" + (f"?only={','.join(in_page)}" if in_page else ""), done))
         with concurrent.futures.ThreadPoolExecutor() as pool:
             for job in [pool.submit(run_firefox, f"{base}/test/{page}", until=event) for page, event in pages]:
                 job.result()
-        if only_audio:
-            results = list(audio_result.get("log", []))
-            verify_audio(work, results)
-            return report(work, results)
-        # Lazy loading: the bare page loads no op code; #unzip loads only unzip.
-        requested.clear()
-        run_firefox(f"{base}/public/index.html", seconds=8)
-        bare = list(requested)
-        requested.clear()
-        run_firefox(f"{base}/public/index.html#unzip", seconds=8)
-        hashed = list(requested)
+        bare, hashed = [], []
+        if wants("lazy"):
+            # Lazy loading: the bare page loads no op code; #unzip loads only unzip.
+            requested.clear()
+            run_firefox(f"{base}/public/index.html", seconds=8)
+            bare = list(requested)
+            requested.clear()
+            run_firefox(f"{base}/public/index.html#unzip", seconds=8)
+            hashed = list(requested)
     finally:
         server.shutdown()
-    lazy = [
-        ("/public/ops/registry.js" in bare, "page loads ops/registry.js"),
-        (not any(p.startswith("/public/ops/") and p.endswith("/op.js") for p in bare),
-         "bare page loads no op code until a command is run"),
-        ("/public/ops/unzip/op.js" in hashed, "#unzip runs the unzip op"),
-        ("/public/ops/zip/op.js" not in hashed, "#unzip does not load the zip op"),
-        (not any(p.startswith("/public/net/") for p in bare + hashed), "the page loads no network frame until a URL is typed"),
-        (bool(fetched) and all(r["origin"] == "null" for r in fetched),
-         f"URL: the network frame is sandboxed (Origin: null on {len(fetched)} requests)"),
-        (bool(fetched) and not any(r["referer"] or r["cookie"] for r in fetched), "URL: no Referer or Cookie sent with a fetch"),
-    ]
+    page_checks = []
+    if wants("lazy"):
+        page_checks += [
+            ("/public/ops/registry.js" in bare, "page loads ops/registry.js"),
+            (not any(p.startswith("/public/ops/") and p.endswith("/op.js") for p in bare),
+             "bare page loads no op code until a command is run"),
+            ("/public/ops/unzip/op.js" in hashed, "#unzip runs the unzip op"),
+            ("/public/ops/zip/op.js" not in hashed, "#unzip does not load the zip op"),
+            (not any(p.startswith("/public/net/") for p in bare + hashed), "the page loads no network frame until a URL is typed"),
+        ]
+    if wants("url"):
+        page_checks += [
+            (bool(fetched) and all(r["origin"] == "null" for r in fetched),
+             f"URL: the network frame is sandboxed (Origin: null on {len(fetched)} requests)"),
+            (bool(fetched) and not any(r["referer"] or r["cookie"] for r in fetched), "URL: no Referer or Cookie sent with a fetch"),
+        ]
 
     results = list(browser_result.get("log", [])) + list(audio_result.get("log", []))
-    results += [f"{'PASS' if ok else 'FAIL'} {msg}" for ok, msg in lazy]
-    for name in ("written.zip", "stored.zip", "many.zip"):
-        p = work / name
-        if p.exists():
-            verify_written(p, name, results)
-        else:
-            results.append(f"FAIL {name} was not uploaded")
+    results += [f"{'PASS' if ok else 'FAIL'} {msg}" for ok, msg in page_checks]
+    if wants("zip"):
+        for name in ("written.zip", "stored.zip", "many.zip"):
+            p = work / name
+            if p.exists():
+                verify_written(p, name, results)
+            else:
+                results.append(f"FAIL {name} was not uploaded")
 
-    verify_gzip(work, results)
-    verify_tar(work, results)
-    verify_ar(work, results)
-    verify_cpio(work, results)
-    verify_sums(work, results)
-    verify_textenc(work, results)
-    verify_brotli(work, results)
-    verify_zlib(work, results)
-    verify_lz4(work, results)
-    verify_images(work, results)
-    verify_frames(work, results)
-    verify_animated(work, results)
-    verify_sheets(work, results)
-    verify_crops(work, results)
-    verify_pdfs(work, results)
-    verify_pages(work, results)
-    verify_layers(work, results)
-    verify_convert_layers(work, results)
-    verify_audio(work, results)
+    # What the browser wrote, checked here: the area that uploads it, and its checks.
+    for area, *verifies in (
+        ("gzip", verify_gzip), ("tar", verify_tar), ("ar", verify_ar), ("cpio", verify_cpio), ("hash", verify_sums),
+        ("textenc", verify_textenc), ("brotli", verify_brotli), ("zlib", verify_zlib), ("lz4", verify_lz4),
+        ("images", verify_images, verify_frames, verify_animated, verify_sheets, verify_crops, verify_pdfs, verify_pages,
+         verify_layers, verify_convert_layers),
+        ("audio", verify_audio),
+    ):
+        if wants(area):
+            for verify in verifies:
+                verify(work, results)
     report(work, results)
 
 

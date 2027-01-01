@@ -107,8 +107,14 @@ decoders' workers start from `blob:` URLs, which inherit it (see
 ## Test
 
 ```
-python3 test/run_tests.py
+python3 test/run_tests.py            # everything, a few minutes
+python3 test/run_tests.py viewer     # one area; also a command (crop), a group (archives), or several
+python3 test/run_tests.py --list     # the areas (test/areas.json)
 ```
+
+The files the tests read are made afresh for a full run. A run of some areas
+keeps them in `~/.cache/zipmedia-tests` (about 180 MB) until the code or tools
+that make them change; it's safe to delete.
 
 Use a recent Pillow. 12.3 passes; 9.0.1 (Ubuntu 22.04's) gives 8 false failures in
 the GIF, TIFF and PSD tests. A virtual environment with `pillow`, `brotli` and `lz4`

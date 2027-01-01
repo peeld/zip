@@ -25,9 +25,9 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.dds`, `pdf`, `audio` and the 
 - The last full test run, with `unlha` in: 2301 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
   Now and then a `cli-zc*.zip: no password / a wrong one` check fails by chance: 1 wrong ZipCrypto password in 256
   gets past its check byte, and 7-Zip salts those zips afresh each run. Run it again. Use a Python with a recent Pillow; see the README, "Test".
-- A quicker loop than the full run (about 3.5 minutes): run one block of `test/zip-test.js` on its own page, with
-  the fixtures `run_tests.py` makes for it. `node --check` a copy of the test file first: a syntax error there only
-  shows up as a run that times out with no results. `lib/` runs in Node on real files, except what needs a canvas.
+- A quicker loop than the full run (a few minutes): `python3 test/run_tests.py <area or command>`, see the README.
+  `node --check` a copy of the test file first: a syntax error there only shows up as a run that times out with no results.
+  `lib/` runs in Node on real files, except what needs a canvas.
 - The suite sets `setOffloadThreshold(0)`, so every decode goes through a worker. A test must not reset it: later checks count worker jobs.
 - For a format with no spec, another open source reader is the best check, and its own test files are good samples:
   `unlha` was compared with lhasa on 233 of them ([../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)).

@@ -54,6 +54,12 @@ const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 const fx2 = async (n) => (await fetch(`/fixtures/${n}`)).blob();
 
+// zip-test.html?only=viewer,tar runs just those areas (test/areas.json; run_tests.py sets it).
+const ONLY = new URLSearchParams(location.search).get('only')?.split(',');
+const wants = (area) => !ONLY || ONLY.includes(area);
+const AREAS = await (await fetch('/test/areas.json')).json();
+const areaOf = (op) => Object.keys(AREAS).find((a) => AREAS[a].ops.includes(op));
+
 async function post(path, body) {
   await fetch(path, { method: 'POST', body });
 }
@@ -75,45 +81,47 @@ async function readerTests(url, label, sample) {
 async function run() {
   const manifest = await (await fetch('/fixtures/manifest.json')).json();
 
-  // 1. Read zips made by Info-ZIP and Python.
-  for (const z of manifest.zips) await readerTests(`/fixtures/${z.file}`, z.file, z);
+  if (wants('zip')) {
+    // 1. Read zips made by Info-ZIP and Python.
+    for (const z of manifest.zips) await readerTests(`/fixtures/${z.file}`, z.file, z);
 
-  // 2. Corrupt data must be detected.
-  {
-    const zip = await (await fetch('/fixtures/corrupt.zip')).blob();
-    const [e] = await readZip(zip);
-    let threw = false;
-    try { await entryBlob(zip, e); } catch { threw = true; }
-    check(threw, 'corrupt.zip: CRC/inflate error detected');
-  }
-  {
-    let threw = false;
-    try { await readZip(new Blob(['not a zip at all'])); } catch { threw = true; }
-    check(threw, 'non-zip input rejected');
-  }
-  {
-    // bzip2 / LZMA / xz / zstd entries (the method zips in manifest.zips): unsupported methods are named,
-    // corrupt data errors, and peek stops early.
-    const msg = async (p) => { try { await p; return ''; } catch (e) { return e.message; } };
-    const ppmd = await fx2('ppmd.zip');
-    check(await msg(entryBlob(ppmd, (await readZip(ppmd))[0])) === 'a.txt: unsupported compression method 98 (PPMd)',
-      'zip: unsupported method named (PPMd)');
-    const cb = await fx2('corrupt-bzip2.zip');
-    check((await msg(entryBlob(cb, (await readZip(cb))[0]))) !== '', 'zip: corrupt bzip2 entry detected');
-    const methods = [];
-    for (const z of manifest.zips.filter((x) => /^(python-(bzip2|lzma)|cli-|hand-)/.test(x.file))) {
-      const zip = await fx2(z.file);
-      const e = (await readZip(zip)).find((x) => x.name === 'hello.txt');
-      const head = await peekEntry(zip, e, 11);
-      methods.push(e.method);
-      check(new TextDecoder().decode(head) === 'hello world', `${z.file}: peek at a method ${e.method} entry`);
+    // 2. Corrupt data must be detected.
+    {
+      const zip = await (await fetch('/fixtures/corrupt.zip')).blob();
+      const [e] = await readZip(zip);
+      let threw = false;
+      try { await entryBlob(zip, e); } catch { threw = true; }
+      check(threw, 'corrupt.zip: CRC/inflate error detected');
     }
-    check([12, 14, 95].every((m) => methods.includes(m)), `zip: method zips cover bzip2, LZMA and xz (${[...new Set(methods)]})`);
-    if (manifest.inflates.some((x) => x.deflate64)) check(methods.includes(9), 'zip: the 7-Zip command line wrote a Deflate64 (9) zip');
+    {
+      let threw = false;
+      try { await readZip(new Blob(['not a zip at all'])); } catch { threw = true; }
+      check(threw, 'non-zip input rejected');
+    }
+    {
+      // bzip2 / LZMA / xz / zstd entries (the method zips in manifest.zips): unsupported methods are named,
+      // corrupt data errors, and peek stops early.
+      const msg = async (p) => { try { await p; return ''; } catch (e) { return e.message; } };
+      const ppmd = await fx2('ppmd.zip');
+      check(await msg(entryBlob(ppmd, (await readZip(ppmd))[0])) === 'a.txt: unsupported compression method 98 (PPMd)',
+        'zip: unsupported method named (PPMd)');
+      const cb = await fx2('corrupt-bzip2.zip');
+      check((await msg(entryBlob(cb, (await readZip(cb))[0]))) !== '', 'zip: corrupt bzip2 entry detected');
+      const methods = [];
+      for (const z of manifest.zips.filter((x) => /^(python-(bzip2|lzma)|cli-|hand-)/.test(x.file))) {
+        const zip = await fx2(z.file);
+        const e = (await readZip(zip)).find((x) => x.name === 'hello.txt');
+        const head = await peekEntry(zip, e, 11);
+        methods.push(e.method);
+        check(new TextDecoder().decode(head) === 'hello world', `${z.file}: peek at a method ${e.method} entry`);
+      }
+      check([12, 14, 95].every((m) => methods.includes(m)), `zip: method zips cover bzip2, LZMA and xz (${[...new Set(methods)]})`);
+      if (manifest.inflates.some((x) => x.deflate64)) check(methods.includes(9), 'zip: the 7-Zip command line wrote a Deflate64 (9) zip');
+    }
   }
 
   // 2b. Encrypted zips (lib/zipcrypt.js): ZipCrypto and WinZip AES, password "secret".
-  {
+  if (wants('zip')) {
     const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
     const unhex = (h) => Uint8Array.from(h.match(/../g), (x) => parseInt(x, 16));
     const te = new TextEncoder();
@@ -187,40 +195,42 @@ async function run() {
     }
   }
 
-  // 3. Write a zip from the source files; Python verifies it.
-  const items = [];
-  for (const name of manifest.sources) {
-    const blob = await (await fetch(`/fixtures/src/${name}`)).blob();
-    items.push({ name, file: new File([blob], name.split('/').pop(), { lastModified: Date.UTC(2024, 4, 6, 12, 30, 10) }) });
-  }
-  const out = await createZip(items, { compress: true });
-  await post('/upload/written.zip', out);
-  // Round trip through our own reader too.
-  const back = await readZip(out);
-  check(back.length === items.length, `round trip: ${back.length} entries`);
-  for (const it of items) {
-    const e = back.find((x) => x.name === it.name);
-    check(e && same(await bytes(await entryBlob(out, e)), await bytes(it.file)), `round trip: ${it.name}`);
-  }
-  const stored = await createZip(items, { compress: false });
-  await post('/upload/stored.zip', stored);
+  if (wants('zip')) {
+    // 3. Write a zip from the source files; Python verifies it.
+    const items = [];
+    for (const name of manifest.sources) {
+      const blob = await (await fetch(`/fixtures/src/${name}`)).blob();
+      items.push({ name, file: new File([blob], name.split('/').pop(), { lastModified: Date.UTC(2024, 4, 6, 12, 30, 10) }) });
+    }
+    const out = await createZip(items, { compress: true });
+    await post('/upload/written.zip', out);
+    // Round trip through our own reader too.
+    const back = await readZip(out);
+    check(back.length === items.length, `round trip: ${back.length} entries`);
+    for (const it of items) {
+      const e = back.find((x) => x.name === it.name);
+      check(e && same(await bytes(await entryBlob(out, e)), await bytes(it.file)), `round trip: ${it.name}`);
+    }
+    const stored = await createZip(items, { compress: false });
+    await post('/upload/stored.zip', stored);
 
-  // 4. >65535 entries forces the ZIP64 end-of-central-directory path.
-  const many = [];
-  for (let i = 0; i < 70000; i++) many.push({ name: `m/${i}.txt`, file: new Blob([`entry ${i}\n`]) });
-  const manyZip = await createZip(many);
-  await post('/upload/many.zip', manyZip);
-  const manyBack = await readZip(manyZip);
-  check(manyBack.length === 70000, `zip64 write+read: ${manyBack.length} entries`);
-  const e = manyBack[69999];
-  check(new TextDecoder().decode(await bytes(await entryBlob(manyZip, e))) === 'entry 69999\n', 'zip64: last entry content');
+    // 4. >65535 entries forces the ZIP64 end-of-central-directory path.
+    const many = [];
+    for (let i = 0; i < 70000; i++) many.push({ name: `m/${i}.txt`, file: new Blob([`entry ${i}\n`]) });
+    const manyZip = await createZip(many);
+    await post('/upload/many.zip', manyZip);
+    const manyBack = await readZip(manyZip);
+    check(manyBack.length === 70000, `zip64 write+read: ${manyBack.length} entries`);
+    const e = manyBack[69999];
+    check(new TextDecoder().decode(await bytes(await entryBlob(manyZip, e))) === 'entry 69999\n', 'zip64: last entry content');
 
-  // 5. Path sanitising.
-  check(JSON.stringify(safePath('../../etc/passwd')) === '["etc","passwd"]', 'safePath strips ..');
-  check(JSON.stringify(safePath('a\\b/./c:d')) === '["a","b","c_d"]', 'safePath backslash, ., bad chars');
+    // 5. Path sanitising.
+    check(JSON.stringify(safePath('../../etc/passwd')) === '["etc","passwd"]', 'safePath strips ..');
+    check(JSON.stringify(safePath('a\\b/./c:d')) === '["a","b","c_d"]', 'safePath backslash, ., bad chars');
+  }
 
   // 6. Viewer: peek at the first bytes of an entry and show them as text or hex.
-  {
+  if (wants('viewer')) {
     const zip = await (await fetch('/fixtures/python.zip')).blob();
     const entries = await readZip(zip);
     const get = (n) => entries.find((x) => x.name === n);
@@ -268,7 +278,7 @@ async function run() {
   }
 
   // 6b. gzip / gunzip.
-  {
+  if (wants('gzip')) {
     const fx = async (n) => (await fetch(`/fixtures/${n}`)).blob();
     const src = async (n) => bytes(await (await fetch(`/fixtures/src/${n}`)).blob());
     const unz = async (blob) => bytes(await new Response(gunzip(blob)).blob());
@@ -336,7 +346,7 @@ async function run() {
   }
 
   // 6i. brotli / unbrotli: the browser's native codec (Firefox 153+). .br fixtures from Python's brotli module.
-  {
+  if (wants('brotli')) {
     const unb = async (blob) => bytes(await streamToBlob(unbrotli(blob.stream())));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     if (!canUnbrotli()) {
@@ -370,7 +380,7 @@ async function run() {
   }
 
   // 6i2. zlib / unzlib (lib/zlib.js): Python's zlib, pigz -z and git made the fixtures; what we write is checked by verify_zlib.
-  {
+  if (wants('zlib')) {
     const unz = async (blob, opts) => bytes(await streamToBlob(unzlib(blob, opts)));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     const a = adler32();
@@ -415,7 +425,7 @@ async function run() {
   }
 
   // 6j. xz / lzma (lib/xz.js, lib/lzma.js): Python's lzma (liblzma) and the xz tool made the fixtures.
-  {
+  if (wants('xz')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -490,7 +500,8 @@ async function run() {
   }
 
   // 6k. zstd (lib/zstd.js): the zstd tool made the fixtures (none without it).
-  if (!manifest.zstds.length) skip('zstd: the zstd tool is not installed, no fixtures');
+  if (!wants('zstd')) { /* not asked for */ }
+  else if (!manifest.zstds.length) skip('zstd: the zstd tool is not installed, no fixtures');
   else {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
@@ -568,7 +579,8 @@ async function run() {
   }
 
   // 6l. lz4 (lib/lz4.js): the Python lz4 module made the fixtures (none without it); what we write is checked by verify_lz4.
-  if (!manifest.lz4s.length) skip('lz4: fixtures need the Python lz4 module (pip install lz4)');
+  if (!wants('lz4')) { /* not asked for */ }
+  else if (!manifest.lz4s.length) skip('lz4: fixtures need the Python lz4 module (pip install lz4)');
   else {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
@@ -667,7 +679,7 @@ async function run() {
   }
 
   // 6l3. Unix compress (lib/compress.js): made by compress_z in run_tests.py, where gzip (and 7-Zip) read them back.
-  {
+  if (wants('uncompress')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     for (const x of manifest.compresses) {
@@ -714,7 +726,7 @@ async function run() {
   }
 
   // 6l4. lzop (lib/lzop.js): a real file, ones built by lzop_file in run_tests.py, and lzop's own when it's installed.
-  {
+  if (wants('lzop')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     if (!manifest.lzops.some((x) => x.file.startsWith('tool-'))) skip('lzop: the lzop tool is not installed (only the hand-built fixtures)');
@@ -772,7 +784,7 @@ async function run() {
   }
 
   // 6l5. xar (lib/xar.js) and pbzx (lib/pbzx.js): real files, and ones built by xar_file / pbzx_file in run_tests.py.
-  {
+  if (wants('xar')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     for (const x of manifest.xars) {
@@ -856,7 +868,7 @@ async function run() {
   }
 
   // 6l6. cab (lib/cab.js, lib/lzx.js): built by cab_file and LzxPacker in run_tests.py, which 7-Zip and cabextract read back.
-  {
+  if (wants('cab')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     for (const x of manifest.cabs) {
@@ -921,7 +933,7 @@ async function run() {
   }
 
   // 6l7. LHA (lib/lha.js): built by lha_entry and LhaPacker in run_tests.py, which 7-Zip and lhasa read back.
-  {
+  if (wants('lha')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     for (const x of manifest.lhas) {
@@ -979,7 +991,7 @@ async function run() {
   }
 
   // 6l2. lzip (lib/lzip.js): members built by hand with Python's lzma, and by the lzip tool when it's installed.
-  {
+  if (wants('lzip')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     if (!manifest.lzips.some((x) => x.file.startsWith('tool-'))) skip('lzip: the lzip tool is not installed (only the hand-built fixtures)');
@@ -1039,7 +1051,8 @@ async function run() {
   }
 
   // 6m. bzip2 (lib/bzip2.js): the bzip2 tool made the fixtures (none without it).
-  if (!manifest.bzip2s.length) skip('bzip2: the bzip2 tool is not installed, no fixtures');
+  if (!wants('bzip2')) { /* not asked for */ }
+  else if (!manifest.bzip2s.length) skip('bzip2: the bzip2 tool is not installed, no fixtures');
   else {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
@@ -1098,7 +1111,7 @@ async function run() {
   }
 
   // 6m2. Deflate / Deflate64 (lib/inflate.js): raw streams from zlib and (Deflate64) the 7-Zip command line.
-  {
+  if (wants('inflate')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     for (const x of manifest.inflates) {
@@ -1131,7 +1144,7 @@ async function run() {
   }
 
   // 6l. 7z (lib/7z.js): libarchive, hand-built coder chains and (if installed) the 7-Zip command line.
-  {
+  if (wants('7z')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     if (!manifest.sevenzips.some((x) => x.file.startsWith('cli'))) skip('7z: no 7-Zip command line (7zz / 7z / 7za), only libarchive and hand-built fixtures');
@@ -1186,7 +1199,8 @@ async function run() {
   }
 
   // 6n2. squashfs (lib/squashfs.js): mksquashfs images of one tree, every compressor; a type 2 AppImage; damaged copies.
-  if (!manifest.squashfs.images) skip('squashfs: mksquashfs (squashfs-tools) is not installed, no fixtures');
+  if (!wants('squashfs')) { /* not asked for */ }
+  else if (!manifest.squashfs.images) skip('squashfs: mksquashfs (squashfs-tools) is not installed, no fixtures');
   else {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
@@ -1253,7 +1267,7 @@ async function run() {
   }
 
   // 6n. ISO 9660 (lib/iso.js): genisoimage (Rock Ridge, Joliet, plain, El Torito + UDF), mkzftree (zisofs), and by hand.
-  {
+  if (wants('iso')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     if (!manifest.isos.some((x) => x.file === 'rr.iso')) skip('iso: no genisoimage / mkisofs, only the hand-built image');
@@ -1301,7 +1315,7 @@ async function run() {
   }
 
   // 6c. base64 / unbase64, checked byte for byte against Python's output.
-  {
+  if (wants('base64')) {
     const fx = fx2;
     const run = async (s) => bytes(await streamToBlob(s));
     const fail = async (s) => { try { await run(s); return ''; } catch (e) { return e.message; } };
@@ -1354,7 +1368,7 @@ async function run() {
   }
 
   // 6e. uuencode / uudecode, checked byte for byte against binascii.b2a_uu (GNU-style "`" for zero).
-  {
+  if (wants('uuencode')) {
     const run = async (s) => bytes(await streamToBlob(s));
     const fail = async (p) => { try { await p; return ''; } catch (e) { return e.message; } };
     const rnd = await bytes(await fx2('src/random.bin'));
@@ -1402,7 +1416,7 @@ async function run() {
   }
 
   // 6f. hex / unhex, against the real xxd, hexdump -C and od.
-  {
+  if (wants('hex')) {
     const run = async (s) => bytes(await streamToBlob(s));
     const fail = async (p) => { try { await p; return ''; } catch (e) { return e.message; } };
     const txt = (t) => new Blob([t]).stream();
@@ -1466,7 +1480,7 @@ async function run() {
   }
 
   // 6g. Text encodings (lib/textenc.js), against GNU basenc and Python.
-  {
+  if (wants('textenc')) {
     const run = async (s) => bytes(await streamToBlob(s));
     const fail = async (p) => { try { await p; return ''; } catch (e) { return e.message; } };
     const txt = (t) => new Blob([t]).stream();
@@ -1550,7 +1564,7 @@ async function run() {
   }
 
   // 6d. tar / untar: read what Python's tarfile and GNU tar wrote, write tars Python checks (verify_tar).
-  {
+  if (wants('tar')) {
     const src = async (n) => bytes(await fx2(`src/${n}`));
     const read = async (s) => bytes(await streamToBlob(s));
     const fail = async (p) => { try { await p; return ''; } catch (e) { return e.message; } };
@@ -1661,7 +1675,7 @@ async function run() {
   }
 
   // 6e. ar / unar: GNU ar, BSD-style and dpkg-deb fixtures; written ar / .deb checked by verify_ar.
-  {
+  if (wants('ar')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const fail = async (p) => { try { await p; return ''; } catch (e) { return e.message; } };
     let deb = null;
@@ -1733,7 +1747,7 @@ async function run() {
   }
 
   // 6f. cpio / uncpio: GNU cpio in newc/crc/odc/bin, links, end-to-end archives; written ones checked by verify_cpio.
-  {
+  if (wants('cpio')) {
     const src = async (n) => bytes(await fx2(`src/${n}`));
     const read = async (s) => bytes(await streamToBlob(s));
     const fail = async (p) => { try { await p; return ''; } catch (e) { return e.message; } };
@@ -1864,7 +1878,7 @@ async function run() {
   }
 
   // 6h. Hashes and checksum lists (reference values from hashlib / zlib, lists from coreutils).
-  {
+  if (wants('hash')) {
     const H = manifest.hashes;
     const ids = ALGOS.map((a) => a.id);
     const rnd = await bytes(await fx2('src/random.bin'));
@@ -1952,7 +1966,7 @@ async function run() {
   }
 
   // 6i. Images: header info, and conversions in a worker (checked with Pillow by run_tests.py).
-  if (manifest.images) {
+  if (wants('images') && manifest.images) {
     const img = (n) => fx2(`img/${n}`);
     const info = async (n) => imageInfo(await img(n));
     const fmt = (i) => `${i.format} ${i.width}x${i.height}${i.alpha ? ' alpha' : ''}${i.animated ? ' anim' : ''} d${i.depth} o${i.orientation} [${i.meta}]`;
@@ -2148,68 +2162,10 @@ async function run() {
       }
     }
     check(offloadStats.jobs - jobs === conversions.length, `convert: the conversions ran in a worker (${offloadStats.jobs - jobs} jobs)`);
-
-    // The viewer's Image mode.
-    const v = viewer();
-    document.body.append(v.el);
-    const showImg = async (name, blob, opts = { blob }) => v.show(name, new Uint8Array(await blob.slice(0, 1000).arrayBuffer()), blob.size, opts);
-    const btn = (label) => [...v.el.querySelectorAll('button')].find((b) => b.textContent === label);
-    await showImg('opaque.png', await img('opaque.png'));
-    check(v.mode === 'image' && v.image.naturalWidth === 64 && v.image.src.startsWith('blob:') && v.el.textContent.includes('PNG, 64 × 48')
-      && !btn('Image').hidden, `viewer: a PNG opens as an image (${v.mode}, ${v.el.textContent.slice(0, 80)})`);
-    btn('Hex').click();
-    check(v.mode === 'hex' && v.image.hidden && v.content.startsWith('00000000  89 50 4e 47'), 'viewer: Hex shows the bytes of an image');
-    btn('Image').click();
-    check(v.mode === 'image' && !v.image.hidden, 'viewer: back to Image');
-    const first = v.image.src;
-    await showImg('alpha.qoi', await img('alpha.qoi'));
-    check(v.mode === 'image' && v.image.naturalWidth === 40 && v.el.textContent.includes('QOI, 40 × 24') && first !== v.image.src,
-      `viewer: a QOI is converted to show it (${v.el.textContent.slice(0, 80)})`);
-    await showImg('scan.tif', await img('tif-lzw.tif'));
-    check(v.mode === 'image' && v.image.naturalWidth === 64 && v.el.textContent.includes('TIFF, 64 × 48'),
-      `viewer: a TIFF is converted to show it (${v.el.textContent.slice(0, 80)})`);
-    await showImg('layers.ora', await img('layers.ora'));
-    check(v.mode === 'image' && v.image.naturalWidth === 40 && v.el.textContent.includes('OpenRaster, 40 × 24'),
-      `viewer: an OpenRaster file shows its merged image (${v.el.textContent.slice(0, 80)})`);
-    await showImg('poster.psd', await img('psd-rgb.psd'));
-    check(v.mode === 'image' && v.image.naturalWidth === 64 && v.el.textContent.includes('Photoshop, 64 × 48'),
-      `viewer: a Photoshop file shows its merged image (${v.el.textContent.slice(0, 80)})`);
-    await showImg('icons.ico', await img('icons.ico'));
-    check(v.mode === 'image' && v.image.classList.contains('tiny'), 'viewer: a 48 x 48 icon is shown bigger');
-    const svg = new Blob(['<?xml version="1.0"?>\n<!-- c -->\n<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">'
-      + '<script>parent.svgRan = 1</script><image href="/fixtures/img/opaque.png" width="5" height="5"/><rect width="20" height="10" fill="red"/></svg>']);
-    await showImg('pic.svg', svg);
-    check(v.mode === 'image' && v.image.naturalWidth === 20 && !v.image.classList.contains('tiny') && !window.svgRan
-      && !v.el.querySelector('svg, script, iframe, object, embed') && !btn('Text').disabled,
-      `viewer: an SVG is shown through <img> only, its script never runs (${v.mode}, ${v.image.naturalWidth})`);
-    btn('Text').click();
-    check(v.mode === 'text' && v.content.includes('<script>'), 'viewer: an SVG can still be read as text');
-    // A PNG signature and IHDR, then junk.
-    const sigIhdr = new Uint8Array(await (await img('opaque.png')).slice(0, 33).arrayBuffer());
-    await showImg('broken.png', new Blob([sigIhdr, new Uint8Array(200).fill(7)]));
-    check(v.mode === 'hex' && btn('Image').hidden && v.el.textContent.includes("can't show the image"),
-      `viewer: an image that won't decode stays in hex and says so (${v.el.textContent.slice(0, 90)})`);
-    await showImg('opaque.png', await img('opaque.png'), {});
-    check(v.mode === 'hex' && btn('Image').hidden, 'viewer: no blob, no preview');
-    let calls = 0;
-    await v.show('big.png', new Uint8Array(await (await img('opaque.png')).slice(0, 1000).arrayBuffer()), 100 << 20,
-      { blob: async () => { calls++; return img('opaque.png'); } });
-    check(v.mode === 'hex' && calls === 0 && v.el.textContent.includes('too big to preview'), 'viewer: a huge image isn\'t read');
-    await v.show('later.png', new Uint8Array(await (await img('opaque.png')).slice(0, 1000).arrayBuffer()), 2000,
-      { blob: async () => { calls++; return img('opaque.png'); } });
-    check(calls === 1 && v.mode === 'image', 'viewer: the whole file is read through blob() only for an image');
-    const slow = v.show('slow.png', new Uint8Array(await (await img('opaque.png')).slice(0, 1000).arrayBuffer()), 2000,
-      { blob: async () => { await new Promise((r) => setTimeout(r, 200)); return img('opaque.png'); } });
-    v.show('notes.txt', new TextEncoder().encode('hello'), 5, { blob: new Blob(['hello']) });
-    await slow;
-    check(v.mode === 'text' && v.image.hidden && v.el.textContent.includes('notes.txt'), 'viewer: a slow image load doesn\'t replace the next file');
-    v.close();
-    check(!v.image.getAttribute('src'), 'viewer: close drops the image');
-    v.el.remove();
   }
 
   // 6i, frames. Frames of animations (lib/frames.js): drawn here, checked against Pillow's by run_tests.py.
-  if (manifest.images) {
+  if (wants('images') && manifest.images) {
     const { readFrames, framePngs, duration, loopText, MAX_FRAMES } = await import('../public/lib/frames.js');
     const img = (n) => fx2(`img/${n}`);
     const desc = (a) => `${a.label} ${a.width}x${a.height} ${a.frames.length}f ${duration(a)}ms ${loopText(a) || '-'}`;
@@ -2620,7 +2576,71 @@ async function run() {
       && at('frames.webp', [0, 449, 450, 899, 900, 5000]) === '0,4,0,4,4,4' && at('opaque.png', [0, 500]) === '0,0'
       && playedDelay({ delay: 0 }) === 100 && playedDelay({ delay: 10 }) === 100 && playedDelay({ delay: 20 }) === 20,
       `frameAt: delays as browsers play them, the loop count kept (${at('frames.gif', [0, 99, 100, 150, 249, 250, 450, 519, 520, 1040])} | ${at('interlaced.gif', [0, 119, 120, 359, 360, 5000])} | ${at('frames.webp', [0, 449, 450, 899, 900, 5000])})`);
+  }
 
+  // 6i, viewer. The viewer's Image mode and its frame stepper.
+  if (wants('viewer') && manifest.images) {
+    const img = (n) => fx2(`img/${n}`);
+    // The viewer's Image mode.
+    const v = viewer();
+    document.body.append(v.el);
+    const showImg = async (name, blob, opts = { blob }) => v.show(name, new Uint8Array(await blob.slice(0, 1000).arrayBuffer()), blob.size, opts);
+    const btn = (label) => [...v.el.querySelectorAll('button')].find((b) => b.textContent === label);
+    await showImg('opaque.png', await img('opaque.png'));
+    check(v.mode === 'image' && v.image.naturalWidth === 64 && v.image.src.startsWith('blob:') && v.el.textContent.includes('PNG, 64 × 48')
+      && !btn('Image').hidden, `viewer: a PNG opens as an image (${v.mode}, ${v.el.textContent.slice(0, 80)})`);
+    btn('Hex').click();
+    check(v.mode === 'hex' && v.image.hidden && v.content.startsWith('00000000  89 50 4e 47'), 'viewer: Hex shows the bytes of an image');
+    btn('Image').click();
+    check(v.mode === 'image' && !v.image.hidden, 'viewer: back to Image');
+    const first = v.image.src;
+    await showImg('alpha.qoi', await img('alpha.qoi'));
+    check(v.mode === 'image' && v.image.naturalWidth === 40 && v.el.textContent.includes('QOI, 40 × 24') && first !== v.image.src,
+      `viewer: a QOI is converted to show it (${v.el.textContent.slice(0, 80)})`);
+    await showImg('scan.tif', await img('tif-lzw.tif'));
+    check(v.mode === 'image' && v.image.naturalWidth === 64 && v.el.textContent.includes('TIFF, 64 × 48'),
+      `viewer: a TIFF is converted to show it (${v.el.textContent.slice(0, 80)})`);
+    await showImg('layers.ora', await img('layers.ora'));
+    check(v.mode === 'image' && v.image.naturalWidth === 40 && v.el.textContent.includes('OpenRaster, 40 × 24'),
+      `viewer: an OpenRaster file shows its merged image (${v.el.textContent.slice(0, 80)})`);
+    await showImg('poster.psd', await img('psd-rgb.psd'));
+    check(v.mode === 'image' && v.image.naturalWidth === 64 && v.el.textContent.includes('Photoshop, 64 × 48'),
+      `viewer: a Photoshop file shows its merged image (${v.el.textContent.slice(0, 80)})`);
+    await showImg('icons.ico', await img('icons.ico'));
+    check(v.mode === 'image' && v.image.classList.contains('tiny'), 'viewer: a 48 x 48 icon is shown bigger');
+    const svg = new Blob(['<?xml version="1.0"?>\n<!-- c -->\n<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">'
+      + '<script>parent.svgRan = 1</script><image href="/fixtures/img/opaque.png" width="5" height="5"/><rect width="20" height="10" fill="red"/></svg>']);
+    await showImg('pic.svg', svg);
+    check(v.mode === 'image' && v.image.naturalWidth === 20 && !v.image.classList.contains('tiny') && !window.svgRan
+      && !v.el.querySelector('svg, script, iframe, object, embed') && !btn('Text').disabled,
+      `viewer: an SVG is shown through <img> only, its script never runs (${v.mode}, ${v.image.naturalWidth})`);
+    btn('Text').click();
+    check(v.mode === 'text' && v.content.includes('<script>'), 'viewer: an SVG can still be read as text');
+    // A PNG signature and IHDR, then junk.
+    const sigIhdr = new Uint8Array(await (await img('opaque.png')).slice(0, 33).arrayBuffer());
+    await showImg('broken.png', new Blob([sigIhdr, new Uint8Array(200).fill(7)]));
+    check(v.mode === 'hex' && btn('Image').hidden && v.el.textContent.includes("can't show the image"),
+      `viewer: an image that won't decode stays in hex and says so (${v.el.textContent.slice(0, 90)})`);
+    await showImg('opaque.png', await img('opaque.png'), {});
+    check(v.mode === 'hex' && btn('Image').hidden, 'viewer: no blob, no preview');
+    let calls = 0;
+    await v.show('big.png', new Uint8Array(await (await img('opaque.png')).slice(0, 1000).arrayBuffer()), 100 << 20,
+      { blob: async () => { calls++; return img('opaque.png'); } });
+    check(v.mode === 'hex' && calls === 0 && v.el.textContent.includes('too big to preview'), 'viewer: a huge image isn\'t read');
+    await v.show('later.png', new Uint8Array(await (await img('opaque.png')).slice(0, 1000).arrayBuffer()), 2000,
+      { blob: async () => { calls++; return img('opaque.png'); } });
+    check(calls === 1 && v.mode === 'image', 'viewer: the whole file is read through blob() only for an image');
+    const slow = v.show('slow.png', new Uint8Array(await (await img('opaque.png')).slice(0, 1000).arrayBuffer()), 2000,
+      { blob: async () => { await new Promise((r) => setTimeout(r, 200)); return img('opaque.png'); } });
+    v.show('notes.txt', new TextEncoder().encode('hello'), 5, { blob: new Blob(['hello']) });
+    await slow;
+    check(v.mode === 'text' && v.image.hidden && v.el.textContent.includes('notes.txt'), 'viewer: a slow image load doesn\'t replace the next file');
+    v.close();
+    check(!v.image.getAttribute('src'), 'viewer: close drops the image');
+    v.el.remove();
+
+    const { readFrames, framePngs } = await import('../public/lib/frames.js');
+    const wait = async (cond) => { for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 50)); return cond(); };
     // The viewer's frame stepper: pause, step both ways (wrapping round), play again.
     const fv = viewer();
     document.body.append(fv.el);
@@ -2647,7 +2667,7 @@ async function run() {
     const k2 = fv.frames.index;
     check(k1 === (k + 1) % 5 && k2 === (k + 4) % 5, `viewer: ▶ and ◀ step one frame, wrapping round (${k} → ${k1} → ${k2})`);
     for (let i = 0; i < 5 && fv.frames.index !== 2; i++) { fbtn('▶').click(); await settled(); }
-    const want = await bytes(await framePngs(anims['frames.gif']).png(2));
+    const want = await bytes(await framePngs(await readFrames(await img('frames.gif'))).png(2));
     check(frow().textContent.endsWith('frame 3 / 5 · 0 ms, played as 100') && same(await shownBytes(), want),
       `viewer: a paused frame is the frame drawn by lib/frames.js, its delay as played (${frow().textContent})`);
     fbtn('Hex').click();
@@ -2669,7 +2689,7 @@ async function run() {
   }
 
   // 7a. Routing dropped files to an op.
-  {
+  if (wants('files')) {
     const f = (name, type = '') => ({ path: name, file: new File(['x'], name, { type }) });
     const zipF = f('a.ZIP'), jpg = f('p.jpg', 'image/jpeg');
     check(acceptsFiles({ accept: '.zip' }, [zipF]) && !acceptsFiles({ accept: '.zip' }, [jpg]), 'acceptsFiles: extension, case-insensitive');
@@ -2758,7 +2778,7 @@ async function run() {
   }
 
   // 7b. open: the op that reads a file (openerFor), and file: what it is (lib/fileinfo.js).
-  {
+  if (wants('files')) {
     const f = (name, type = '') => ({ path: name, file: new File(['x'], name, { type }) });
     const opener = (name, type) => openerFor(OPS, [f(name)], type === undefined ? [] : [type])?.id ?? null;
     check(opener('a.zip') === 'unzip' && opener('a.dat', 'tar.gz') === 'untar' && opener('a.gz', 'gz') === 'gunzip'
@@ -2870,6 +2890,8 @@ async function run() {
     check(/^[a-z0-9-]+$/.test(op.id) && !ids.has(op.id) && op.title && op.description && GROUPS[op.group],
       `registry entry ${op.id} is valid`);
     ids.add(op.id);
+    check(areaOf(op.id), `op ${op.id} is in an area (test/areas.json)`);
+    if (!wants(areaOf(op.id))) continue;
     try {
       const mod = await import(`../public/ops/${op.id}/op.js`);
       const root = document.createElement('div');
@@ -3883,6 +3905,7 @@ async function wasmTests() {
 
 async function workerTests() {
   // The rest of the suite ran with setOffloadThreshold(0): every JS decode went through a worker.
+  if (ONLY) await streamToBlob(offload('unxz', await fx2('text.xz'))); // nothing ran before this
   check(offloadStats.jobs > 0 && offloadStats.workers > 0 && !offloadStats.broken(),
     `offload: the suite's decoders ran in workers (${offloadStats.jobs} jobs, ${offloadStats.workers} workers, ${offloadStats.local} on the page)`);
   const r = await cspCheck();
@@ -4907,13 +4930,13 @@ async function urlTests() {
 
 setOffloadThreshold(0);
 // A stage fails (instead of hanging the runner, which gives up after 180 s in all) if it takes too long.
-const stage = (fn, name, ms = 30000) => () => Promise.race([fn(), new Promise((_, no) => setTimeout(() => no(new Error(`${name} timed out`)), ms))]);
+const stage = (area, fn, name, ms = 30000) => () => wants(area) && Promise.race([fn(), new Promise((_, no) => setTimeout(() => no(new Error(`${name} timed out`)), ms))]);
 run()
-  .then(stage(optionsTests, 'optionsTests'))
-  .then(stage(async () => storeTests(), 'storeTests'))
-  .then(stage(shellTests, 'shellTests'))
-  .then(stage(urlTests, 'urlTests'))
-  .then(stage(wasmTests, 'wasmTests'))
-  .then(stage(workerTests, 'workerTests'))
+  .then(stage('shell', optionsTests, 'optionsTests'))
+  .then(stage('shell', async () => storeTests(), 'storeTests'))
+  .then(stage('shell', shellTests, 'shellTests'))
+  .then(stage('url', urlTests, 'urlTests'))
+  .then(stage('csp', wasmTests, 'wasmTests'))
+  .then(stage('csp', workerTests, 'workerTests'))
   .catch((e) => { failed++; log.push(`FAIL exception: ${e && e.stack || e}`); })
   .finally(() => post('/result', JSON.stringify({ failed, log })));

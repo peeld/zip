@@ -224,8 +224,9 @@ Rules:
    (`gzip`, `input: {}`) only gets files while it's the running command. `pickOp` tests in
    `test/zip-test.js` pin down the current routing.
 
-3. Run `python3 test/run_tests.py`. It loads and mounts every registered op
-   and fails if any of them throws.
+3. Put the op in an area in `test/areas.json` and run
+   `python3 test/run_tests.py <op id>`. It mounts that area's ops and fails if
+   any of them throws. A full run (no arguments) mounts every op.
 
 ## The op contract
 
