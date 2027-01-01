@@ -240,7 +240,7 @@ export const OPS = [
   // Like convert, takes sound only while it's the running command: a dropped song still goes to zip.
   { id: 'audio', group: 'audio', title: 'Play, inspect and convert sound', description: 'Play a sound file, see what each channel holds, and write it as WAV, FLAC, MP3 or AIFF: merged to mono, split into channels, or without the empty ones.',
     input: { accept: '.wav,.wave,.bwf,.rf64,.aif,.aiff,.aifc,.au,.snd,.flac,.mp3,.mp2,.aac,.m4a,.m4b,.mp4,.m4v,.mov,.ogg,.oga,.opus,audio/*',
-      sniff: ['wav', 'aiff', 'au', 'flac', 'mp3', 'ogg', 'mp4'] },
+      sniff: ['wav', 'aiff', 'au', 'flac', 'mp3', 'ogg', 'mp4', 'mov'] },
     options: [
       { name: 'to', positional: true, type: 'choice', default: 'wav', help: 'the format to write', values: [['wav', 'WAV'], ['flac', 'FLAC'], ['mp3', 'MP3'], ['aiff', 'AIFF']], aliases: { aif: 'aiff', wave: 'wav' } },
       { name: 'channels', short: 'c', type: 'choice', default: 'keep', remember: false, help: 'keep: as they are; mono: merged into one; split: a mono file for each',

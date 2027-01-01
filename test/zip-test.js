@@ -2774,6 +2774,63 @@ async function run() {
   }
 
   // 6i, viewer. The viewer's Image mode and its frame stepper.
+  // Video in the viewer (core/player.js watch). VP9 and Opus are built into Firefox; H.264 depends on the system.
+  if (wants('video')) {
+    const clip = async (n) => (await fetch(`/test/video/${n}`)).blob();
+    const head = async (b) => new Uint8Array(await b.slice(0, 1000).arrayBuffer());
+    for (const [n, ext, text] of [['vp9.webm', 'webm', 'WebM video'], ['vp9.mkv', 'mkv', 'Matroska video (.mkv)'], ['h264.mp4', 'mp4', 'MP4 video (isom)'], ['turned.mov', 'mov', 'QuickTime video']]) {
+      const file = new File([await clip(n)], 'x');
+      const d = await describeFile(file);
+      check(sniffType(await head(file))?.ext === ext && d.text.startsWith(text), `video: ${n} is known by its content (${sniffType(await head(file))?.ext}, ${d.text})`);
+    }
+    const heic = new TextEncoder().encode('\0\0\0\x18ftypheic\0\0\0\0mif1heic');
+    check(sniffType(heic)?.ext === 'heic' && (await describeFile(new File([heic], 'x'))).text === 'HEIC image', 'sniffType: HEIC isn\'t taken for an MP4');
+    const v = viewer();
+    document.body.append(v.el);
+    const show = async (name, blob, { as = name, total = blob.size, source = blob } = {}) => v.show(as, await head(blob), total, { blob: source });
+    const p = v.sound;
+    const note = () => v.el.querySelector('.row').textContent;
+    await show('vp9.webm', await clip('vp9.webm'));
+    check(!p.el.hidden && !p.video.hidden && p.audio.hidden && p.video.paused && p.video.src.startsWith('blob:') && note().includes('WebM, 160 × 120, 1.0'),
+      `viewer: a WebM plays, when asked (${note()}, ${p.message})`);
+    check(v.mode === 'hex' && v.content.startsWith('00000000  1a 45 df a3'), 'viewer: a video\'s bytes are under it');
+    const first = p.video.src;
+    await show('silent.mp4', await clip('silent.mp4'));
+    check(!p.video.hidden && p.video.src !== first && note().includes('MP4, 160 × 120, 1.0') && !p.message, `viewer: an MP4 with no sound (${note()})`);
+    await show('vp9.mkv', await clip('vp9.mkv'));
+    check(note().includes('Matroska') && (p.video.videoWidth === 160 || p.message.startsWith("can't play it")), `viewer: a Matroska file plays, or says it can't (${note()}, ${p.message})`);
+    await show('mpeg4.mp4', await clip('mpeg4.mp4'));
+    check(p.video.hidden && !p.audio.hidden && p.message.startsWith('only sound') && !note().includes('×'), `viewer: a picture with no decoder leaves the sound, and says so (${note()}, ${p.message})`);
+    await show('h264.mp4', await clip('h264.mp4'));
+    if (p.video.videoWidth) {
+      check(note().includes('MP4, 160 × 120'), `viewer: H.264 (${note()})`);
+      await show('turned.mov', await clip('turned.mov'));
+      check(note().includes('QuickTime, 120 × 160'), `viewer: a turned .mov (${note()})`);
+    } else skip('video: this system has no H.264 decoder');
+    await show('cut.webm', (await clip('vp9.webm')).slice(0, 60));
+    check(p.video.hidden && p.message.startsWith("can't play it") && !note().includes('×'), `viewer: a broken video says so (${p.message})`);
+    let calls = 0;
+    const webm = await clip('vp9.webm');
+    const source = async () => { calls++; return webm; };
+    await show('big.webm', webm, { total: 100 << 20, source });
+    check(calls === 0 && p.el.hidden && note().includes('too big to play here'), `viewer: a huge video in an archive isn't unpacked (${note()})`);
+    await show('big.webm', webm, { total: 100 << 20 });
+    check(!p.video.hidden && p.video.videoWidth === 160, 'viewer: a huge video that\'s a file already plays');
+    await show('in-zip.webm', webm, { source });
+    check(calls === 1 && p.video.videoWidth === 160, 'viewer: a small one is unpacked and plays');
+    const start = await head(webm);
+    const slow = v.show('slow.webm', start, webm.size, { blob: webm });
+    await v.show('a.txt', new TextEncoder().encode('hello'), 5, { blob: new Blob(['hello']) });
+    await slow;
+    check(p.el.hidden && !p.video.hasAttribute('src') && v.content === 'hello' && !note().includes('WebM'), 'viewer: the next file takes the video away');
+    const m4a = await (await fetch('/test/audio/ref.m4a')).blob();
+    await show('m4a', m4a, { as: 'noname' });
+    check(p.video.hidden && !p.audio.hidden && note().includes('AAC'), `viewer: an .m4a is sound, whatever its name (${note()})`);
+    await v.show('x.heic', heic, heic.length, { blob: new Blob([heic]) });
+    check(p.el.hidden, 'viewer: a HEIC gets no player');
+    v.el.remove();
+  }
+
   if (wants('viewer') && manifest.images) {
     const img = (n) => fx2(`img/${n}`);
     // The viewer's Image mode.

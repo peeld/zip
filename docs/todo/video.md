@@ -1,13 +1,13 @@
 # Video
 
-What the app could do with video files, in order. Nothing here is built yet.
+What the app could do with video files, in order. Step 1 is done; step 2 is next.
 
 ## Now
 - `file` names the container (MP4, QuickTime, 3GPP, WebM, Matroska, AVI, Ogg Theora), from the first 4 KB.
   It doesn't say the codec, size or length.
 - `audio` takes .mp4, .m4v and .mov: it plays and converts their sound, and says "the video is left out".
 - `zip` stores videos without deflating them again.
-- The viewer shows a video as hex.
+- The viewer plays a video, and gives its size and length.
 
 ## Rules
 - As everywhere: nothing uploaded, `connect-src 'none'` stays, and a format's module loads only when needed.
@@ -19,14 +19,9 @@ What the app could do with video files, in order. Nothing here is built yet.
 
 ## Steps
 
-### 1. Preview in the viewer
-- [ ] `core/player.js` makes a `<video controls>` as well as an `<audio>`. Nothing plays until it's asked to.
-- [ ] `core/viewer.js`: `listen()` skips an .mp4 unless its name is a sound's. Send videos to the player instead.
-- [ ] `lib/magic.js` knows only `mp4`: add WebM / Matroska. Tell .mov from .mp4 by the brand, as `lib/fileinfo.js` does.
-- [ ] The 64 MB limit (`PREVIEW_BYTES`) is for entries that have to be unpacked first. A source that is already
-  a Blob can be played from where it is, so it needs no limit.
-- [ ] A file with sound but a picture the browser can't decode plays as sound only, with no error. Notice it
-  (`videoWidth` is 0) and say so.
+### 1. Preview in the viewer: done
+See [../done/2027-01-01-video-preview.md](../done/2027-01-01-video-preview.md). Left over:
+- [ ] A stored video in a zip (ours stores them) could be played from a slice of the zip, with no 64 MB limit.
 
 ### 2. `video`: a summary
 ```
@@ -67,7 +62,7 @@ Resize, a smaller file, MP4 to WebM, GIF to MP4. WebCodecs (`VideoDecoder` / `Vi
 - Small clips made once with ffmpeg go in `test/video/`, with a README: H.264 + AAC, VP9 + Opus in WebM, a rotated one,
   a fragmented one, one with `moov` at the end, one with no sound. Keep each to a few KB.
 - `videoInfo` against `ffprobe`. Files from step 4: the copied samples are the same bytes, and ffmpeg decodes them with no errors.
-- A new `video` area in `test/areas.json`.
+- The `video` area in `test/areas.json` has the viewer's checks; the rest go there too.
 - H.264 in Firefox depends on the system's codecs: skip, don't fail, where there are none. VP9 and AV1 don't.
 - By hand: Chrome and Safari, an iPhone .mov (HEVC, turned), a file over 4 GB.
 

@@ -4,6 +4,8 @@
 
 const ascii = (s) => Array.from(s, (c) => c.charCodeAt(0));
 
+const EBML = [0x1a, 0x45, 0xdf, 0xa3];
+
 // [ext, mime, offset, bytes]
 const TYPES = [
   ['png', 'image/png', 0, [0x89, ...ascii('PNG\r\n\x1a\n')]],
@@ -60,7 +62,12 @@ const TYPES = [
   ['aiff', 'audio/aiff', 8, ascii('AIFC')],
   ['au', 'audio/basic', 0, ascii('.snd')],
   ['cr3', 'image/x-canon-cr3', 4, ascii('ftypcrx ')], // Canon raw
-  ['mp4', 'video/mp4', 4, ascii('ftyp')],
+  ...['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis'].map((m) => ['heic', 'image/heic', 4, ascii(`ftyp${m}`)]),
+  ...['mif1', 'msf1'].map((m) => ['heif', 'image/heif', 4, ascii(`ftyp${m}`)]),
+  ['mov', 'video/quicktime', 4, ascii('ftypqt  ')],
+  ['mp4', 'video/mp4', 4, ascii('ftyp')], // and .m4a, .m4v, .3gp
+  ['webm', 'video/webm', 0, EBML], // checked further below: it says "webm"
+  ['mkv', 'video/x-matroska', 0, EBML], // Matroska, and .mka
 ];
 
 // A BMP: "BM", reserved zeros, then a known DIB header size.
@@ -96,6 +103,7 @@ export function sniffType(b) {
       }
       if (ext === 'aiff' && !ascii('FORM').every((x, i) => b[i] === x)) continue;
       if (ext === 'bmp' && !isBmp(b)) continue;
+      if (ext === 'webm' && !String.fromCharCode(...b.subarray(0, 64)).includes('webm')) continue;
       if (ext === 'Z' && !((b[2] & 0x1f) >= 9 && (b[2] & 0x1f) <= 16)) continue;
       // The first file's method ("-lh5-") and header level are all there is to go by (lib/lha.js isLha).
       if (ext === 'lzh' && !(b.length >= 21 && b[0] && /[\da-z]/.test(String.fromCharCode(b[5])) && b[6] === 0x2d && b[20] <= 3)) continue;

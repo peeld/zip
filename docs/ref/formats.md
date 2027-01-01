@@ -38,8 +38,8 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
     allows `img-src blob:`. What's left is the browser's decoder itself (as for
     PNG / JPEG) and a deliberately heavy SVG hanging the tab. SVG can only be
     rasterised on the page, not in a worker, so cap its output size.
-  - **Sound through `<audio>`** (`core/player.js`), also only from a `blob:` URL
-    (`media-src blob:`). It has no script or links either; what's left is the browser's decoder.
+  - **Sound and video through `<audio>` and `<video>`** (`core/player.js`), also only from a `blob:` URL
+    (`media-src blob:`). They have no script or links either; what's left is the browser's decoder.
   - HTML and PDF have no such mode: they stay text / hex only.
 - **Native browser APIs where they exist** (`CompressionStream`), then a
   light third-party library if one fits (rules: [adding-an-op.md](adding-an-op.md),
@@ -1466,7 +1466,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
 webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), cr3 (`ftypcrx `, before mp4), icns, dds, exr, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, lzh (an LHA method such as `-lh5-` at byte 2, and a header level up to 3), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
-ogg, flac, wav, aiff, au, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
+ogg, flac, wav, aiff, au, heic and heif (by brand), mov (`ftypqt  `), mp4 (any other `ftyp`, .m4a too), webm and mkv (EBML, and whether it says `webm`)); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`, `.pbzx`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress, pbzx) whose first decompressed
 bytes are a tar / cpio header, `lzma` for a legacy .lzma header (see xz above), `uu`

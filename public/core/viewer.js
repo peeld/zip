@@ -6,7 +6,7 @@
 // converted to PNG first (lib/image.js, in a worker for big files).
 // An animated GIF / APNG / WebP plays in the <img>, with a row under it to
 // pause and step through the frames (lib/frames.js draws them).
-// A sound file gets a player (core/player.js) above its bytes.
+// A sound or video file gets a player (core/player.js) above its bytes.
 import { el, button, fmtBytes } from './ui.js';
 import { player } from './player.js';
 
@@ -16,6 +16,8 @@ export const PREVIEW_SVG_BYTES = 8 << 20; // SVG is rasterised on the page: a he
 export const PREVIEW_PIXELS = 100e6;
 const SOUNDS = ['wav', 'aiff', 'au', 'flac', 'mp3', 'ogg'];
 const SOUND_NAME = /\.(wav|wave|aiff?|aifc|au|flac|mp3|mp2|aac|m4a|m4b|ogg|oga|opus)$/i;
+// The browser is told one of two types: Firefox and Chrome turn down others for files they can play.
+const VIDEOS = { mp4: ['MP4', 'video/mp4'], mov: ['QuickTime', 'video/mp4'], webm: ['WebM', 'video/webm'], mkv: ['Matroska', 'video/webm'] };
 const BINARY = 'This looks like binary data';
 const TINY = 48; // raster images up to this size are shown bigger, pixelated
 const FRAME_CACHE_BYTES = 64 << 20; // frames already drawn, kept so stepping back doesn't redraw from the first
@@ -147,11 +149,13 @@ export function viewer() {
     bytes = new Uint8Array();
   }
 
-  /** A player for `source` if it's a sound file, by its first bytes, or its name where they don't say. */
+  /** A player for `source` if it's a sound or video file, by its first bytes, or its name where they don't say. */
   async function listen(id, name, total, source) {
     const { sniffType } = await import('../lib/magic.js');
     const type = sniffType(bytes)?.ext;
-    if (type && type !== 'mp4' ? !SOUNDS.includes(type) : !SOUND_NAME.test(name)) return;
+    const m4a = type === 'mp4' && /^M4[AB] $/.test(String.fromCharCode(...bytes.subarray(8, 12)));
+    if (VIDEOS[type] && !m4a && !SOUND_NAME.test(name)) return watch(id, VIDEOS[type], total, source);
+    if (type && type !== 'mp4' ? !SOUNDS.includes(type) : !m4a && !SOUND_NAME.test(name)) return;
     const say = (msg) => { if (id === shown) note.textContent = ` · ${msg}`; };
     if (total != null && total > PREVIEW_BYTES) return say(`too big to play here (over ${fmtBytes(PREVIEW_BYTES)})`);
     try {
@@ -163,6 +167,23 @@ export function viewer() {
       if (id !== shown) return;
       say(audioText(s.info));
       sound.load(blob, () => s.playable());
+    } catch (e) {
+      say(`can't play it: ${e.message}`);
+    }
+  }
+
+  /** Play a video. One that's a Blob already is read from where it is, so only one to be unpacked has a limit. */
+  async function watch(id, [label, mime], total, source) {
+    const say = (msg) => { if (id === shown) note.textContent = ` · ${msg}`; };
+    const unpack = typeof source === 'function';
+    if (unpack && total > PREVIEW_BYTES) return say(`too big to play here (over ${fmtBytes(PREVIEW_BYTES)}): save it first`);
+    try {
+      if (unpack) say('opening the video…');
+      const blob = unpack ? await source() : source;
+      if (id !== shown) return;
+      say(label);
+      const [v, { timeText }] = await Promise.all([sound.watch(blob, mime), import('../lib/audio.js')]);
+      if (v) say([label, v.width && `${v.width} × ${v.height}`, v.seconds != null && timeText(v.seconds)].filter(Boolean).join(', '));
     } catch (e) {
       say(`can't play it: ${e.message}`);
     }
@@ -225,7 +246,7 @@ export function viewer() {
     get content() { return pre.textContent; },
     /** The <img> of the image preview (src is a blob: URL, or unset). */
     get image() { return img; },
-    /** The sound player (core/player.js): hidden unless it's a sound file. */
+    /** The player (core/player.js): hidden unless it's a sound or video file. */
     get sound() { return sound; },
     /** The frame stepper: { count (0: not an animation), index (the frame shown, from 0; null while playing) }. */
     get frames() { return { count: frames.count, index: frames.index }; },

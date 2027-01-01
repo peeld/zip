@@ -221,15 +221,16 @@ td:first-child { word-break: break-all; width: 100%; }
   background: repeating-conic-gradient(#2a2f2a 0 25%, #1a1e1a 0 50%) 0 0 / 16px 16px; }
 .viewer img.tiny { width: 8rem; image-rendering: pixelated; }
 
-/* The sound player: `audio`, and sound files in the viewer. */
+/* The player: `audio`, and sound and video files in the viewer. */
 .player { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; margin: .5rem 0; }
 .player audio { width: min(100%, 36rem); height: 2.5rem; color-scheme: dark; }
+.player video { max-width: 100%; max-height: 24rem; background: #000; color-scheme: dark; }
 /* The channels: the notes get the room, not the names. */
 .channels td:first-child { width: auto; white-space: nowrap; }
 .channels td { white-space: nowrap; }
 .channels td:last-child { width: 100%; white-space: normal; }
 .channels :is(td, th):last-child { padding-left: 1.5rem; }
-.player[hidden], .player audio[hidden] { display: none; }
+.player[hidden], .player :is(audio, video)[hidden] { display: none; }
 
 /* crop: the preview with the box on it. The box's place is in % of the image, so it
    follows when the page is resized. Handles sit across the border, 20px to hit. */

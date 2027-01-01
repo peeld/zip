@@ -36,7 +36,7 @@ every frame of an animation, down to a box you drag on its preview (`crop 16:9` 
 writes it as WAV, FLAC, MP3 or AIFF: merged to mono (`audio mp3 -c mono`), a file a channel (`-c split`), or
 without the empty channels (`-k active`). Run it first, as with `convert`, or use `open`.
 `frames` (or `layers`) lists the layers of an OpenRaster or Photoshop file,
-even a PSD saved without "Maximize compatibility". In the viewer an animated GIF / APNG / WebP plays,
+even a PSD saved without "Maximize compatibility". The viewer plays sound and video files (what the browser can decode), and in it an animated GIF / APNG / WebP plays,
 with Pause and ◀ / ▶ under it to step through its frames. Commands with
 settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `lz4 -9`, `hash md5 sha1`), or type the
 command and a space to pick them in a popup under the prompt. The usual names
@@ -157,6 +157,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | pdf (images to PDF) | untested | yes | untested |
 | crop | untested | yes | untested |
 | audio | untested | yes | untested |
+| play a video in the viewer | untested | yes | untested |
 | open / file | untested | yes | untested |
 | unxz / unzstd / bunzip2 / unlz4 / lz4 / unlzip / unlzop / uncompress | untested | yes | untested |
 | un7z / uniso / unsquashfs / unxar / uncab / unlha / unrar | untested | yes | untested |

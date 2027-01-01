@@ -54,7 +54,7 @@ const NAMES = {
   '7z': '7-Zip archive', rar: 'RAR archive', zst: 'Zstandard compressed data', lz4: 'LZ4 compressed data', lz: 'lzip compressed data', lzo: 'lzop compressed data', Z: 'Unix compress data (.Z)', pbzx: 'pbzx compressed data (xz chunks, from a macOS package)', xar: 'xar archive', cab: 'Microsoft Cabinet archive (.cab)', lzh: 'LHA archive (.lzh)',
   tar: 'tar archive', rpm: 'RPM package', deb: 'Debian package', a: 'ar archive', cpio: 'cpio archive',
   wasm: 'WebAssembly module', mp3: 'MP3 audio', ogg: 'Ogg data', flac: 'FLAC audio', wav: 'WAVE audio', aiff: 'AIFF audio', au: 'Sun / NeXT .au audio',
-  mp4: 'ISO media (MP4)', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
+  mp4: 'ISO media (MP4)', mov: 'QuickTime video', webm: 'WebM video', mkv: 'Matroska video (.mkv)', heic: 'HEIC image', heif: 'HEIF image', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
   zlib: 'zlib compressed data', squashfs: 'squashfs filesystem', appimage: 'AppImage', uu: 'uuencoded text', hex: 'hex dump', svg: 'SVG image', svgz: 'SVG image, gzip-compressed',
   ora: 'OpenRaster image', kra: 'Krita image', psd: 'Photoshop image', exr: 'OpenEXR image', cr3: 'Canon raw image (CR3)',
 };
@@ -119,7 +119,9 @@ async function byType(file, b, type, found) {
     case 'wasm': return `WebAssembly module, version ${le32(b, 4)}`;
     case 'ogg': return ogg(b);
     case 'wav': return riff(b);
-    case 'mp4': return isoMedia(b);
+    case 'mp4': case 'mov': case 'heic': case 'heif': return isoMedia(b);
+    case 'webm': return 'WebM video';
+    case 'mkv': return 'Matroska video (.mkv)';
     case 'mp3': return 'MP3 audio (ID3 tag)';
     case 'flac': return flac(b);
     case 'aiff': case 'au': {
@@ -290,7 +292,7 @@ function riff(b) {
 /** ISO base media (ftyp): MP4, QuickTime, M4A, HEIF, 3GP, by the major brand. */
 function isoMedia(b) {
   const brand = latin1(b.subarray(8, 12));
-  if (['heic', 'heix', 'hevc', 'heim', 'heis'].includes(brand)) return 'HEIC image';
+  if (['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis'].includes(brand)) return 'HEIC image';
   if (['mif1', 'msf1'].includes(brand)) return 'HEIF image';
   if (brand === 'qt  ') return 'QuickTime video';
   if (brand === 'M4A ' || brand === 'M4B ') return `MPEG-4 audio (${brand === 'M4B ' ? 'audiobook' : 'AAC'})`;
@@ -315,7 +317,6 @@ const SIGNATURES = [
   [ascii('wOFF'), () => 'WOFF font'], [ascii('wOF2'), () => 'WOFF2 font'], [ascii('OTTO'), () => 'OpenType font (CFF)'],
   [[0, 1, 0, 0, 0], () => 'TrueType font'], [ascii('true'), () => 'TrueType font (Mac)'], [ascii('ttcf'), () => 'TrueType font collection'],
   [ascii('MThd'), (b) => `MIDI music, format ${be16(b, 8)}, ${be16(b, 10)} track${be16(b, 10) === 1 ? '' : 's'}`],
-  [[0x1a, 0x45, 0xdf, 0xa3], (b) => (latin1(b.subarray(0, 64)).includes('webm') ? 'WebM video' : 'Matroska video (.mkv)')],
   [ascii('RIFF'), riff],
   [[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1], () => 'Microsoft compound document (old Office .doc / .xls / .ppt, .msi)'],
   [ascii('LZIP'), (b) => `lzip compressed data, version ${b[4]}`], // version 0; magic.js has version 1
