@@ -33,7 +33,8 @@
 //   encrypted          optional: how many entries need a password. A password
 //                      field is shown, and open / peek get { password } as their
 //                      last argument. They throw an error with `password` set
-//                      ('needed' or 'wrong') when it's missing or wrong.
+//                      ('needed' or 'wrong') when it's missing or wrong. When the list
+//                      itself is encrypted, `open(file, { password })` throws one.
 // `sizeLabel` is the word after the total size in the status line ('uncompressed').
 // Registry options reach `open(file, options)`; a change opens the file again.
 // When some entries are images (by name), List / Grid buttons switch the table
@@ -123,9 +124,14 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
       t.status(`Reading ${file.name}…`);
       let r;
       try {
-        r = await openFile(file, { ...opts });
+        r = await openFile(file, { ...opts, ...pwOpts() });
       } catch (e) {
-        if (id === opened) t.status(`${file.name}: ${e.message}`, true);
+        if (id !== opened) return;
+        t.status(`${file.name}: ${e.message}`, true);
+        if (e.password) { // the list itself is encrypted
+          pwRow.hidden = false;
+          askPassword(e, () => openArchive(file));
+        }
         return;
       }
       if (id !== opened) return;

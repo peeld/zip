@@ -1,9 +1,9 @@
 // RAR (.rar, .cbr) reader, versions 4 (RAR 1.5 to 4) and 5, decode only. No DOM.
 // Written from RARLAB's technote for version 5, and the usual descriptions of 4.
 //
-//   readRar(blob)               -> { version, entries, methods, solid, volume, missing, problem }
-//   openRarEntry(blob, a, entry)
-//   rarWalk(blob, a)            -> every entry, in order: for a solid archive
+//   readRar(blob, { password })            -> { version, entries, methods, solid, volume, encrypted, missing, problem }
+//   await openRarEntry(blob, a, entry, { password })
+//   rarWalk(blob, a, { password })         -> every entry, in order: for a solid archive
 //   rarData(blob, job)          -> ReadableStream of some files (lib/tasks.js runs it)
 //
 // Both are a run of blocks, each a header and maybe data: the archive's own, one
@@ -11,11 +11,12 @@
 // are little-endian: of a fixed size in 4, mostly vint (7 bits a byte) in 5.
 // In a solid archive a file's matches reach back into the files before it, so
 // each is part of a chain that has to be decoded from its start.
-// Unpacking is in lib/unrar.js.
+// Unpacking is in lib/unrar.js, and what a password needs in lib/rarcrypt.js.
 import { blobReader, streamReader, toStream } from './source.js';
 import { offload } from './offload.js';
 import { CRC_INIT, crc32Update, crc32Final } from './crc32.js';
 import { corrupt } from './unrar.js';
+import { hasher } from './hash.js';
 
 const MARK = [0x52, 0x61, 0x72, 0x21, 0x1a, 0x07]; // "Rar!", then 0 for version 4, or 1 0
 const cutOff = () => new Error('RAR archive is cut off');
@@ -27,7 +28,41 @@ export const rarVersion = (b) => (startsWith(b, [...MARK, 0]) ? 4 : startsWith(b
 const METHODS = ['stored', 'fastest', 'fast', 'normal', 'good', 'best'];
 const crcOf = (b) => crc32Final(crc32Update(CRC_INIT, b));
 const utf8 = (b) => new TextDecoder().decode(b);
-const LOCKED_LIST = 'the list of files is encrypted: not supported';
+
+/** An error that a password would fix: `password` is 'needed' or 'wrong'. */
+const passwordError = (message, password) => Object.assign(new Error(message), { password });
+const LOCKED_LIST = 'the list of files is encrypted: it needs the password';
+const WRONG_LIST = 'the list of files is encrypted: wrong password';
+
+/**
+ * The keys for `crypt` (a salt, and in version 5 how many rounds), worked out once for each password and salt:
+ * it takes a tenth of a second, and an archive's files mostly share a salt. Throws if it's surely the wrong password.
+ */
+async function keysFor(a, { salt, log2, check }, password, wrong) {
+  const id = `${log2 ?? ''} ${salt.join()} ${password}`;
+  if (!a.keys.has(id)) {
+    const { rar5Keys, rar4Keys } = await import('./rarcrypt.js');
+    a.keys.set(id, a.version === 5 ? await rar5Keys(password, salt, log2) : rar4Keys(password, salt));
+  }
+  const keys = a.keys.get(id);
+  if (check?.some((x, i) => x !== keys.check[i])) throw passwordError(wrong, 'wrong');
+  return keys;
+}
+
+/** The salt and the password check in version 5's fields, from the count of rounds on. An IV too, for a file. */
+function crypt5(f, flags, withIv) {
+  const log2 = f.u8(), salt = f.take(16).slice(), iv = withIv ? f.take(16).slice() : null;
+  let check = null;
+  if (flags & 1) {
+    const b = f.take(12).slice(), h = hasher('sha256');
+    h.update(b.subarray(0, 8));
+    // The check has a check of its own: damaged, it says nothing about the password.
+    if (h.digest().subarray(0, 4).every((x, i) => x === b[8 + i])) check = b.subarray(0, 8);
+  }
+  return { log2, salt, iv, check, mac: !!(flags & 2) };
+}
+const MAX_LOG2 = 24; // RAR's own limit
+const UNKNOWN_CRYPT = "encrypted in a way this doesn't know";
 
 // ---------------------------------------------------------------- headers, version 5
 
@@ -63,8 +98,15 @@ class Fields {
 function skipVint(f) { while (f.u8() & 128); }
 
 /** The next block: { type, flags, f (its fields), extra, offset, packed, next }, or null where the data ends. */
-async function block5(src) {
-  const start = src.pos;
+async function block5(from, a) {
+  const start = from.pos;
+  let src = from;
+  if (a.lock) { // each header has an IV before it, and fills whole blocks
+    const iv = (await from.read(16)).slice();
+    if (!iv.length) return null;
+    if (iv.length < 16) throw cutOff();
+    src = a.sealedHeader(from, { key: a.lock.key, iv }, cutOff);
+  }
   const head = (await src.read(7)).slice();
   if (!head.length) return null;
   if (head.length < 7) throw cutOff();
@@ -82,7 +124,7 @@ async function block5(src) {
   const extraSize = flags & 1 ? f.vint() : 0;
   const packed = flags & 2 ? f.vint() : 0;
   if (extraSize > n - f.p) throw corrupt("a header's extra fields");
-  const offset = start + 4 + all.length;
+  const offset = a.lock ? from.pos : start + 4 + all.length;
   return { type, flags, f, extra: f.b.subarray(n - extraSize), offset, packed, next: offset + packed };
 }
 
@@ -94,11 +136,16 @@ function file5({ flags, f, extra, offset, packed }) {
   const how = f.vint();
   f.vint(); // the system
   let name = utf8(f.take(f.vint()));
-  let link = null, copyOf = null, encrypted = false, blake = null;
+  let link = null, copyOf = null, crypt = null, locked = null, blake = null;
   for (const e = new Fields(extra); e.p < extra.length;) {
     const field = new Fields(e.take(e.vint()));
     switch (field.vint()) {
-      case 1: encrypted = true; break;
+      case 1: {
+        const unknown = field.vint(), how = field.vint();
+        if (!unknown) crypt = crypt5(field, how, true);
+        if (!crypt || crypt.log2 > MAX_LOG2) locked = UNKNOWN_CRYPT;
+        break;
+      }
       case 2: if (field.vint() === 0) blake = field.take(32).slice(); break;
       case 4: field.vint(); name += `;${field.vint()}`; break; // one of several versions of a file
       case 5: {
@@ -113,27 +160,37 @@ function file5({ flags, f, extra, offset, packed }) {
   }
   const version = how & 63;
   return {
-    name, size, dir: !!(kind & 1), link, copyOf, encrypted, offset, packed,
+    name, size, dir: !!(kind & 1), link, copyOf, crypt, offset, packed,
     split: !!(flags & 0x18),
     solid: !!(how & 64),
     method: (how >> 7) & 7,
     window: 0x20000 * 2 ** ((how >> 10) & 15),
     // Version 1 came with RAR 7, for windows over 4 GB.
-    special: version ? 'RAR 7 compression: not supported' : kind & 8 ? "its size isn't recorded: not supported" : null,
+    special: locked ?? (version ? 'RAR 7 compression: not supported' : kind & 8 ? "its size isn't recorded: not supported" : null),
     sum: { crc, blake },
   };
 }
 
 async function list5(src, add, a) {
   for (;;) {
-    const b = await block5(src);
+    let b;
+    try { b = await block5(src, a); } catch (e) { throw a.unproved ? passwordError(WRONG_LIST, 'wrong') : e; }
+    a.unproved = false;
     if (!b) return false;
     if (b.type === 1) {
       const flags = b.f.vint();
       a.solid = !!(flags & 4);
       if (flags & 1) a.volume = { part: flags & 2 ? b.f.vint() + 1 : 1, more: true };
     } else if (b.type === 2) add(file5(b), b.next);
-    else if (b.type === 4) throw new Error(LOCKED_LIST);
+    else if (b.type === 4) {
+      const unknown = b.f.vint(), flags = b.f.vint();
+      const crypt = unknown ? null : crypt5(b.f, flags, false);
+      if (!crypt || crypt.log2 > MAX_LOG2) throw new Error(`the list of files is ${UNKNOWN_CRYPT}`);
+      if (!a.password) throw passwordError(LOCKED_LIST, 'needed');
+      ({ sealedHeader: a.sealedHeader } = await import('./rarcrypt.js'));
+      a.lock = await keysFor(a, crypt, a.password, WRONG_LIST);
+      a.unproved = !crypt.check; // then only the next header's checksum says if the password is right
+    }
     else if (b.type === 5) {
       if (a.volume) a.volume.more = !!(b.f.vint() & 1);
       return true;
@@ -179,15 +236,23 @@ function plainName(b) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1252').decode(b); }
 }
 
-async function list4(src, add, a) {
+async function list4(from, add, a) {
+  let locked = false;
   for (;;) {
-    const start = src.pos;
+    const start = from.pos;
+    let src = from;
+    if (locked) { // each header has a salt before it, and fills whole blocks
+      const salt = (await from.read(8)).slice();
+      if (!salt.length) return false;
+      if (salt.length < 8) throw cutOff();
+      src = a.sealedHeader(from, await keysFor(a, { salt }, a.password), cutOff);
+    }
     const head = (await src.read(7)).slice();
     if (!head.length) return false;
     if (head.length < 7) throw cutOff();
     const h = new Fields(head);
     const want = h.u16(), type = h.u8(), flags = h.u16(), n = h.u16();
-    if (type < 0x72 || type > 0x7b || n < 7) throw corrupt('no header where one should be');
+    if (type < 0x72 || type > 0x7b || n < 7) throw a.unproved ? passwordError(WRONG_LIST, 'wrong') : corrupt('no header where one should be');
     const all = new Uint8Array(n);
     all.set(head);
     const rest = await src.read(n - 7);
@@ -197,14 +262,20 @@ async function list4(src, add, a) {
     const known = type === 0x73 || type === 0x74 || type === 0x7a || type === 0x7b;
     // An old comment inside the archive's or a file's header isn't counted.
     const nested = flags & 2 && type === 0x73 || flags & 8 && type === 0x74;
-    if (known && !nested && (crcOf(all.subarray(2)) & 0xffff) !== want) throw corrupt('a header fails its checksum');
+    if (known && !nested && (crcOf(all.subarray(2)) & 0xffff) !== want) throw a.unproved ? passwordError(WRONG_LIST, 'wrong') : corrupt('a header fails its checksum');
+    a.unproved = false;
+    const data = locked ? from.pos : start + n; // where this block's data starts
     const f = new Fields(all);
     f.p = 7;
     let packed = flags & 0x8000 || type === 0x74 || type === 0x7a ? f.u32() : 0;
     if (type === 0x73) {
       a.solid = !!(flags & 8);
       if (flags & 1) a.volume = { part: flags & 0x100 ? 1 : 0, more: true };
-      if (flags & 0x80) throw new Error(LOCKED_LIST);
+      if (flags & 0x80) {
+        if (!a.password) throw passwordError(LOCKED_LIST, 'needed');
+        ({ sealedHeader: a.sealedHeader } = await import('./rarcrypt.js'));
+        locked = a.unproved = true; // nothing but the next header's checksum says if the password is right
+      }
     } else if (type === 0x74) {
       let size = f.u32();
       const system = f.u8(), crc = f.u32();
@@ -213,22 +284,23 @@ async function list4(src, add, a) {
       if (flags & 0x100) { packed += f.u32() * 2 ** 32; size += f.u32() * 2 ** 32; }
       const raw = f.take(nameSize);
       const dir = (flags & 0xe0) === 0xe0;
-      const offset = start + n;
+      const salt = flags & 0x400 ? f.take(8).slice() : new Uint8Array(0);
+      const offset = data;
       const entry = {
         name: (flags & 0x200 ? wideName(raw) : plainName(raw)).replace(/\\/g, '/'),
-        size, dir, link: null, copyOf: null, encrypted: !!(flags & 4), offset, packed,
+        size, dir, link: null, copyOf: null, crypt: flags & 4 ? { salt } : null, offset, packed,
         split: !!(flags & 3),
         solid: !!(flags & 16),
         method,
         window: 1 << 22, // the header's is what the packer used for this file: a solid archive's chain can need more
-        special: method && !(version === 29 || version === 36) ? `RAR ${version < 20 ? '1.5' : version < 29 ? '2' : `version ${version}`} compression: not supported` : null,
+        special: flags & 4 && version < 29 ? "RAR 2's encryption: not supported" : method && !(version === 29 || version === 36) ? `RAR ${version < 20 ? '1.5' : version < 29 ? '2' : `version ${version}`} compression: not supported` : null,
         sum: { crc, blake: null },
       };
       // Unix keeps a symbolic link's target as its data.
       if (system === 3 && (mode & 0xf000) === 0xa000) {
-        if (!method && !entry.encrypted && !entry.split && packed < 65536 && offset + packed <= a.size) {
-          await src.skip(offset - src.pos);
-          entry.link = plainName(await src.read(packed)) || '?';
+        if (!method && !entry.crypt && !entry.split && packed < 65536 && offset + packed <= a.size) {
+          await from.skip(offset - from.pos);
+          entry.link = plainName(await from.read(packed)) || '?';
         } else entry.link = '?';
       }
       add(entry, offset + packed);
@@ -236,9 +308,9 @@ async function list4(src, add, a) {
       if (a.volume) a.volume.more = !!(flags & 1);
       return true;
     }
-    const next = start + n + packed;
+    const next = data + packed;
     if (next > a.size) return false;
-    await src.skip(next - src.pos);
+    await from.skip(next - from.pos);
   }
 }
 
@@ -247,28 +319,32 @@ async function list4(src, add, a) {
 /**
  * List a RAR Blob:
  *   version  4 or 5
- *   entries  [{ name, size, dir, link, special (why it can't be extracted), data }]
+ *   entries  [{ name, size, dir, link, encrypted, special (why it can't be extracted), data }]
  *   methods  the names of the methods used ('stored', 'normal', …)
  *   solid    files lean on the ones before them
  *   volume   { part (0: not known), more } for one part of a set, or null
+ *   encrypted    how many of the files need a password
+ *   lockedList   the list of files was encrypted too
  *   missing  bytes of the last file past the end of the blob
  *   problem  why the list stops early (a damaged header), or null
- * Throws if nothing can be listed.
+ * Throws if nothing can be listed. When the list is encrypted and `password` is missing or wrong,
+ * the error has `password`: 'needed' or 'wrong'.
  */
-export async function readRar(blob) {
+export async function readRar(blob, { password = '' } = {}) {
   const start = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
   const version = rarVersion(start);
   if (!version) {
     if (startsWith(start, [0x52, 0x45, 0x7e, 0x5e])) throw new Error("made by RAR 1.4 or older: not supported");
     throw new Error(blob.size ? 'not a RAR archive' : 'empty file');
   }
-  const a = { version, entries: [], methods: [], solid: false, volume: null, missing: 0, problem: null, size: blob.size, chains: [] };
+  const a = { version, entries: [], methods: [], solid: false, volume: null, missing: 0, problem: null, size: blob.size, chains: [],
+    encrypted: 0, lockedList: false, password, keys: new Map(), lock: null, unproved: false };
   const methods = new Set(), byName = new Map();
   let chain = null;  // the one a solid file would join: { files, window, total }
   let broken = '';   // why it can't
 
   function add(x, end) {
-    const e = { name: x.name.replace(/^\/+/, '') || 'unnamed', size: x.dir || x.link != null ? 0 : x.size, dir: x.dir, link: x.link, special: null, data: null };
+    const e = { name: x.name.replace(/^\/+/, '') || 'unnamed', size: x.dir || x.link != null ? 0 : x.size, dir: x.dir, link: x.link, encrypted: false, special: null, data: null };
     a.entries.push(e);
     if (end > blob.size) a.missing = end - blob.size;
     if (e.dir || e.link != null) return;
@@ -277,6 +353,7 @@ export async function readRar(blob) {
       const to = byName.get(x.copyOf);
       if (!to) { e.special = `a copy of ${x.copyOf}, which isn't here`; return; }
       e.size = to.size;
+      e.encrypted = to.encrypted;
       e.special = to.special;
       e.data = to.data;
       return;
@@ -284,11 +361,12 @@ export async function readRar(blob) {
     byName.set(x.name, e);
     if (x.method > 5) x.special ??= `method ${x.method}: not supported`;
     else if (!x.special) methods.add(METHODS[x.method]);
-    e.special = x.encrypted ? 'encrypted: not supported' : x.split ? 'partly in another part of the set'
+    e.encrypted = !!x.crypt;
+    e.special = x.split ? 'partly in another part of the set'
       : x.special ?? (end > blob.size ? 'cut off' : null);
-    const file = { offset: x.offset, packed: x.packed, size: x.size, method: x.method, sum: x.sum };
+    const file = { offset: x.offset, packed: x.packed, size: x.size, method: x.method, sum: x.sum, crypt: x.crypt };
     if (!x.method) {
-      if (!e.special && x.packed !== x.size) e.special = 'damaged: a stored file with two sizes';
+      if (!e.special && x.packed !== (x.crypt ? Math.ceil(x.size / 16) * 16 : x.size)) e.special = 'damaged: a stored file with two sizes';
       if (!e.special) e.data = { chain: -1, file };
       return;
     }
@@ -321,6 +399,8 @@ export async function readRar(blob) {
     a.problem = e.message;
   }
   a.methods = METHODS.filter((m) => methods.has(m));
+  a.encrypted = a.entries.filter((e) => e.encrypted && !e.special).length;
+  a.lockedList = !!a.sealedHeader;
   return a;
 }
 
@@ -329,14 +409,16 @@ export async function readRar(blob) {
 /**
  * Some files' data, one after another: `files` of a chain (or one stored file),
  * decoded in order, of which those from number `from` on come out. Each one's CRC-32 or
- * BLAKE2sp is checked before its last piece is passed on.
+ * BLAKE2sp is checked before its last piece is passed on. An encrypted one comes with its `keys`: { key, iv, macKey (if its checksums are MACs) }.
  */
 export function rarData(blob, { version, files, from, window }) {
   async function* unpack() {
     let unrar = null;
     for (let i = 0; i < files.length; i++) {
-      const { offset, packed, size, method, sum } = files[i];
-      const src = blobReader(blob.slice(offset, offset + packed), cutOff);
+      const { offset, packed, size, method, sum, keys } = files[i];
+      const crypt = keys && await import('./rarcrypt.js');
+      let src = blobReader(blob.slice(offset, offset + packed), cutOff);
+      if (keys) src = crypt.decrypted(src, packed, keys, cutOff);
       if (method) unrar ??= new (await import('./unrar.js')).Unrar(version, window, files.reduce((n, f) => n + f.size, 0));
       const data = method ? unrar.file(src, size) : src.chunks(size);
       if (i < from) { for await (const _ of data); continue; }
@@ -348,22 +430,54 @@ export function rarData(blob, { version, files, from, window }) {
         if (last) yield last;
         last = c;
       }
-      if (sum.crc != null && crc32Final(crc) !== sum.crc) throw new Error('CRC check failed: the data is corrupt');
-      if (blake?.digest().some((x, k) => x !== sum.blake[k])) throw new Error('BLAKE2 check failed: the data is corrupt');
+      const got = crc32Final(crc), digest = blake?.digest();
+      if (sum.crc != null && (keys?.macKey ? crypt.macCrc(got, keys.macKey) : got) !== sum.crc) throw new Error('CRC check failed: the data is corrupt');
+      if (digest && (keys?.macKey ? crypt.macBlake(digest, keys.macKey) : digest).some((x, k) => x !== sum.blake[k])) throw new Error('BLAKE2 check failed: the data is corrupt');
       if (last) yield last;
     }
   }
   return toStream(unpack());
 }
 
-const run = (blob, a, files, from, window = 0) =>
-  offload('rar', blob, { version: a.version, files, from, window }, { size: files.reduce((n, f) => n + f.packed, 0) });
+/** rarData in a Web Worker when it's big, with the keys each file needs. Throws if the password is missing or wrong. */
+async function run(blob, a, entry, files, from, window, password) {
+  const jobs = [];
+  let sure = true; // that a password is right: version 4 has nothing to tell by, until a checksum fails
+  for (const { crypt, ...file } of files) {
+    if (crypt) {
+      if (!password) throw passwordError(`${entry.name} is encrypted: it needs the password`, 'needed');
+      const k = await keysFor(a, crypt, password, `${entry.name}: wrong password`);
+      file.keys = { key: k.key, iv: crypt.iv ?? k.iv, macKey: crypt.mac ? k.macKey : null };
+      sure &&= !!crypt.check;
+    }
+    jobs.push(file);
+  }
+  const stream = offload('rar', blob, { version: a.version, files: jobs, from, window }, { size: files.reduce((n, f) => n + f.packed, 0) });
+  return sure ? stream : toStream(doubted(stream, entry));
+}
 
-/** One file (from readRar) as a stream, decoded in a Web Worker when it's big. In a solid archive, what's before it is decoded too. */
-export function openRarEntry(blob, a, { data: { chain, index, file } }) {
-  if (chain < 0) return run(blob, a, [file], 0);
+/** The same stream: if it fails, the password may be why. */
+async function* doubted(stream, entry) {
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      yield value;
+    }
+  } catch {
+    throw passwordError(`${entry.name}: wrong password, or the archive is corrupt`, 'wrong');
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}
+
+/** One file (from readRar) as a stream. In a solid archive, what's before it is decoded too. */
+export async function openRarEntry(blob, a, entry, { password = a.password } = {}) {
+  const { chain, index, file } = entry.data;
+  if (chain < 0) return run(blob, a, entry, [file], 0, 0, password);
   const c = a.chains[chain];
-  return run(blob, a, c.files.slice(0, index + 1), index, c.window);
+  return run(blob, a, entry, c.files.slice(0, index + 1), index, c.window, password);
 }
 
 /**
@@ -371,20 +485,21 @@ export function openRarEntry(blob, a, { data: { chain, index, file } }) {
  * file's stream must be read (or cancelled) before the next entry. Folders and
  * what can't be extracted get stream null.
  */
-export async function* rarWalk(blob, a) {
+export async function* rarWalk(blob, a, { password = a.password } = {}) {
   let cur = -1, index = 0, src = null;
+  const alone = (entry) => openRarEntry(blob, a, entry, { password });
   try {
     for (const entry of a.entries) {
       const { data } = entry;
       if (!data) { yield { entry, stream: null }; continue; }
-      if (data.chain < 0) { yield { entry, stream: openRarEntry(blob, a, entry) }; continue; }
+      if (data.chain < 0) { yield { entry, stream: await alone(entry) }; continue; }
       const { files, window } = a.chains[data.chain];
-      if (data.chain === cur && data.index < index) { yield { entry, stream: openRarEntry(blob, a, entry) }; continue; } // a copy of an earlier file
+      if (data.chain === cur && data.index < index) { yield { entry, stream: await alone(entry) }; continue; } // a copy of an earlier file
       if (data.chain !== cur) {
         src?.close();
         cur = data.chain;
         index = 0;
-        src = streamReader(run(blob, a, files, 0, window), cutOff);
+        src = streamReader(await run(blob, a, entry, files, 0, window, password), cutOff);
       }
       await src.skip(data.at - src.pos); // what a cancelled stream left unread
       index = data.index + 1;

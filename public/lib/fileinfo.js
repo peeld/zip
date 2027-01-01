@@ -89,7 +89,7 @@ async function byType(file, b, type, found) {
       let a;
       try { a = await (await import('./rar.js')).readRar(file); } catch (e) { return `${kind} (${e.message})`; }
       const n = a.entries.filter((e) => !e.dir).length;
-      return [kind, `${n} file${n === 1 ? '' : 's'}`, a.methods.join(' + '), a.solid && 'solid', a.volume && (a.volume.part ? `part ${a.volume.part} of a set` : 'part of a set')].filter(Boolean).join(', ');
+      return [kind, `${n} file${n === 1 ? '' : 's'}`, a.methods.join(' + '), a.solid && 'solid', a.encrypted && (a.encrypted === n ? 'encrypted' : `${a.encrypted} encrypted`), a.volume && (a.volume.part ? `part ${a.volume.part} of a set` : 'part of a set')].filter(Boolean).join(', ');
     }
     case 'tar': return !b ? 'tar archive' : latin1(b.subarray(257, 265)) === 'ustar  \0' ? 'tar archive (GNU)' : 'tar archive (POSIX)';
     case 'cpio': return b ? `cpio archive (${(await import('./cpio.js')).cpioFormat(b)})` : 'cpio archive';

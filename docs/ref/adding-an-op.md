@@ -39,6 +39,7 @@ public/
     lha.js                        readLha, openLhaEntry, lhaData, isLha (.lzh / .lha, decode only)
     rar.js                        readRar, openRarEntry, rarWalk, rarData, rarVersion (.rar 4 and 5, decode only)
     unrar.js                      Unrar: RAR's decompression (2.9 and 5), for rar.js
+    rarcrypt.js                   keys and AES-CBC decryption for encrypted RAR archives
     ppmd.js                       Ppmd: PPMd variant H with RAR's range coder, decode only
     blake2sp.js                   blake2sp (RAR 5's other checksum)
     lzo.js                        lzo1xDecode (one LZO1X block, for squashfs and lzop)

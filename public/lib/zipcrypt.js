@@ -61,9 +61,9 @@ export function zipCryptoStream(keys) {
   });
 }
 
-// ---------------------------------------------------------------- AES (FIPS-197), encryption only
+// ---------------------------------------------------------------- AES (FIPS-197), encryption only (lib/rarcrypt.js decrypts)
 
-const SBOX = new Uint8Array(256);
+export const SBOX = new Uint8Array(256);
 const T0 = new Int32Array(256), T1 = new Int32Array(256), T2 = new Int32Array(256), T3 = new Int32Array(256);
 {
   // p steps through GF(2^8) multiplying by 3, q dividing by 3, so q = 1/p.
@@ -87,7 +87,7 @@ const T0 = new Int32Array(256), T1 = new Int32Array(256), T2 = new Int32Array(25
 }
 
 /** Round keys for a 16, 24 or 32-byte key, as big-endian words. */
-function expandKey(key) {
+export function expandKey(key) {
   const nk = key.length >> 2;
   if (![4, 6, 8].includes(nk) || key.length & 3) throw new Error('AES keys are 16, 24 or 32 bytes');
   const w = new Int32Array(4 * (nk + 7));

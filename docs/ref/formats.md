@@ -1381,7 +1381,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - Tests: `lha_entry` and `LhaPacker` (a small compressor for lh1 and lh4 to lh7) in `run_tests.py`. lhasa's own sample
   archives were tried by hand (see [../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)).
 
-## RAR (`lib/rar.js`, `lib/unrar.js`, `lib/ppmd.js`)
+## RAR (`lib/rar.js`, `lib/unrar.js`, `lib/rarcrypt.js`, `lib/ppmd.js`)
 - Our own, decode only. Headers are from RARLAB's technote (version 5) and the usual descriptions (4);
   the compression was checked against libarchive's readers and `unrar`. No packer, not even in the tests: the
   format is RARLAB's own, and unRAR's licence forbids using its source to make one.
@@ -1397,6 +1397,14 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   each as a program for a virtual machine, known here by its length and CRC; any other is refused, as in `unrar` 5 and later.
 - **The window** is a ring, no larger than the chain's output needs, and 1 GB at most.
 - **Names:** UTF-8 in 5. In 4, UTF-8, or a plain name and a coded UTF-16 one (`wideName`), or with nothing to say which: UTF-8 if valid, else Latin.
+- **Encryption** (`lib/rarcrypt.js`) is AES-CBC over each file's packed data, filled up to 16 bytes. An encrypted list has each header
+  encrypted on its own, with an IV (5) or a salt (4) before it. Keys are kept for each salt, as they're slow on purpose.
+  - 5: AES-256. The key is PBKDF2 with HMAC-SHA-256 (2^15 rounds, usually); 16 rounds more give the key for the checksums, and 32 more the
+    password check, which has a check of its own. With flag 2 a file's CRC or BLAKE2 is stored as an HMAC of itself.
+  - 4: AES-128. The key and the IV come from 262,144 rounds of SHA-1 over the UTF-16 password, the salt and a counter. RAR's SHA-1
+    had a bug that is now part of the format, for passwords of 29 letters or more (`rar4Keys`). There's no password check.
+  - An error that a password would fix has `password` set ('needed' or 'wrong'). Errors lose it on the way out of a worker,
+    so keys are checked on the page first, and `doubted` puts it back where only a checksum can tell.
 - **The same file twice** (`rar -oi`) is a header that names the first, and is extracted from that one's data. Hard and symbolic links are only listed.
 - 40 to 170 MB/s in Node.
 - Tests: `test/rar/` has archives made by RAR (see its README), and the MD5s `unrar` gives for them are in `RAR_FILES`. No

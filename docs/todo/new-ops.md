@@ -104,7 +104,8 @@ and add their content type to the registry `sniff` list (see
   (2^19 rounds; `crypto.subtle` has both). The password field is there now:
   set the reader's `encrypted` and `archiveOp` shows it and passes
   `{ password }` to open / peek (as unzip does). Encrypted names (`-mhe`) need it
-  before the listing, so a step before `open` returns.
+  before the listing: throw an error with `password` from `open`, as `unrar` does.
+  AES-CBC decryption is in `lib/rarcrypt.js` (`aesCbc`).
 - [ ] un7z: BCJ2 (7-Zip's default for .exe / .dll with -mx>=5; four input
   streams, so the folder graph needs more than a chain), the ARM64 / ARM /
   PPC / SPARC / IA-64 / RISC-V filters (shared with the unxz item), PPMd
@@ -139,11 +140,7 @@ and add their content type to the registry `sniff` list (see
 - [ ] unlzip: lzip's own recovery tricks (`lziprecover`) aren't done; a damaged member is an error.
 - [ ] uncab: several cabs of a set opened together; the cab inside an .msi (an OLE2 file) or a self-extracting .exe; Quantum.
 - [ ] unlha: self-extracting archives (the headers start somewhere in the program); LArc's lz5 and lzs (small); MacBinary headers taken off; a choice of charset for names.
-- [ ] unrar: passwords. `archiveOp` has the field already (`encrypted`, and errors with `password`: see `lib/zip.js`). Version 5: the
-  salt, IV and a password check are in the file's extra field 1, which `file5` skips; the key is PBKDF2 with HMAC-SHA-256, then AES-256-CBC. Version 4: a salt after the name
-  (flag `0x400`), a key from 262,144 rounds of SHA-1, then AES-128-CBC. `lib/zipcrypt.js` only has AES for
-  encryption (CTR) and PBKDF2 with SHA-1. `crypto.subtle` is there only on https or localhost. An encrypted list of files (`-hp`) has the same keys around each header.
-  `locked5`, `locked4`, `lockedlist5` and `lockedlist4` in `test/rar/` are samples; their passwords are in the two projects' tests.
+- [x] unrar: passwords ([../done/2027-01-01-unrar-passwords.md](../done/2027-01-01-unrar-passwords.md)). RAR 2's and 1.5's own encryption isn't read.
 - [ ] unrar: several parts of a set opened together (`set.part01`, `set.part02`); self-extracting .exe files (the archive starts somewhere in the program); RAR 2's compression.
 - [ ] unzip, un7z: PPMd. `lib/ppmd.js` has the model for 7z's, but RAR's range coder; 7z's differs. Zip uses another variant (I).
 - [ ] unxar: open a .pkg's payload in one step (it's saved and opened with `uncpio` now); show who signed it.

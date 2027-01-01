@@ -21,6 +21,7 @@ import functools
 import gzip
 import hashlib
 import heapq
+import hmac
 import http.server
 import io
 import itertools
@@ -2030,10 +2031,10 @@ def rar4_block(kind: int, flags: int, body: bytes, data=b"") -> bytes:
     return struct.pack("<H", zlib.crc32(h) & 0xFFFF) + h + data
 
 
-def rar4_file(name: bytes, packed: bytes, size=None, crc=None, method=0, version=29, flags=0, system=2, mode=0x20) -> bytes:
+def rar4_file(name: bytes, packed: bytes, size=None, crc=None, method=0, version=29, flags=0, system=2, mode=0x20, salt=b"") -> bytes:
     body = struct.pack("<IIBIIBBHI", len(packed), len(packed) if size is None else size, system,
                        zlib.crc32(packed) if crc is None else crc, 0x21 << 16, version, 0x30 + method, len(name), mode)
-    return rar4_block(0x74, 0x8000 | flags, body + name, packed)
+    return rar4_block(0x74, 0x8000 | flags, body + name + salt, packed)
 
 
 def rar4(*files: bytes, flags=0) -> bytes:
@@ -2151,6 +2152,122 @@ def rar4_filtered(data: bytes, program: bytes, start: int, length: int, regs: di
     return b.bytes() + bytes(4)
 
 
+def aes_cbc(key: bytes, iv: bytes, data: bytes) -> bytes:
+    """Encrypted, with zeros added to fill the last block."""
+    data += bytes(-len(data) % 16)
+    return subprocess.run(["openssl", "enc", f"-aes-{len(key) * 8}-cbc", "-nopad", "-K", key.hex(), "-iv", iv.hex()], input=data, capture_output=True, check=True).stdout
+
+
+def blake2sp(data: bytes) -> bytes:
+    """What `rar -htb` keeps: eight BLAKE2s sums of every eighth 64 bytes, and a sum of those."""
+    tree = dict(digest_size=32, fanout=8, depth=2, inner_size=32)
+    root = hashlib.blake2s(node_depth=1, last_node=True, **tree)
+    for k in range(8):
+        part = b"".join(data[i:i + 64] for i in range(k * 64, len(data), 512))
+        root.update(hashlib.blake2s(part, node_offset=k, last_node=k == 7, **tree).digest())
+    return root.digest()
+
+
+class Rar5Lock:
+    """Version 5 encryption with one password and salt. Few rounds, as they only take time."""
+    log2 = 5
+
+    def __init__(self, password: str):
+        self.salt, rounds = bytes(range(16)), 1 << self.log2
+        self.key, self.mac_key, check = (hashlib.pbkdf2_hmac("sha256", password.encode(), self.salt, rounds + n) for n in (0, 16, 32))
+        check = bytes(check[i] ^ check[i + 8] ^ check[i + 16] ^ check[i + 24] for i in range(8))
+        self.check = check + hashlib.sha256(check).digest()[:4]
+
+    def file(self, name: str, packed: bytes, raw: bytes, *, check=True, mac=True, blake=False, **more) -> bytes:
+        iv = hashlib.md5(name.encode()).digest()
+        crc, extra = zlib.crc32(raw), []
+        sign = lambda b: hmac.digest(self.mac_key, b, "sha256") if mac else b
+        if mac:
+            crc = functools.reduce(int.__xor__, struct.unpack("<8I", sign(struct.pack("<I", crc))))
+        if blake:
+            extra.append((2, b"\0" + sign(blake2sp(raw))))
+        extra.append((1, b"\0" + vint(check | mac << 1) + bytes([self.log2]) + self.salt + iv + (self.check if check else b"")))
+        return rar5_file(name, aes_cbc(self.key, iv, packed), len(raw), crc, extra=extra, **more)
+
+    def whole(self, *blocks: tuple, check=True) -> bytes:
+        """An archive with its headers encrypted too. blocks: (header, data)."""
+        out = b"Rar!\x1a\x07\x01\x00" + rar5_block(4, b"\0" + vint(check) + bytes([self.log2]) + self.salt + (self.check if check else b""))
+        for k, (header, data) in enumerate([(rar5_block(1, b"\0"), b""), *blocks, (rar5_block(5, b"\0"), b"")]):
+            out += bytes([k]) * 16 + aes_cbc(self.key, bytes([k]) * 16, header) + data
+        return out
+
+
+def rar4_keys(password: str, salt: bytes) -> tuple:
+    """Version 4's key and IV. Passwords up to 28 letters: for longer ones RAR's SHA-1 isn't SHA-1."""
+    assert len(password) <= 28
+    h, iv, seed = hashlib.sha1(), b"", password.encode("utf-16-le") + salt
+    for i in range(1 << 18):
+        h.update(seed + i.to_bytes(3, "little"))
+        if not i & 0x3FFF:
+            iv += h.digest()[-1:]
+    return struct.pack("<4I", *struct.unpack(">4I", h.digest()[:16])), iv
+
+
+# The key and IV for LONG_PASSWORD and the salt "saltsalt". lib/rarcrypt.js gave them, and unrar 6.11 opens what they lock (rar4-long.rar).
+LONG_PASSWORD = "correct horse battery staple, and then some more words to go past a second block of SHA-1"
+LONG_KEYS = ("4d0cad8a21529caa768d972c838f8bab", "cd96d369598c1f6fdece85a1deb35372")
+
+
+def make_rar_crypt_fixtures(work: Path, wave: bytes) -> list:
+    """Encrypted archives by hand, as RAR's own samples are few and tiny. Each: { file, password, files: { name: MD5 }, locked (the list
+    too), sure (a wrong password is known at once) }. unrar, if it's here, must agree."""
+    samples = {"stest1.txt": STEST, "stest2.txt": STEST}
+    empty = hashlib.md5(b"").hexdigest()
+    out = [{"file": "rar-locked5.rar", "password": "password", "files": samples, "sure": True},
+           {"file": "rar-lockedlist5.rar", "password": "password", "files": samples, "locked": True, "sure": True},
+           {"file": "rar-locked4.rar", "password": "12345678", "files": {"foo.txt": "c8cd41508d919af1e3b3d230470270c9", "bar.txt": "cf4b46718a922bb2c96ab3ee2ad1a186"}},
+           {"file": "rar-lockedlist4.rar", "password": "password", "files": {"file1.txt": empty, "file2.txt": empty}, "locked": True}]
+    if not shutil.which("openssl"):
+        return out
+    md5 = lambda b: hashlib.md5(b).hexdigest()
+
+    def add(name, data, password, files, **more):
+        (work / name).write_bytes(data)
+        out.append({"file": name, "password": password, "files": {n: md5(b) for n, b in files.items()}, **more})
+
+    big = bytes(range(256)) * 1200 + b"end"  # goes to the reader in several pieces
+    packed5 = [rar5_filtered(w, 1, 7, 29_000) for w in (wave, wave[::-1])]
+    k = Rar5Lock("sécret ✓")
+    add("rar5-solid.rar", rar5(k.file("a.bin", packed5[0], wave, method=3), k.file("stored.bin", big, big), k.file("b.bin", packed5[1], wave[::-1], method=3, solid=True), flags=4),
+        "sécret ✓", {"a.bin": wave, "stored.bin": big, "b.bin": wave[::-1]}, sure=True, solid=True)
+    k = Rar5Lock("secret")
+    add("rar5-blake.rar", rar5(k.file("mac.bin", wave, wave, blake=True), k.file("plain.bin", wave, wave, blake=True, mac=False), rar5_file("open.txt", b"hi\n")),
+        "secret", {"mac.bin": wave, "plain.bin": wave, "open.txt": b"hi\n"}, sure=True)
+    add("rar5-nocheck.rar", rar5(k.file("a.bin", packed5[0], wave, method=3, check=False)), "secret", {"a.bin": wave})
+    sealed = [(b[:-n], b[-n:]) for b, n in ((k.file("a.bin", packed5[0], wave, method=3), len(packed5[0]) + -len(packed5[0]) % 16), (k.file("b.bin", big, big), len(big) + -len(big) % 16))]
+    add("rar5-list.rar", k.whole(*sealed), "secret", {"a.bin": wave, "b.bin": big}, locked=True, sure=True)
+    add("rar5-list-nocheck.rar", k.whole(*sealed, check=False), "secret", {"a.bin": wave, "b.bin": big}, locked=True)
+
+    salt = b"saltsalt"
+    plain4 = rar4_filtered(wave, crc_forged(53, 0xAD576887), 7, 29_000, {})
+
+    def file4(keys, name, packed, raw, **more):
+        return rar4_file(name, aes_cbc(*keys, packed), len(raw), zlib.crc32(raw), flags=0x404 | more.pop("flags", 0), salt=salt, **more)
+
+    keys = rar4_keys("sécret ✓", salt)
+    add("rar4-solid.rar", rar4(file4(keys, b"a.bin", plain4, wave, method=3), file4(keys, b"stored.bin", big, big), file4(keys, b"b.bin", plain4, wave, method=3, flags=0x10), flags=8),
+        "sécret ✓", {"a.bin": wave, "stored.bin": big, "b.bin": wave}, solid=True)
+    long = tuple(bytes.fromhex(x) for x in LONG_KEYS)
+    add("rar4-long.rar", rar4(file4(long, b"a.bin", big, big)), LONG_PASSWORD, {"a.bin": big})
+    keys = rar4_keys("secret", salt)
+    blocks = [(rar4_block(0x73, 0x80, bytes(6)), None), (file4(keys, b"a.bin", big, big), len(big) + -len(big) % 16), (rar4_block(0x7B, 0x4000, b""), 0)]
+    whole = b"Rar!\x1a\x07\x00"
+    for b, n in blocks:
+        whole += b if n is None else salt + aes_cbc(*keys, b[:len(b) - n]) + b[len(b) - n:]
+    add("rar4-list.rar", whole, "secret", {"a.bin": big}, locked=True)
+
+    unrar = shutil.which("unrar")
+    for x in out if unrar else []:
+        r = subprocess.run([unrar, "t", "-inul", f"-p{x['password']}", str(work / x["file"])], env={**os.environ, "LC_ALL": "C.UTF-8"})
+        assert r.returncode == 0, f"unrar: {x['file']}: {r.returncode}"
+    return out
+
+
 # What unrar 6.11 makes of the files in test/rar/: the MD5 of each.
 STEST = "2c3dc8055c457947e5a16d46c969ea79"
 RAR_BINS = {"test.bin": "2e01b70f6711145cfd2e52ed8b844060", "test1.bin": "b0ee823da852a3d713823eb5d04760bb",
@@ -2176,7 +2293,8 @@ RAR_FILES = {
 
 
 def make_rar_fixtures(work: Path) -> dict:
-    """test/rar/*, one archive for each filter, and headers by hand. Returns { file: [version, methods, { name: MD5 (None: not known) }] }."""
+    """test/rar/*, one archive for each filter, headers by hand, and encrypted ones.
+    Returns { files: { file: [version, methods, { name: MD5 (None: not known) }] }, locked: see make_rar_crypt_fixtures }."""
     for f in (ROOT / "test" / "rar").glob("*.rar"):
         shutil.copy(f, work / f"rar-{f.name}")
     out = {f"rar-{n}": x for n, x in RAR_FILES.items()}
@@ -2216,7 +2334,7 @@ def make_rar_fixtures(work: Path) -> dict:
         rar5_file("dir/Größe ソフト.txt", hi), rar5_file("empty", b"", kind=1), rar5_file("nothing.txt", b""),
         rar5_file("link", b"", extra=link(1, b"dir/to")), rar5_file("win", b"", extra=link(2, b"\\??\\C:\\x")), rar5_file("hard", b"", extra=link(4, b"nothing.txt")),
         rar5_file("copy.txt", b"", extra=link(5, "dir/Größe ソフト.txt".encode())), rar5_file("lost.txt", b"", extra=link(5, b"gone.txt")),
-        rar5_file("old.txt", hi, extra=[(4, b"\0\2")]), rar5_file("locked.txt", hi, extra=[(1, bytes(40))]),
+        rar5_file("old.txt", hi, extra=[(4, b"\0\2")]), rar5_file("locked.txt", bytes(16), extra=[(1, bytes(40))]), rar5_file("newlock.txt", bytes(16), extra=[(1, b"\1" + bytes(40))]),
         rar5_file("new.txt", hi, method=3, version=1), rar5_file("half.txt", hi, flags=0x10), rar5_file("odd.txt", hi, method=6),
         rar5_file("after.txt", hi, method=3, solid=True), rar5_file("/abs.txt", hi)))
     (work / "names4.rar").write_bytes(rar4(
@@ -2224,7 +2342,7 @@ def make_rar_fixtures(work: Path) -> dict:
         # Coded: a high byte of 4, then `a`, 0x0431 two ways, and the end of the plain name.
         rar4_file(b"a??.txt\0" + bytes([4, 0b00011011, 0x61, 0x31, 0x31, 0x04, 0x02]), hi, flags=0x200),
         rar4_file(b"folder", b"", flags=0xE0), rar4_file(b"link", b"DIR/to", system=3, mode=0o120777),
-        rar4_file(b"rar2.txt", hi, method=3, version=20), rar4_file(b"rar15.txt", hi, method=3, version=15), rar4_file(b"locked.txt", hi, flags=4),
+        rar4_file(b"rar2.txt", hi, method=3, version=20), rar4_file(b"rar15.txt", hi, method=3, version=15), rar4_file(b"locked.txt", bytes(16), flags=4), rar4_file(b"oldlock.txt", bytes(16), flags=4, version=20),
         rar4_file(b"half.txt", hi, flags=1)))
 
     # Damaged ones.
@@ -2249,7 +2367,7 @@ def make_rar_fixtures(work: Path) -> dict:
             assert r.returncode == 0, f"unrar: {name}: {r.returncode}"
             if len(files) == 1 and None not in files.values():
                 assert hashlib.md5(r.stdout).hexdigest() in files.values(), f"unrar: {name}"
-    return out
+    return {"files": out, "locked": make_rar_crypt_fixtures(work, wave)}
 
 
 def make_lzip_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:

@@ -1,28 +1,30 @@
 // Op: open a RAR archive (.rar, .cbr), list its files, view, save one or extract
 // everything (lib/rar.js). In a solid archive, "Extract all" goes through the
-// shared data once.
+// shared data once. Encrypted files, and lists of files, take the password typed in the panel.
 import { archiveOp } from '../../core/archive.js';
 import { readRar, openRarEntry, rarWalk } from '../../lib/rar.js';
 import { fmtBytes } from '../../core/ui.js';
 
 export const mount = archiveOp({
   noun: 'RAR archive',
-  async open(file) {
-    const a = await readRar(file);
+  async open(file, { password } = {}) {
+    const a = await readRar(file, { password });
     const files = a.entries.filter((e) => !e.dir && e.link == null && !e.special);
     const others = a.entries.filter((e) => e.special).length;
     const note = [
       `RAR ${a.version}`,
       a.methods.join(' + '),
       a.solid ? 'solid' : '',
+      a.encrypted ? `${a.encrypted === files.length ? 'all' : a.encrypted} encrypted${a.lockedList ? ', the list of files too' : ''}` : '',
       a.volume ? `${a.volume.part ? `part ${a.volume.part}` : 'one part'} of a set` : '',
       a.missing ? `cut off: ${fmtBytes(a.missing)} missing` : '',
       a.problem ? `the list stops early (${a.problem})` : '',
     ].filter(Boolean).join(', ');
     return {
       entries: a.entries,
-      open: (entry) => openRarEntry(file, a, entry),
-      each: a.solid ? () => rarWalk(file, a) : undefined,
+      encrypted: a.encrypted,
+      open: (entry, opts) => openRarEntry(file, a, entry, opts),
+      each: a.solid ? (opts) => rarWalk(file, a, opts) : undefined,
       sequential: a.solid,
       summary: others ? `${files.length} files, ${fmtBytes(files.reduce((n, e) => n + e.size, 0))} uncompressed, ${others} more can't be extracted` : undefined,
       note,

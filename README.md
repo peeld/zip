@@ -64,7 +64,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, about, wasm, player, sound, decode-audio)
-  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, cr3.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
+  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, cr3.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (lame: MP3 writing)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -298,8 +298,8 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 - Reads versions 4 and 5: stored files and everything RAR 2.9 to 6 packs (PPMd and the
   filters too), and checks each file's CRC-32 or BLAKE2. Compression by RAR 1.5 and 2, and by RAR 7
   for windows over 4 GB, is listed but not extracted.
-- No passwords: an encrypted file is listed but not extracted, and an archive whose list of files is
-  encrypted (`rar -hp`) isn't opened.
+- Encrypted files, and encrypted lists of files (`rar -hp`), need the password. Version 4 can't tell a wrong
+  password from damage. Files encrypted by RAR 1.5 or 2 are listed but not extracted.
 - One file at a time, so a file split between two parts of a set can't be extracted. Nor can those
   packed after it, in a solid set.
 - In a solid archive, viewing or saving one file decodes everything packed before it.

@@ -993,10 +993,10 @@ async function run() {
 
   // 6l8. RAR (lib/rar.js, lib/unrar.js, lib/ppmd.js): RARLAB's own archives in test/rar, and make_rar_fixtures in run_tests.py.
   if (wants('rar')) {
-    const read = async (s) => bytes(await streamToBlob(s));
+    const read = async (s) => bytes(await streamToBlob(await s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
-    const md5 = async (s) => (await hashStream(s, ['md5'])).md5;
-    for (const [file, [version, methods, files]] of Object.entries(manifest.rars)) {
+    const md5 = async (s) => (await hashStream(await s, ['md5'])).md5;
+    for (const [file, [version, methods, files]] of Object.entries(manifest.rars.files)) {
       const blob = await fx2(file);
       const bad = [], names = Object.keys(files);
       const t = performance.now();
@@ -1022,17 +1022,45 @@ async function run() {
       } catch (e) { bad.push(e.message); }
       check(!bad.length, `readRar: ${file}: ${names.length} files match (${Math.round(performance.now() - t)} ms) ${bad.join(', ')}`);
     }
+    // Passwords (lib/rarcrypt.js): make_rar_crypt_fixtures.
+    const failed = async (fn) => { try { await fn(); } catch (e) { return `${e.password ?? ''}:${e.message}`; } return 'no error'; };
+    for (const { file, password, files, locked, sure, solid } of manifest.rars.locked) {
+      const blob = await fx2(file), bad = [], names = Object.keys(files), first = names[0];
+      const t = performance.now();
+      try {
+        const a = await readRar(blob, { password });
+        if (a.entries.map((e) => e.name).join() !== names.join() || a.problem || a.lockedList !== !!locked) bad.push(`list: ${a.entries.map((e) => `${e.name} ${e.special}`)}, ${a.problem}`);
+        for (const e of a.entries) if (await md5(openRarEntry(blob, a, e, { password })) !== files[e.name]) bad.push(e.name);
+        if (solid) for await (const { entry, stream } of rarWalk(blob, a, { password })) if (await md5(stream) !== files[entry.name]) bad.push(`walk: ${entry.name}`);
+      } catch (e) { bad.push(e.message); }
+      check(!bad.length, `readRar: ${file}: opened with its password (${Math.round(performance.now() - t)} ms) ${bad.join(', ')}`);
+      const open = (p) => failed(async () => { const a = await readRar(blob, { password: p }); await read(openRarEntry(blob, a, a.entries[0], { password: p })); });
+      const none = await open(''), wrong = await open('Password');
+      check(locked ? none === 'needed:the list of files is encrypted: it needs the password' && wrong === 'wrong:the list of files is encrypted: wrong password'
+        : none === `needed:${first} is encrypted: it needs the password` && wrong === `wrong:${first}: wrong password${sure ? '' : ', or the archive is corrupt'}`,
+        `readRar: ${file}: no password / a wrong one (${none} / ${wrong})`);
+    }
+    if (manifest.rars.locked.length < 5) skip('rar: most encrypted archives need openssl');
+    {
+      // The keys without crypto.subtle (a page on plain http), and RFC 7914's example.
+      const { pbkdf2Sha256, rar5Keys } = await import('../public/lib/rarcrypt.js');
+      const te = new TextEncoder(), hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+      const [rfc] = pbkdf2Sha256(te.encode('passwd'), te.encode('salt'), [1]), salt = new Uint8Array(16).fill(7);
+      const [key, macKey] = pbkdf2Sha256(te.encode('sécret'), salt, [1024, 1040]), k = await rar5Keys('sécret', salt, 10);
+      check(hex(rfc) === '55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc' && hex(k.key) === hex(key) && hex(k.macKey) === hex(macKey),
+        `pbkdf2Sha256: as RFC 7914 and crypto.subtle have it (${hex(rfc)})`);
+    }
     const describe = async (n) => {
       const b = await fx2(n), a = await readRar(b), got = [];
-      for (const e of a.entries) got.push(`${e.name}${e.dir ? ' (folder)' : e.link ? ` -> ${e.link}` : e.special ? ` (${e.special})` : `=${new TextDecoder().decode(await read(openRarEntry(b, a, e))).trim()}`}`);
+      for (const e of a.entries) got.push(`${e.name}${e.dir ? ' (folder)' : e.link ? ` -> ${e.link}` : e.special ? ` (${e.special})` : e.encrypted ? ' (encrypted)' : `=${new TextDecoder().decode(await read(openRarEntry(b, a, e))).trim()}`}`);
       return got.join('|');
     };
     const want = {
       'names5.rar': ['dir/Größe ソフト.txt=hi', 'empty (folder)', 'nothing.txt=', 'link -> dir/to', 'win -> C:/x', 'hard -> nothing.txt', 'copy.txt=hi',
-        "lost.txt (a copy of gone.txt, which isn't here)", 'old.txt;2=hi', 'locked.txt (encrypted: not supported)', 'new.txt (RAR 7 compression: not supported)',
+        "lost.txt (a copy of gone.txt, which isn't here)", 'old.txt;2=hi', 'locked.txt (encrypted)', "newlock.txt (encrypted in a way this doesn't know)", 'new.txt (RAR 7 compression: not supported)',
         'half.txt (partly in another part of the set)', 'odd.txt (method 6: not supported)', "after.txt (packed with odd.txt, which can't be read)", 'abs.txt=hi'],
       'names4.rar': ['DIR/DOS.TXT=hi', 'né.txt=hi', 'né.txt=hi', 'aбб.txt=hi', 'folder (folder)', 'link -> DIR/to', 'rar2.txt (RAR 2 compression: not supported)',
-        'rar15.txt (RAR 1.5 compression: not supported)', 'locked.txt (encrypted: not supported)', 'half.txt (partly in another part of the set)'],
+        'rar15.txt (RAR 1.5 compression: not supported)', 'locked.txt (encrypted)', "oldlock.txt (RAR 2's encryption: not supported)", 'half.txt (partly in another part of the set)'],
     };
     for (const [n, w] of Object.entries(want)) {
       const got = await describe(n);
@@ -1042,7 +1070,7 @@ async function run() {
     const wrong = {
       'rar-badcrc.rar': 'CRC check failed: the data is corrupt', 'rar-short.rar': "corrupt RAR archive: a file's data ends early",
       'rar-badhead5.rar': 'corrupt RAR archive: a header fails its checksum', 'rar-badhead4.rar': 'corrupt RAR archive: a header fails its checksum',
-      'rar-lockedlist5.rar': 'the list of files is encrypted: not supported', 'rar-lockedlist4.rar': 'the list of files is encrypted: not supported',
+      'rar-lockedlist5.rar': 'the list of files is encrypted: it needs the password', 'rar-lockedlist4.rar': 'the list of files is encrypted: it needs the password',
       'rar-old.rar': 'made by RAR 1.4 or older: not supported', 'src/random.bin': 'not a RAR archive', 'src/empty.txt': 'empty file',
     };
     for (const [n, w] of Object.entries(wrong)) {
@@ -1078,9 +1106,9 @@ async function run() {
     check(offloadStats.jobs === before + 1, 'openRarEntry: in a worker');
     check(await sniffFile(sb) === 'rar' && await sniffFile(await fx2('rar-solid4.rar')) === 'rar', 'sniffFile: rar');
     const d = [];
-    for (const n of ['rar-solid5.rar', 'rar-set.part02.rar', 'rar-win4.rar', 'rar-lockedlist4.rar']) d.push((await describeFile(await fx2(n))).text);
+    for (const n of ['rar-solid5.rar', 'rar-set.part02.rar', 'rar-win4.rar', 'rar-lockedlist4.rar', 'rar-locked5.rar']) d.push((await describeFile(await fx2(n))).text);
     check(d.join(' | ') === 'RAR archive, version 5, 7 files, best, solid | RAR archive, version 5, 1 file, best, solid, part 2 of a set | RAR archive, version 4, 3 files, stored'
-      + ' | RAR archive, version 4 (the list of files is encrypted: not supported)', `describeFile: RAR (${d.join(' | ')})`);
+      + ' | RAR archive, version 4 (the list of files is encrypted: it needs the password) | RAR archive, version 5, 2 files, stored + normal, encrypted', `describeFile: RAR (${d.join(' | ')})`);
   }
 
   // 6l2. lzip (lib/lzip.js): members built by hand with Python's lzma, and by the lzip tool when it's installed.
@@ -3343,8 +3371,25 @@ async function run() {
         check(root.querySelectorAll('tbody tr').length === 7 && root.textContent.includes('. RAR 5, best, solid'), 'unrar op: lists a RAR archive');
         await api.addFiles([{ path: 'names.rar', file: new File([await fx2('names4.rar')], 'names.rar') }]);
         for (let i = 0; i < 50 && !root.textContent.includes('names.rar: '); i++) await sleep(100);
-        check(root.textContent.includes("names.rar: 4 files, 12 B uncompressed, 4 more can't be extracted, 1 links (not extracted). RAR 4, stored"),
+        check(root.textContent.includes("names.rar: 5 files, 28 B uncompressed, 4 more can't be extracted, 1 links (not extracted). RAR 4, stored, 1 encrypted"),
           `unrar op: says what can't be extracted (${root.textContent.slice(0, 200)})`);
+        // The list of files is encrypted too: the password comes first.
+        const field = root.querySelector('input[type=password]'), pwRow = field.closest('p');
+        const until = async (fn) => { for (let i = 0; i < 50 && !fn(); i++) await sleep(100); return fn(); };
+        const type = (p) => { field.value = p; field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); };
+        await api.addFiles([{ path: 'l.rar', file: new File([await fx2('rar-lockedlist5.rar')], 'l.rar') }]);
+        check(await until(() => root.textContent.includes('l.rar: the list of files is encrypted: it needs the password')) && !pwRow.hidden, 'unrar op: an encrypted list asks for the password');
+        type('nope');
+        check(await until(() => root.textContent.includes('l.rar: the list of files is encrypted: wrong password')) && !pwRow.hidden, 'unrar op: a wrong one');
+        type('password');
+        check(await until(() => root.querySelectorAll('tbody tr').length === 2) && root.textContent.includes('RAR 5, stored + normal, all encrypted, the list of files too') && !pwRow.hidden,
+          `unrar op: Enter opens it again (${root.querySelector('.status')?.textContent ?? ''})`);
+        btnIn(root, 'view').click();
+        check(await until(() => root.querySelector('.viewer pre')?.textContent), 'unrar op: a file of it is shown');
+        check(!JSON.stringify(api.getOptions()).includes('password'), "unrar op: the password isn't one of the options (they go in the URL)");
+        field.value = '';
+        await api.addFiles([{ path: 'solid.rar', file: new File([await fx2('rar-solid5.rar')], 'solid.rar') }]);
+        check(await until(() => root.querySelectorAll('tbody tr').length === 7) && pwRow.hidden, 'unrar op: the password field goes away');
       }
       if (op.id === 'uniso') {
         const name = manifest.isos.some((x) => x.file === 'boot-udf.iso') ? 'boot-udf.iso' : 'hand.iso';
