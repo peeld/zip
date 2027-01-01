@@ -3789,6 +3789,10 @@ def verify_pdfs(work: Path, results: list):
     check(files["pdf-noise.pdf"].count(b"/FlateDecode") == 1 and files["pdf-small.pdf"].count(b"/DCTDecode") == 1
           and len(files["pdf-small.pdf"]) < len(files["pdf-noise.pdf"]) / 2, "pdf: -q makes a smaller file")
 
+    # Bare page is clear, or cropped off, in some programs. An image that is the whole page has nothing under it.
+    check(re.findall(rb"1 g 0 0 [\d.]+ [\d.]+ re f\nq ", files["pdf-a4.pdf"]) == [b"1 g 0 0 841.89 595.276 re f\nq ", b"1 g 0 0 595.276 841.89 re f\nq "]
+          and b" re f" not in files["pdf-fax.pdf"], "pdf: on paper, the whole page is painted white under the image")
+
     with tempfile.TemporaryDirectory() as tmp:
         def poppler(name, dpi=96):
             # Drawn 10 times as big and reduced: poppler rounds an image's edges out to whole pixels, which at

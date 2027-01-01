@@ -24,7 +24,7 @@ table in [new-ops.md](new-ops.md). It has no plan yet.
 - Work is on the `zlib` branch (the name is from an older feature), one commit per
   feature, well ahead of `main` and not pushed. Run `git status` first: a finished feature waits there, uncommitted, until
   someone asks for the commit.
-- The last full test run, with `pdf` in: 2138 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
+- The last full test run, with `pdf`'s white pages in: 2272 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
   Now and then a `cli-zc*.zip: no password / a wrong one` check fails by chance: 1 wrong ZipCrypto password in 256
   gets past its check byte, and 7-Zip salts those zips afresh each run. Run it again. Use a Python with a recent Pillow; see the README, "Test".
 - A quicker loop than the full run (about 3.5 minutes): run one block of `test/zip-test.js` on its own page, with

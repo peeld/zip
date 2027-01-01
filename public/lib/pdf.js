@@ -6,7 +6,7 @@
 //   const blob = await writePdf(pages, { plan });
 //
 // A PDF is numbered objects, then a table of where each starts. Each page here
-// is three: the page, one line that draws its image, and the image. A JPEG goes
+// is three: the page, a line or two that draw its image, and the image. A JPEG goes
 // in as it is (PDF has a JPEG filter), less its metadata, so it loses nothing
 // and costs no more than the file. Everything else is decoded and deflated with
 // PNG's row filters: black and white at 1 bit, grey at 8, colour at 24, and
@@ -166,8 +166,8 @@ export async function imagePages(items) {
 const mm = (pt) => Math.round(pt / MM);
 
 /**
- * Where each page's image goes: { pages: [{ width, height, box: [x, y, w, h] }]
- * (points, from the bottom left), text }, or { error }. `paper`: a PAPERS id.
+ * Where each page's image goes: { pages: [{ width, height, box: [x, y, w, h], white }]
+ * (points, from the bottom left; `white`: paint the page first), text }, or { error }. `paper`: a PAPERS id.
  * On paper an image fills the page inside `margin` (mm), keeping its shape, and
  * the page is turned to suit it.
  */
@@ -183,7 +183,7 @@ export function pdfPlan(images, { paper = 'fit', margin = 0 } = {}) {
     w *= k;
     h *= k;
     const page = pw ? [W, H] : [Math.max(MIN_SIDE, w + 2 * m), Math.max(MIN_SIDE, h + 2 * m)];
-    return { width: page[0], height: page[1], box: [(page[0] - w) / 2, (page[1] - h) / 2, w, h] };
+    return { width: page[0], height: page[1], box: [(page[0] - w) / 2, (page[1] - h) / 2, w, h], white: !!pw || m > 0 };
   });
   const sizes = new Set(pages.map((p) => `${mm(p.width)} × ${mm(p.height)} mm`));
   const text = pw ? `${label}${pages.some((p) => p.width > p.height) ? ', turned for wide images' : ''}`
@@ -367,9 +367,11 @@ export async function writePdf(images, { plan, quality = 0 }, onPage = () => {})
     } catch (e) {
       throw new Error(`${source.path}${source.page == null ? '' : `, page ${source.page + 1}`}: ${e?.message || e}`);
     }
-    const { width, height, box: [x, y, w, h] } = plan.pages[i];
+    const { width, height, box: [x, y, w, h], white } = plan.pages[i];
     const [a, b, c, d, e, f] = TURNS[img.orientation] || TURNS[1];
-    const draw = `q ${[w * a, h * b, w * c, h * d, x + w * e, y + h * f].map(num).join(' ')} cm /Im Do Q`;
+    // Bare page isn't white to every program: some show it clear, or crop the page to what's drawn on it.
+    const paint = white ? `1 g 0 0 ${num(width)} ${num(height)} re f\n` : '';
+    const draw = `${paint}q ${[w * a, h * b, w * c, h * d, x + w * e, y + h * f].map(num).join(' ')} cm /Im Do Q`;
     const image = picture(img), content = object('', new Blob([draw]));
     kids.push(object(`/Type /Page /Parent ${tree} 0 R /MediaBox [0 0 ${num(width)} ${num(height)}] /Resources << /XObject << /Im ${image} 0 R >> >> /Contents ${content} 0 R`));
     onPage(1);

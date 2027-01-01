@@ -1176,6 +1176,10 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   - **Size:** 1/72 inch units, from JFIF's density, PNG's `pHYs` or a TIFF's
     resolution (x and y apart: a fax's differ). 72 or less means "don't
     know", and that counts as 96. A page is 14400 units at most (Acrobat's limit).
+  - **White:** on paper, or with a margin, the whole page is painted white before the
+    image (`1 g 0 0 W H re f`). A page is bare otherwise, which some programs show
+    as clear, or crop to what's drawn. A page that is just its image isn't
+    painted, so a transparent image stays clear there.
 - **Memory:** the file is read whole once, to find the frames. After that,
   one canvas, the saved rectangle, and the PNG being handed on. At most
   `MAX_FRAMES` (10 000) frames; the canvas within `tooBig` (lib/image.js).
