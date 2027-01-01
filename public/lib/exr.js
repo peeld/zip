@@ -9,8 +9,8 @@
 // An image here is a group of channels that make a picture: a layer's R, G, B
 // and A, its X, Y and Z, or one channel alone, as grey. The likeliest to be *the* picture is first.
 //
-// Read: no compression, RLE, ZIP (1 or 16 rows at a time) and PIZ (lib/piz.js).
-// The rest (PXR24, B44, DWA, …) are refused by name.
+// Read: no compression, RLE, ZIP (1 or 16 rows at a time), PXR24 and PIZ (lib/piz.js).
+// The rest (B44, DWA, …) are refused by name.
 
 const le32 = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
 
@@ -19,9 +19,9 @@ const MAX_IMAGES = 10000;
 const MAX_HEADER = 64 << 20;
 
 const COMPRESSIONS = ['uncompressed', 'RLE', 'ZIP (single rows)', 'ZIP', 'PIZ', 'PXR24', 'B44', 'B44A', 'DWAA', 'DWAB', 'HTJ2K', 'HTJ2K'];
-const ROWS = [1, 1, 1, 16, 32]; // rows in a block, for the ones read
-const RLE = 1, PIZ = 4;
-const UINT = 0, HALF = 1;   // pixel types; 2 is a 32-bit float
+const ROWS = [1, 1, 1, 16, 32, 16]; // rows in a block, for the ones read
+const RLE = 1, PIZ = 4, PXR24 = 5;
+const UINT = 0, HALF = 1, FLOAT = 2; // pixel types
 
 const damaged = (what) => new Error(`can't decode this image: damaged OpenEXR file (${what})`);
 
@@ -288,7 +288,7 @@ function unrle(b, size) {
   return out;
 }
 
-async function inflate(b, size) {
+async function inflate(b, size, kind = 'ZIP') {
   const out = new Uint8Array(size);
   const r = new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
   let o = 0;
@@ -302,7 +302,7 @@ async function inflate(b, size) {
     }
   } catch {
     r.cancel().catch(() => {});
-    throw damaged('a block of its ZIP data');
+    throw damaged(`a block of its ${kind} data`);
   }
   if (o !== size) throw damaged('a block is too short');
   return out;
@@ -314,6 +314,29 @@ function unmix(b) {
   const out = new Uint8Array(b.length), half = (b.length + 1) >> 1;
   for (let i = 0, e = 0; e < half; e++, i += 2) out[i] = b[e];
   for (let i = 1, e = half; e < b.length; e++, i += 2) out[i] = b[e];
+  return out;
+}
+
+/**
+ * PXR24 data as an uncompressed block has it, `size` bytes. Each channel's row is
+ * the differences between its numbers, all their top bytes first, then the next
+ * ones down. A 32-bit float's lowest byte isn't kept.
+ */
+function unpxr24(b, size, planes, y0, h) {
+  const out = new Uint8Array(size);
+  let i = 0, o = 0;
+  for (let y = y0; y < y0 + h; y++) {
+    for (const { nx, ys, bytes, kept } of planes) {
+      if (y % ys) continue;
+      for (let x = 0, v = 0; x < nx; x++, i++) {
+        let d = 0;
+        for (let k = 0; k < kept; k++) d = (d << 8) | b[i + k * nx];
+        v = (v + (d << (8 * (bytes - kept)))) | 0;
+        for (let k = 0; k < bytes; k++) out[o++] = v >> (8 * k);
+      }
+      i += nx * (kept - 1);
+    }
+  }
   return out;
 }
 
@@ -396,13 +419,18 @@ export async function readExr(blob, check, k = 0) {
     if ((multi && le32(b, 0) !== im.index) || (tile ? le32(b, q) !== tx || le32(b, q + 4) !== ty : (le32(b, q) | 0) !== y0)) {
       throw damaged("a block isn't where it says");
     }
-    const planes = channels.map((c) => ({ nx: samples(x0, w, c.xs), ny: samples(y0, h, c.ys), words: c.bytes / 2, ys: c.ys }));
-    const want = planes.reduce((n, c) => n + c.nx * c.ny * c.words * 2, 0);
+    const planes = channels.map((c) => ({ nx: samples(x0, w, c.xs), ny: samples(y0, h, c.ys), words: c.bytes / 2, ys: c.ys, bytes: c.bytes, kept: compression === PXR24 && c.type === FLOAT ? 3 : c.bytes }));
+    const want = planes.reduce((n, c) => n + c.nx * c.ny * c.bytes, 0);
+    const packed = planes.reduce((n, c) => n + c.nx * c.ny * c.kept, 0); // what Deflate gives: less than `want` for PXR24's floats
     // Deflate can't shrink more than 1032 times, and PIZ about 450: don't make room for what can't be there.
-    if (size > want || want > size * 1100 || (!compression && size !== want)) throw damaged('a block of the wrong size');
+    if (size > want || packed > size * 1100 || (!compression && size !== want)) throw damaged('a block of the wrong size');
     let raw = await read(at[n] + head, size);
     if (raw.length < size) continue;
-    if (size < want) raw = unpiz ? unpiz(raw, want, planes, y0, h) : unmix(compression === RLE ? unrle(raw, want) : await inflate(raw, want));
+    if (size < want) {
+      if (unpiz) raw = unpiz(raw, want, planes, y0, h);
+      else if (compression === PXR24) raw = unpxr24(await inflate(raw, packed, 'PXR24'), want, planes, y0, h);
+      else raw = unmix(compression === RLE ? unrle(raw, want) : await inflate(raw, want));
+    }
 
     const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
     let p = 0;

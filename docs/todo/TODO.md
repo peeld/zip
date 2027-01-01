@@ -2,8 +2,8 @@
 
 ## Next up
 In this order, as a suggestion. None has a plan beyond what's here.
-1. **PXR24 in `.exr`** (ZIP with 24-bit floats), then B44 and DWA: refused now. PIZ is done:
-   see [../done/2027-01-01-exr-piz.md](../done/2027-01-01-exr-piz.md).
+1. **B44 in `.exr`**, then DWA: refused now. PIZ and PXR24 are done:
+   see [../done/2027-01-01-exr-piz.md](../done/2027-01-01-exr-piz.md) and [../done/2027-01-01-exr-pxr24.md](../done/2027-01-01-exr-pxr24.md).
 2. **Passwords in `un7z`**: `lib/rarcrypt.js` has the AES-CBC it needs, and the panel can ask before the list. See [new-ops.md](new-ops.md), "Follow-ups".
 
 HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, `audio` and the archive commands up to `unrar` are done: see [../done/](../done/).
@@ -13,7 +13,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
   in `main`). Run `git status` first: a finished feature waits there, uncommitted, until
   someone asks for the commit.
 - The last full test run, with `unlha` in: 2301 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
-  What came after it has only had runs by area (the last: `images`, 713 passed, and `files viewer shell lazy csp base64`, 0 failed), so a full run is due.
+  What came after it has only had runs by area (the last: `images`, 719 passed, and `files viewer shell lazy csp base64`, 0 failed), so a full run is due.
   Now and then a `cli-zc*.zip: no password / a wrong one` check fails by chance: 1 wrong ZipCrypto password in 256
   gets past its check byte, and 7-Zip salts those zips afresh each run. Run it again. Use a Python with a recent Pillow; see the README, "Test".
 - A quicker loop than the full run (a few minutes): `python3 test/run_tests.py <area or command>`, see the README.
@@ -25,7 +25,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
   `unlha` was compared with lhasa on 233 of them ([../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)),
   and `unrar` with the `unrar` tool on libarchive's and rarfile's. Small ones can go in `test/` (`test/rar/`, `test/audio/`), with a README saying whose they are.
 - Pillow isn't always right (BC6H, one kind of `.icns`): when it disagrees, find a second opinion before changing our code.
-- Still to try by hand: a .cr3 taken with the camera turned (or from another camera than an EOS 250D), a real block-compressed (BC1 to BC7) .dds, a real .exr with tiles, parts or chroma, or in PIZ from another program, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a large encrypted .rar made by RAR 4 and 5, a real macOS .xip and a .pkg with a pbzx payload, and the
+- Still to try by hand: a .cr3 taken with the camera turned (or from another camera than an EOS 250D), a real block-compressed (BC1 to BC7) .dds, a real .exr with tiles, parts or chroma, or in PIZ or PXR24 from another program, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a large encrypted .rar made by RAR 4 and 5, a real macOS .xip and a .pkg with a pbzx payload, and the
   commands the README's browser table marks "untested" in Chrome and Safari.
 
 ## Home page

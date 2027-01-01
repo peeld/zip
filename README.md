@@ -399,8 +399,8 @@ the first page of a TIFF (or `-f`'s), the merged image of a layered file (or
   which loses the colour of fully transparent pixels.
 - A DDS is read by `lib/dds.js`: BC1 to BC7 (DXT, ATI1 / ATI2), uncompressed and
   float. Floats become sRGB, clipped to 0-1, so anything brighter is white.
-- An OpenEXR file is read by `lib/exr.js`: uncompressed, RLE, ZIP or PIZ, in rows or tiles,
-  shown as a float DDS is. PXR24, B44 and DWA aren't read, nor is deep data.
+- An OpenEXR file is read by `lib/exr.js`: uncompressed, RLE, ZIP, PXR24 or PIZ, in rows or tiles,
+  shown as a float DDS is. B44 and DWA aren't read, nor is deep data.
 - A TGA has no magic number: one is recognised by its TGA 2.0 footer or a
   `.tga` name. A 32-bit TGA whose alpha is all zero is taken as opaque.
 - At most 32767 pixels a side and 16384² pixels in all (Chrome's canvas

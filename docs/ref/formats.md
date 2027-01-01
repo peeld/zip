@@ -950,12 +950,15 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - **OpenEXR (`lib/exr.js`)**, loaded only for one (`76 2F 31 01`). Little-endian.
   A version number with flags (0x200 tiles, 0x800 deep, 0x1000 several parts),
   a header of named attributes a part, then a table of 64-bit block offsets a part, then the blocks.
-  - A block is a few rows (1, 16 for ZIP or 32 for PIZ) or a tile, and starts with its
+  - A block is a few rows (1, 16 for ZIP and PXR24 or 32 for PIZ) or a tile, and starts with its
     place (and its part, when there are several) and its size. In it, row by row, each channel's
     numbers for that row, channels in name order. An offset of 0 is a block that was never written.
   - RLE and ZIP: the bytes are split into even ones then odd ones, then each is
     kept as the difference from the last, + 128; then packed. A block that
     wouldn't get smaller is stored as it is, which only its size says.
+  - PXR24 is Deflate too, without the split into even and odd bytes. Each channel's row is kept as the
+    differences between its numbers (from 0, wrapping round): all their top bytes, then the next ones
+    down. A 32-bit float loses its lowest byte, so 3 are kept; 16-bit floats and whole numbers are exact.
   - PIZ (`lib/piz.js`) sees only 16-bit numbers (a 32-bit one is two), one channel after another. A block is:
     a bitmap of the values used (its first and last byte's places, then those bytes), a length, and Huffman data.
     - The values are numbered from 0 in order (0 always counts), and each channel goes through a 2D Haar wavelet.
@@ -970,6 +973,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
     Y with RY and BY is brightness and chroma: R = (RY + 1) × Y, B = (BY + 1) × Y.
   - Colours are multiplied by the alpha, in linear light: divided before they're made sRGB.
   - Before making room for a block, its size is checked against the most Deflate can unpack (1032 times); PIZ stays under 460.
+    For PXR24 that's the size before the floats' lowest bytes are put back: a flat block of them can shrink 1376 times.
 - **Photoshop (.psd, .psb) is ours (`lib/psd.js`)**, loaded only for one.
   `sniffType` knows `8BPS` (version 1 PSD, 2 PSB). `psdInfo(blob)` reads the
   header, the image resources (1057 version info: `hasRealMergedData`; 1039

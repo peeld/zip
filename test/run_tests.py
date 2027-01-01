@@ -3934,6 +3934,19 @@ def exr_squash(raw: bytes, how: int) -> bytes:
     return packed if len(packed) < len(raw) else raw
 
 
+def exr_pxr24(rows: list, raw: bytes) -> bytes:
+    """A block as PXR24 keeps it. `rows`: (format, numbers) for each channel's row. Differences, top bytes first; a 32-bit float loses its lowest byte."""
+    planes = b""
+    for form, values in rows:
+        size = struct.calcsize(form)
+        whole = [int.from_bytes(struct.pack("<" + form, v), "little") >> (8 if form == "f" else 0) for v in values]
+        kept = 3 if form == "f" else size
+        steps = [(b - a) % 256 ** kept for a, b in zip([0] + whole, whole)]
+        planes += b"".join(bytes(s >> 8 * k & 255 for s in steps) for k in reversed(range(kept)))
+    packed = zlib.compress(planes)
+    return packed if len(packed) < len(raw) else raw
+
+
 def exr_file(parts: list, *, unwritten=()) -> bytes:
     """An .exr by the documented layout. A part: { size: (w, h), channels: { name: (format 'e' / 'f' / 'I', value(x, y)) },
     how (compression), at (the data window's corner), view (the display window: x0, y0, x1, y1), step ({ name: 2 }: every second pixel),
@@ -3949,10 +3962,10 @@ def exr_file(parts: list, *, unwritten=()) -> bytes:
         chans = b"".join(n.encode() + b"\0" + struct.pack("<4I", "Ief".index(p["channels"][n][0]), 0, step.get(n, 1), step.get(n, 1)) for n in names)
 
         def block(bx, by, bw, bh):
-            raw = b"".join(struct.pack(f"<{p['channels'][n][0]}", p["channels"][n][1](x, y))
-                           for y in range(by, by + bh) for n in names if y % step.get(n, 1) == 0
-                           for x in range(bx, bx + bw) if x % step.get(n, 1) == 0)
-            return exr_squash(raw, how)
+            rows = [(p["channels"][n][0], [p["channels"][n][1](x, y) for x in range(bx, bx + bw) if x % step.get(n, 1) == 0])
+                    for y in range(by, by + bh) for n in names if y % step.get(n, 1) == 0]
+            raw = b"".join(struct.pack(f"<{len(values)}{form}", *values) for form, values in rows)
+            return exr_pxr24(rows, raw) if how == 5 else exr_squash(raw, how)
 
         made = []
         if tile:
@@ -4001,7 +4014,7 @@ def layered_exr() -> bytes:
     diffuse = {n: c for n, c in exr_channels(pattern(w, h), "diffuse.").items() if n != "diffuse.A"}
     return exr_file([
         {"name": "main", "size": (w, h), "how": 3, "channels": {**diffuse, **exr_channels(alpha_pattern(w, h)), "Z": ("f", lambda x, y: x / 39)}},
-        {"name": "extra", "size": (20, 10), "how": 5, "channels": {"Y": ("e", lambda x, y: 0)}}])
+        {"name": "extra", "size": (20, 10), "how": 6, "channels": {"Y": ("e", lambda x, y: 0)}}])
 
 
 def piz_files() -> dict:
@@ -4047,7 +4060,7 @@ def make_exr_fixtures(d: Path):
     px = im.load()
     # A clear pixel has no colour left once it's multiplied by its alpha.
     rgba = lambda x, y: px[x, y] if px[x, y][3] else (0, 0, 0, 0)
-    for how, label in enumerate(["uncompressed", "RLE", "ZIP (single rows)", "ZIP"]):
+    for how, label in [(0, "uncompressed"), (1, "RLE"), (2, "ZIP (single rows)"), (3, "ZIP"), (5, "PXR24")]:
         add(f"half{how}", f"RGBA float, 16-bit, {label}", rgba, {"size": (37, 35), "how": how, "channels": exr_channels(im, form="e")})
         add(f"float{how}", f"RGBA float, 32-bit, {label}", rgba, {"size": (37, 35), "how": how, "channels": exr_channels(im, form="f")})
     add("down", "RGBA float, 16-bit, ZIP", rgba, {"size": (37, 35), "how": 3, "down": True, "channels": exr_channels(im)})
@@ -4060,6 +4073,11 @@ def make_exr_fixtures(d: Path):
     add("uint", "one channel whole numbers, 32-bit, RLE", lambda x, y: grey(x), {"size": (5, 3), "how": 1, "channels": {"id": ("I", lambda x, y: x)}})
     add("mixed", "RGB float, 32-bit, ZIP", lambda x, y: (linear_srgb(x / 20), linear_srgb(0.5), linear_srgb(y / 20), 255),
         {"size": (21, 20), "how": 3, "channels": {"R": ("f", lambda x, y: x / 20), "G": ("e", lambda x, y: 0.5), "B": ("e", lambda x, y: y / 20), "AA": ("I", lambda x, y: 9)}})
+    add("pxr24-tiles", "RGB float, 32-bit, PXR24", lambda x, y: (linear_srgb(x / 40), linear_srgb(0.5), linear_srgb(y / 30), 255),
+        {"size": (40, 30), "how": 5, "tile": (16, 12), "channels": {"R": ("f", lambda x, y: x / 40), "G": ("e", lambda x, y: 0.5), "B": ("f", lambda x, y: y / 30), "AA": ("I", lambda x, y: x * 99999)}})
+    add("pxr24-uint", "one channel whole numbers, 32-bit, PXR24", lambda x, y: grey(x % 2), {"size": (40, 20), "how": 5, "channels": {"id": ("I", lambda x, y: x % 2)}})
+    # All one colour: a 32-bit float block shrinks by a third more than Deflate alone can, and isn't taken for a damaged one.
+    add("pxr24-flat", "grey float, 32-bit, PXR24", lambda x, y: (0, 0, 0, 255), {"size": (4000, 16), "how": 5, "channels": {"Y": ("f", lambda x, y: 0)}})
     add("normal", "XYZ float, 16-bit, ZIP (single rows)", lambda x, y: (linear_srgb(x / 9 - 0.5), 255, linear_srgb(y / 9), 255),
         {"size": (10, 10), "how": 2, "channels": {"N.X": ("e", lambda x, y: x / 9 - 0.5), "N.Y": ("e", lambda x, y: 1), "N.Z": ("e", lambda x, y: y / 9)}})
 
@@ -4070,7 +4088,7 @@ def make_exr_fixtures(d: Path):
         v = luma(x, y)
         r, b = (red(x, y) + 1) * v, (blue(x, y) + 1) * v
         return linear_srgb(r), linear_srgb((v - 0.2126 * r - 0.0722 * b) / 0.7152), linear_srgb(b), 255
-    for how, label in [(0, "uncompressed"), (3, "ZIP")]:
+    for how, label in [(0, "uncompressed"), (3, "ZIP"), (5, "PXR24")]:
         add(f"chroma{how}", f"luma and chroma float, 16-bit, {label}", chroma, {"size": (24, 20), "at": (4, 2), "how": how, "step": {"RY": 2, "BY": 2},
             "channels": {"Y": ("e", luma), "RY": ("e", red), "BY": ("e", blue)}})
 

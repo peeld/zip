@@ -14,6 +14,12 @@ each command does, deploy, test dependencies).
   [formats.md](docs/ref/formats.md) (every lib's format notes, workers, the
   untrusted-content rules), [command-line.md](docs/ref/command-line.md).
 - **What was done and why:** `docs/done/YYYY-MM-DD-<topic>.md`, one per feature.
+- **OpenEXR's own library**, to check `lib/exr.js` against (on this machine, not in the repo):
+  3.4.3, static, in `/data/git/recorder/build_pkg/usr/openexr-static-gcc11-3.4.3`
+  (`include/`, `lib/`), with Imath beside it in `imath-static-gcc11-3.2.2`.
+  `test/exr/topiz.cpp` is a small program that uses it. Link it in this order:
+  `-lOpenEXR-3_4 -lOpenEXRCore-3_4 -lIlmThread-3_4 -lIex-3_4 -lImath-3_2 -lopenjph -lpthread -ldl`.
+  Don't search the whole disk for it: that takes minutes.
 
 ## Rules the code keeps
 - The page has `connect-src 'none'` (in `.htaccess` and a `<meta>` CSP). The
