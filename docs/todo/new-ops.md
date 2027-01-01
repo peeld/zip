@@ -9,8 +9,8 @@ and a .deb's `data.tar.zst`), `bunzip2` (.bz2; also .tar.bz2 / .cpio.bz2),
 `zlib` / `unzlib` (.zz, git objects), `lz4` / `unlz4` (.lz4 frames and the kernel's legacy format; also .tar.lz4 /
 .cpio.lz4 and an lz4 initramfs), `unlzip` (.lz; also .tar.lz / .cpio.lz), `uncompress` (.Z), `unlzop` (.lzo, and an lzo initramfs), `un7z` (.7z: LZMA, LZMA2, Deflate, Deflate64, BZip2, Copy, zstd, with BCJ x86 /
 Delta). unzip also reads Deflate64 / bzip2 / LZMA / zstd / xz entries and encrypted
-zips (ZipCrypto, WinZip AES), and uncpio reads a whole initramfs and .rpm packages. Tier 1 is done. `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done, and `unsquashfs` (squashfs 4, every compressor, AppImages), and `unxar` (.xar, macOS .pkg and .xip) and `uncab` (.cab: MSZIP, LZX) and `unlha` (.lzh: lh0, lh1, lh4 to lh7). Tier 2 left:
-unrar (stored only). How the built ones behave, and the decisions they settled:
+zips (ZipCrypto, WinZip AES), and uncpio reads a whole initramfs and .rpm packages. Tier 1 is done. `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done, and `unsquashfs` (squashfs 4, every compressor, AppImages), and `unxar` (.xar, macOS .pkg and .xip) and `uncab` (.cab: MSZIP, LZX) and `unlha` (.lzh: lh0, lh1, lh4 to lh7)
+and `unrar` (.rar 4 and 5, compressed too). Tier 2 is done. How the built ones behave, and the decisions they settled:
 [../ref/formats.md](../ref/formats.md).
 
 The site has no build step and stays light. Small third-party libraries are
@@ -139,6 +139,13 @@ and add their content type to the registry `sniff` list (see
 - [ ] unlzip: lzip's own recovery tricks (`lziprecover`) aren't done; a damaged member is an error.
 - [ ] uncab: several cabs of a set opened together; the cab inside an .msi (an OLE2 file) or a self-extracting .exe; Quantum.
 - [ ] unlha: self-extracting archives (the headers start somewhere in the program); LArc's lz5 and lzs (small); MacBinary headers taken off; a choice of charset for names.
+- [ ] unrar: passwords. `archiveOp` has the field already (`encrypted`, and errors with `password`: see `lib/zip.js`). Version 5: the
+  salt, IV and a password check are in the file's extra field 1, which `file5` skips; the key is PBKDF2 with HMAC-SHA-256, then AES-256-CBC. Version 4: a salt after the name
+  (flag `0x400`), a key from 262,144 rounds of SHA-1, then AES-128-CBC. `lib/zipcrypt.js` only has AES for
+  encryption (CTR) and PBKDF2 with SHA-1. `crypto.subtle` is there only on https or localhost. An encrypted list of files (`-hp`) has the same keys around each header.
+  `locked5`, `locked4`, `lockedlist5` and `lockedlist4` in `test/rar/` are samples; their passwords are in the two projects' tests.
+- [ ] unrar: several parts of a set opened together (`set.part01`, `set.part02`); self-extracting .exe files (the archive starts somewhere in the program); RAR 2's compression.
+- [ ] unzip, un7z: PPMd. `lib/ppmd.js` has the model for 7z's, but RAR's range coder; 7z's differs. Zip uses another variant (I).
 - [ ] unxar: open a .pkg's payload in one step (it's saved and opened with `uncpio` now); show who signed it.
 - [ ] zlib: no level option (`CompressionStream` has none).
 - [ ] unbase64: skip PEM `-----BEGIN …` / `-----END …` lines instead of
@@ -150,27 +157,20 @@ Done: all of it (zlib last).
 
 ## Tier 2: pure JS, a real decoder
 
-| Command | Format | Work | Notes |
-|---|---|---|---|
-| `unrar` (stored only) | .rar v4/v5, store method | small–med | Parse headers to **list** any RAR and extract *stored* (uncompressed) entries. A useful stepping stone, but most real RARs are compressed. |
-
 Done: `uncompress` ([../done/2026-12-29-uncompress.md](../done/2026-12-29-uncompress.md)),
 `unlzop` ([../done/2026-12-30-unlzop.md](../done/2026-12-30-unlzop.md)),
 `unxar` ([../done/2026-12-30-unxar.md](../done/2026-12-30-unxar.md)),
-`uncab` ([../done/2026-12-30-uncab.md](../done/2026-12-30-uncab.md)) and
-`unlha` ([../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)).
+`uncab` ([../done/2026-12-30-uncab.md](../done/2026-12-30-uncab.md)),
+`unlha` ([../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)) and
+`unrar` ([../done/2027-01-01-unrar.md](../done/2027-01-01-unrar.md)).
 
 ## Tier 3: WebAssembly / licensing
 
-- **RAR extraction (compressed):** RAR 2.9/4 and RAR5 decompression is large
-  and complex. Realistic route: a wasm build of `unrar` or libarchive. The
-  unRAR license allows extraction code but forbids using it to make a RAR
-  *compressor*. **Creating RAR files: not doing it.** It's proprietary, and
-  the only way is the paid `rar` tool.
+- **Creating RAR files: not doing it.** It's proprietary, and the only way is the paid `rar` tool.
 - **libarchive.wasm behind `open`:** one ~1 MB wasm that reads
   rar, 7z (all codecs), cab, iso/udf, lha, xar, … `open` exists now (it
   hands a file to the command that reads it), so libarchive could be the
-  reader it falls back to, in place of the Tier 2 decoders not yet written. The CSP allows wasm now
+  reader it falls back to. Less use now that Tier 2 is done by hand. The CSP allows wasm now
   (`core/wasm.js`). Still needs a library license check (libarchive is BSD; its bundled
   unrar code is under the unRAR license).
 - **Compressors:** xz, bzip2, 7z, zstd *encoding* all realistically
@@ -188,8 +188,5 @@ Done: `uncompress` ([../done/2026-12-29-uncompress.md](../done/2026-12-29-uncomp
   `open` hands a file to the command that reads it. The `un*` commands stay
   as they are, not aliases: each keeps its own panel, and a decompressor
   still gives a `.tar.gz` as a `.tar` when it's the running command.
-- Tier 3 path: hand-written Tier 2 decoders (small, no CSP change) vs one
-  libarchive.wasm (huge coverage, ~1 MB). If RAR support
-  matters, it's libarchive, and then most of Tier 2 isn't worth writing
-  except gunzip/untar. (unxz is now written by hand; ~800 lines with the
-  container.)
+- ~~Hand-written Tier 2 decoders or one libarchive.wasm (~1 MB)?~~ Settled: all of Tier 2,
+  RAR included, is written by hand.

@@ -86,7 +86,7 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
     so we never start one that way.
   - **What runs there:** only the jobs in `lib/tasks.js` (unxz, unzstd,
     bunzip2, unlz4, unlzip, unlzop, uncompress, lz4 compression, a zip entry for methods 12/14/93/95, a 7z folder,
-    one squashfs file, one xar file, a cab folder, a file in an LHA archive, pbzx, an image conversion, a thumbnail). A message names
+    one squashfs file, one xar file, a cab folder, a file in an LHA archive, a RAR file or solid run of them, pbzx, an image conversion, a thumbnail). A message names
     a task; it never carries a module URL or code. `offload(task, blob, args)`
     returns a ReadableStream. The Blob is sent (cheap: no copy), chunks come
     back transferred, and the worker decodes one chunk ahead of the reader.
@@ -1355,6 +1355,28 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - A damaged header stops the list there; the files before it can still be read.
 - Tests: `lha_entry` and `LhaPacker` (a small compressor for lh1 and lh4 to lh7) in `run_tests.py`. lhasa's own sample
   archives were tried by hand (see [../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)).
+
+## RAR (`lib/rar.js`, `lib/unrar.js`, `lib/ppmd.js`)
+- Our own, decode only. Headers are from RARLAB's technote (version 5) and the usual descriptions (4);
+  the compression was checked against libarchive's readers and `unrar`. No packer, not even in the tests: the
+  format is RARLAB's own, and unRAR's licence forbids using its source to make one.
+- **Blocks:** a header with its CRC, then maybe data. Version 5's numbers are mostly vint (7 bits a byte);
+  4's have fixed sizes. Service blocks (comments, recovery records, the quick open list) are skipped.
+- **Chains:** in a solid archive a file's matches reach into the files before it. `readRar` puts each run of them in
+  `a.chains`; stored files stand alone. One worker job (`rar`) decodes a chain and gives out the files from a
+  given one on, so "Extract all" goes through it once (`rarWalk`). When one file of a chain can't be read, neither can those after it.
+- **Version 5** (`file5`): blocks of a known size, with Huffman codes of up to 15 bits. **2.9** (`file3`): one run of bits, with new codes or
+  PPMd anywhere in it. After a file that ends in PPMd, the next one always starts with a new header (`unicode4.rar`).
+- **Filters** undo what the packer did to help compression: delta, x86 calls (E8, E8E9), ARM; in 2.9 also Itanium, RGB and audio.
+  They change what comes out but not the window, so output waits in the window until a filter's whole block is there. 2.9 sends
+  each as a program for a virtual machine, known here by its length and CRC; any other is refused, as in `unrar` 5 and later.
+- **The window** is a ring, no larger than the chain's output needs, and 1 GB at most.
+- **Names:** UTF-8 in 5. In 4, UTF-8, or a plain name and a coded UTF-16 one (`wideName`), or with nothing to say which: UTF-8 if valid, else Latin.
+- **The same file twice** (`rar -oi`) is a header that names the first, and is extracted from that one's data. Hard and symbolic links are only listed.
+- 40 to 170 MB/s in Node.
+- Tests: `test/rar/` has archives made by RAR (see its README), and the MD5s `unrar` gives for them are in `RAR_FILES`. No
+  sample has every filter, so `RarBits` in `run_tests.py` writes data with no matches and one filter; the CRC is of what `unrar` made
+  of it. RAR's own programs aren't there either: `crc_forged` makes some with the same length and CRC.
 
 ## pbzx (`lib/pbzx.js`)
 - What Apple wraps the cpio in a .pkg's `Payload` or a .xip's `Content` with. No spec: the

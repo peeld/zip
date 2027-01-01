@@ -2,18 +2,18 @@
 
 ## Next up
 In this order, as a suggestion. None has a plan beyond what's here.
-1. **`unrar`**, which lists any RAR and extracts stored files: see the Tier 2 table in [new-ops.md](new-ops.md). Most
-   files in real ones are compressed: of nine tried, every one had some compressed files, and three had nothing else. So it will often only list.
-2. **`.exr`**: floats in linear light, so shown as `lib/dds.js` shows them (sRGB, clipped to 0-1). It has its own
+1. **`.exr`**: floats in linear light, so shown as `lib/dds.js` shows them (sRGB, clipped to 0-1). It has its own
    compressions (ZIP, PIZ, PXR24, B44, DWA) and tiles as well as rows; start with none, RLE and ZIP, and refuse the rest by name.
+2. **Passwords in `unrar`**: encrypted files are common, and only listed now. What it needs is in [new-ops.md](new-ops.md), "Follow-ups".
 
-HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `pdf`, `audio` and the archive commands up to `unlha` are done: see [../done/](../done/).
+HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `pdf`, `audio` and the archive commands up to `unrar` are done: see [../done/](../done/).
 
 ## Picking this up
 - Work is on `main`, one commit per feature (the `zlib` branch is older work, all of it
   in `main`). Run `git status` first: a finished feature waits there, uncommitted, until
   someone asks for the commit.
 - The last full test run, with `unlha` in: 2301 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
+  What came after it has only had runs by area (the last: `rar lha files shell lazy csp`, 451 passed, 0 failed), so a full run is due.
   Now and then a `cli-zc*.zip: no password / a wrong one` check fails by chance: 1 wrong ZipCrypto password in 256
   gets past its check byte, and 7-Zip salts those zips afresh each run. Run it again. Use a Python with a recent Pillow; see the README, "Test".
 - A quicker loop than the full run (a few minutes): `python3 test/run_tests.py <area or command>`, see the README.
@@ -21,7 +21,8 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `pdf`, `audio` 
   `lib/` runs in Node on real files, except what needs a canvas.
 - The suite sets `setOffloadThreshold(0)`, so every decode goes through a worker. A test must not reset it: later checks count worker jobs.
 - For a format with no spec, another open source reader is the best check, and its own test files are good samples:
-  `unlha` was compared with lhasa on 233 of them ([../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)).
+  `unlha` was compared with lhasa on 233 of them ([../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)),
+  and `unrar` with the `unrar` tool on libarchive's and rarfile's. Small ones can go in `test/` (`test/rar/`, `test/audio/`), with a README saying whose they are.
 - Pillow isn't always right (BC6H, one kind of `.icns`): when it disagrees, find a second opinion before changing our code.
 - Still to try by hand: a .cr3 taken with the camera turned (or from another camera than an EOS 250D), a real block-compressed (BC1 to BC7) .dds, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a real macOS .xip and a .pkg with a pbzx payload, and the
   commands the README's browser table marks "untested" in Chrome and Safari.
@@ -43,7 +44,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `pdf`, `audio` 
 - [ ] Multi-GB outputs: every op now builds its output as a Blob in the "made" list (`core/products.js`) before it's saved, so memory isn't flat any more. Options: a "make straight to a file" path when `showSaveFilePicker` exists and the input is large, or keep the product as a file handle instead of a Blob.
 - [ ] Fallback "Extract all" for Firefox/Safari (unzip, untar, unar, uncpio, `core/archive.js`): offer a single re-zipped download, or a warning, instead of many separate downloads.
 - [ ] Decode CP437 file names when the UTF-8 flag isn't set.
-- [ ] Web Workers: the JS decoders (unxz, unzstd, bunzip2, unlz4, unlzip, unlzop, uncompress, zip methods 12/14/93/95, 7z folders, one squashfs, xar or LHA file, cab folders) run in one (`lib/offload.js`). Still on the page: hashing (`hash`, ~65 MB/s for SHA-512), the 7z header, squashfs metadata and "Extract all", peeks. A future wasm codec would go in a worker the same way (`lib/tasks.js`).
+- [ ] Web Workers: the JS decoders (unxz, unzstd, bunzip2, unlz4, unlzip, unlzop, uncompress, zip methods 12/14/93/95, 7z folders, one squashfs, xar or LHA file, RAR files, cab folders) run in one (`lib/offload.js`). Still on the page: hashing (`hash`, ~65 MB/s for SHA-512), the 7z header, squashfs metadata and "Extract all", peeks. A future wasm codec would go in a worker the same way (`lib/tasks.js`).
 - [ ] Optional: a service worker so the app works offline (supports the "nothing is uploaded" claim).
 
 ## Viewer ("view" in unzip, untar, and the transform ops)
@@ -58,7 +59,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `pdf`, `audio` 
 ## New ops
 - [ ] `crop` follow-ups: picking a frame, page or layer, SVG, several images with one box. See [../done/2026-12-29-crop.md](../done/2026-12-29-crop.md).
 - [ ] Image follow-ups: phase 7 is done (see "Next up"). `convert` (the browser's codecs, our own GIF (with `-c` colours and `--no-dither`) / ICO / TGA / QOI / PNM / TIFF (in and out, fax too), SVG in, resize, quality, a background colour) is done. `sheet` shows a preview ([../done/2027-01-01-sheet-preview.md](../done/2027-01-01-sheet-preview.md)); `animate` and `pdf` could too. See [images.md](images.md).
-- [ ] More archive / compression / encoding commands (Tier 2 left: unrar for stored entries; then rar), in tiers by difficulty, plus follow-ups on gzip/brotli/xz/zstd/bzip2/lz4/lzip/7z/iso/squashfs/base64/tar/ar/cpio/uu/hex/hash/encode. `unlzip`, `uncompress`, `unlzop`, `unxar`, `uncab`, `unlha` and `unsquashfs` (AppImages too) are done. See [new-ops.md](new-ops.md).
+- [ ] More archive / compression / encoding commands (Tier 2 is done), in tiers by difficulty, plus follow-ups on gzip/brotli/xz/zstd/bzip2/lz4/lzip/7z/iso/squashfs/base64/tar/ar/cpio/uu/hex/hash/encode. `unlzip`, `uncompress`, `unlzop`, `unxar`, `uncab`, `unlha`, `unrar` and `unsquashfs` (AppImages too) are done. See [new-ops.md](new-ops.md).
 - [ ] `file` / `open` follow-ups: `file` names many more formats than any op reads (executables, fonts, databases, video, …), from the first 4 KB; deeper looks (an ELF's PIE flag from its dynamic section, video codecs, zip contents past the names) aren't done. `open` with several files (a split 7z) isn't. See [../done/2026-12-26-file-and-open.md](../done/2026-12-26-file-and-open.md).
 
 ## Later

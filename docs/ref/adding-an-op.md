@@ -37,6 +37,10 @@ public/
     cab.js                        readCab, openCabEntry, cabWalk, cabFolder, isCab (.cab, decode only)
     lzx.js                        LzxDecoder (LZX as cabs use it)
     lha.js                        readLha, openLhaEntry, lhaData, isLha (.lzh / .lha, decode only)
+    rar.js                        readRar, openRarEntry, rarWalk, rarData, rarVersion (.rar 4 and 5, decode only)
+    unrar.js                      Unrar: RAR's decompression (2.9 and 5), for rar.js
+    ppmd.js                       Ppmd: PPMd variant H with RAR's range coder, decode only
+    blake2sp.js                   blake2sp (RAR 5's other checksum)
     lzo.js                        lzo1xDecode (one LZO1X block, for squashfs and lzop)
     lzip.js                       unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize (.lz, decode only, on lzma.js)
     lzop.js                       unlzop, lzopInfo, unlzopName (.lzo, decode only, on lzo.js)
@@ -77,7 +81,7 @@ public/
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (lame)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ unxar/ uncab/ unlha/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/ pdf/ audio/   one op.js each
+    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ unxar/ uncab/ unlha/ unrar/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/ pdf/ audio/   one op.js each
 ```
 
 Rules:

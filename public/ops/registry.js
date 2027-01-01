@@ -86,6 +86,9 @@ export const OPS = [
     input: { accept: '.cab,.msu,application/vnd.ms-cab-compressed', sniff: ['cab'] } },
   { id: 'unlha', group: 'archive', title: 'Open an LHA archive', description: 'View the files in a .lzh or .lha archive and extract them.',
     input: { accept: '.lzh,.lha,application/x-lzh-compressed', sniff: ['lzh'] } },
+  // .cbr: a comic book, which is a RAR of pictures. Some are really zips, and go to unzip by content.
+  { id: 'unrar', group: 'archive', title: 'Open a RAR archive', description: 'View the files in a .rar (or .cbr) archive and extract them.',
+    input: { accept: '.rar,.cbr,application/vnd.rar,application/x-rar-compressed', sniff: ['rar'] } },
   { id: 'gunzip', group: 'compress', title: 'Decompress a gzip file', description: 'Decompress a .gz file.',
     input: { accept: '.gz,.tgz,application/gzip,application/x-gzip', sniff: ['gz', 'tar.gz', 'cpio.gz', 'svgz'] } },
   { id: 'unxz', group: 'compress', title: 'Decompress an xz file', description: 'Decompress a .xz or .lzma file.', aliases: { unlzma: '' },

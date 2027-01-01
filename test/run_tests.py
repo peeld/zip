@@ -140,6 +140,7 @@ def make_fixtures(work: Path) -> dict:
     with concurrent.futures.ProcessPoolExecutor(4) as pool:
         lhas = pool.submit(make_lha_fixtures, work)
         xzs = pool.submit(make_xz_fixtures, work, src, text, png)
+        rars = pool.submit(make_rar_fixtures, work)
         cabs = pool.submit(make_cab_fixtures, work, src)
         inflates = pool.submit(make_inflate_fixtures, work, text)
         zstds = pool.submit(make_zstd_fixtures, work, src, text, png)
@@ -154,12 +155,12 @@ def make_fixtures(work: Path) -> dict:
         sqfs = pool.submit(make_squashfs_fixtures, work)
         images = pool.submit(make_image_fixtures, work)
     lhas, xzs, cabs, inflates, zstds, sevenzips, compresses, lz4s, \
-        lzips, lzops, xars, bzip2s, isos, sqfs, images = (f.result() for f in (
+        lzips, lzops, xars, bzip2s, isos, sqfs, images, rars = (f.result() for f in (
             lhas, xzs, cabs, inflates, zstds, sevenzips, compresses, lz4s,
-            lzips, lzops, xars, bzip2s, isos, sqfs, images))
+            lzips, lzops, xars, bzip2s, isos, sqfs, images, rars))
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
-                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "cabs": cabs, "lhas": lhas, "compresses": compresses, "squashfs": sqfs,
+                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "cabs": cabs, "lhas": lhas, "rars": rars, "compresses": compresses, "squashfs": sqfs,
                                                     "images": images, "isos": isos, "cryptZips": crypt_zips, "zlibs": zlibs}))
     return {"zips": zips}
 
@@ -1994,6 +1995,260 @@ def make_lha_fixtures(work: Path) -> list:
     (work / "badhead0.lzh").write_bytes(flip(first, 24))
     (work / "second.lzh").write_bytes(first + flip(first, 24))
     (work / "stored.lzh").write_bytes(lha_entry(0, "lh0", b"a.txt", hi, hi, size=9) + b"\0")
+    return out
+
+
+def vint(n: int) -> bytes:
+    out = bytearray()
+    while n > 127:
+        out.append(n & 127 | 128)
+        n >>= 7
+    return bytes(out + bytes([n]))
+
+
+def rar5_block(kind: int, body: bytes, data=b"", extra=b"", flags=0) -> bytes:
+    flags |= (1 if extra else 0) | (2 if data else 0)
+    h = vint(kind) + vint(flags) + (vint(len(extra)) if extra else b"") + (vint(len(data)) if data else b"") + body + extra
+    h = vint(len(h)) + h
+    return struct.pack("<I", zlib.crc32(h)) + h + data
+
+
+def rar5_file(name: str, packed: bytes, size=None, crc=None, method=0, kind=0, version=0, extra=(), flags=0, solid=False) -> bytes:
+    """One file of a version 5 archive. extra: [(type, bytes)]."""
+    body = vint(kind | 4) + vint(len(packed) if size is None else size) + vint(0o100644)
+    body += struct.pack("<I", zlib.crc32(packed) if crc is None else crc)
+    body += vint(version | solid << 6 | method << 7 | 5 << 10) + vint(1) + vint(len(name.encode())) + name.encode()
+    return rar5_block(2, body, packed, b"".join(vint(len(vint(t) + b)) + vint(t) + b for t, b in extra), flags)
+
+
+def rar5(*files: bytes, flags=0, end=True) -> bytes:
+    return b"Rar!\x1a\x07\x01\x00" + rar5_block(1, vint(flags)) + b"".join(files) + (rar5_block(5, b"\0") if end else b"")
+
+
+def rar4_block(kind: int, flags: int, body: bytes, data=b"") -> bytes:
+    h = struct.pack("<BHH", kind, flags, 7 + len(body)) + body
+    return struct.pack("<H", zlib.crc32(h) & 0xFFFF) + h + data
+
+
+def rar4_file(name: bytes, packed: bytes, size=None, crc=None, method=0, version=29, flags=0, system=2, mode=0x20) -> bytes:
+    body = struct.pack("<IIBIIBBHI", len(packed), len(packed) if size is None else size, system,
+                       zlib.crc32(packed) if crc is None else crc, 0x21 << 16, version, 0x30 + method, len(name), mode)
+    return rar4_block(0x74, 0x8000 | flags, body + name, packed)
+
+
+def rar4(*files: bytes, flags=0) -> bytes:
+    return b"Rar!\x1a\x07\x00" + rar4_block(0x73, flags, bytes(6)) + b"".join(files) + rar4_block(0x7B, 0x4000, b"")
+
+
+class RarBits:
+    """RAR data with no matches in it: each byte as a 9-bit code, and the calls for filters. It's not a
+    compressor (RAR's licence doesn't allow one): only a way to hand the reader each filter."""
+
+    def __init__(self):
+        self.acc = self.n = 0
+
+    def put(self, value, n):
+        self.acc = self.acc << n | value
+        self.n += n
+
+    def codes(self, symbols, total):
+        """9 bits for each of the first `symbols`, none for the rest."""
+        for s in range(20):  # the code for the lengths: 0, 9, 17 (repeat) and 19 (zeros), 2 bits each
+            self.put(2 if s in (0, 9, 17, 19) else 0, 4)
+        self.put(1, 2)
+        for first, code in ((symbols - 1, 2), (total - symbols, 3)):
+            while first:
+                n = min(first, 138)
+                if first - n and first - n < 11:
+                    n -= 11
+                self.put(code, 2)
+                self.put(n - 11, 7)
+                first -= n
+
+    def bytes(self):
+        pad = -self.n % 8
+        return (self.acc << pad).to_bytes((self.n + pad) // 8, "big")
+
+
+def rar5_filtered(data: bytes, kind: int, start: int, length: int, channels=1) -> bytes:
+    """Version 5 data: `data`, with filter `kind` over part of it."""
+    b = RarBits()
+    b.codes(257, 430)
+    for i in range(0, start):
+        b.put(data[i], 9)
+    b.put(256, 9)
+    for v in (0, length):
+        b.put(3, 2)
+        for i in range(4):
+            b.put(v >> 8 * i & 255, 8)
+    b.put(kind, 3)
+    if kind == 0:
+        b.put(channels - 1, 5)
+    for x in data[start:]:
+        b.put(x, 9)
+    bits = (b.n - 1) % 8
+    body = b.bytes()
+    size = len(body).to_bytes(3, "little")
+    flags = 0x80 | 0x40 | 2 << 3 | bits
+    return bytes([flags, 0x5A ^ flags ^ size[0] ^ size[1] ^ size[2]]) + size + body
+
+
+def crc_forged(n: int, crc: int) -> bytes:
+    """n bytes with this CRC-32, the first of which is the others XORed together. RAR 4's filters are programs, known by their
+    length and CRC, so these stand in for RAR's own."""
+    # CRC-32 is linear, and so is the XOR: 40 equations in the bits of the bytes 1 to 7 (and the first).
+    base = bytes(n)
+    rows = []
+    for bit in range(64):
+        b = bytearray(n)
+        b[bit // 8] = 1 << bit % 8
+        x = 0
+        for v in b:
+            x ^= v
+        rows.append(((zlib.crc32(b) ^ zlib.crc32(base)) | x << 32, 1 << bit))
+    want, take = crc ^ zlib.crc32(base), 0
+    for col in range(40):
+        pivot = next((r for r in rows if r[0] >> col & 1), None)
+        if pivot is None:
+            continue
+        rows = [(r[0] ^ pivot[0], r[1] ^ pivot[1]) if r[0] >> col & 1 else r for r in rows if r is not pivot]
+        if want >> col & 1:
+            want ^= pivot[0]
+            take ^= pivot[1]
+    out = take.to_bytes(8, "little") + bytes(n - 8)
+    assert zlib.crc32(out) == crc and not functools.reduce(int.__xor__, out)
+    return out
+
+
+def rar4_filtered(data: bytes, program: bytes, start: int, length: int, regs: dict) -> bytes:
+    """Version 2.9 data: `data`, with a filter over part of it."""
+    b = RarBits()
+    b.put(0, 2)  # LZ, and no codes kept from before
+    b.codes(258, 404)
+    for x in data[:start]:
+        b.put(x, 9)
+    f = RarBits()  # the filter: where, how long, its registers, and the program
+    number = lambda v: (f.put(3, 2), f.put(v, 32))
+    number(0)
+    number(length)
+    if regs:
+        f.put(sum(1 << i for i in regs), 7)
+        for i in sorted(regs):
+            number(regs[i])
+    number(len(program))
+    for x in program:
+        f.put(x, 8)
+    body = f.bytes()
+    b.put(257, 9)
+    b.put(0x20 | (0x10 if regs else 0) | 7, 8)
+    b.put(len(body), 16)
+    for x in body:
+        b.put(x, 8)
+    for x in data[start:]:
+        b.put(x, 9)
+    b.put(256, 9)
+    b.put(1, 2)  # the file's end, and new codes next
+    return b.bytes() + bytes(4)
+
+
+# What unrar 6.11 makes of the files in test/rar/: the MD5 of each.
+STEST = "2c3dc8055c457947e5a16d46c969ea79"
+RAR_BINS = {"test.bin": "2e01b70f6711145cfd2e52ed8b844060", "test1.bin": "b0ee823da852a3d713823eb5d04760bb",
+            "test2.bin": "dbd7c92b813bf96e9a78e87f18e2b7b9", "test3.bin": "47e419033b015612ca7e745e6f901520",
+            "test4.bin": "067610695188b994e2dec3b4543e62e6", "test5.bin": "b3e8652a5d66dc60fd78d720e21ec008",
+            "test6.bin": "c7333a188fb1d2bf893bd5d7d7764879"}
+RAR_FILES = {
+    "solid5.rar": (5, "best", RAR_BINS),
+    "blake2.rar": (5, "best", {"cebula.txt": "6c752dc783e3baf373af4079a08a5b9b"}),
+    "arm.rar": (5, "best", {"elf-Linux-ARMv7-ls": "de9f91f9cd038989fec8abf25031b42b"}),
+    "win5.rar": (5, "normal", RAR_BINS),
+    "set.part01.rar": (5, "best", {"cebula.txt": "6c752dc783e3baf373af4079a08a5b9b", **RAR_BINS}),
+    "copies5.rar": (5, "normal", {f"stest{i}.txt": STEST for i in range(1, 10)}),
+    "symlink5.rar": (5, "stored", {"data.txt": "6137cde4893c59f76f005a8123d8e8e6"}),
+    "solid4.rar": (4, "normal", {f"stest{i}.txt": STEST for i in (1, 2)}),
+    "unicode4.rar": (4, "best", {"уииоотивл.txt": "b026324c6904b2a9cb4b88d6d61c81d1", "𝐀𝐁𝐁𝐂.txt": "b026324c6904b2a9cb4b88d6d61c81d1"}),
+    "best4.rar": (4, "best", {"LibarchiveAddingTest.html": "78943e839b05c89a973845de122285a2", "testdir/test.txt": "f03f566a28784ddb31d216e6a5056e83",
+                              "testdir/LibarchiveAddingTest.html": "78943e839b05c89a973845de122285a2"}),
+    "blocks4.rar": (4, "normal", {"multi_lzss_blocks_test.txt": "10f7c5b39564a7cdf87fcade99578b17"}),  # 20 MB: more than the window
+    "win4.rar": (4, "stored", {"testdir/test.txt": "22bdcca706d19e6d73da148dc2d65c31", "test.txt": "22bdcca706d19e6d73da148dc2d65c31",
+                               "testshortcut.lnk": "6d5be1550717cd653aeda9e0773fbe64"}),
+}
+
+
+def make_rar_fixtures(work: Path) -> dict:
+    """test/rar/*, one archive for each filter, and headers by hand. Returns { file: [version, methods, { name: MD5 (None: not known) }] }."""
+    for f in (ROOT / "test" / "rar").glob("*.rar"):
+        shutil.copy(f, work / f"rar-{f.name}")
+    out = {f"rar-{n}": x for n, x in RAR_FILES.items()}
+
+    # Filters. `code` has calls and jumps to near and far addresses, and ARM branches; `slots`, Itanium's instructions of type 5.
+    rnd = random.Random(8)
+    code = bytearray(rnd.randbytes(30_000))
+    for i in range(0, len(code) - 11, 24):
+        code[i] = rnd.choice((0xE8, 0xE9))
+        code[i + 1:i + 5] = struct.pack("<i", rnd.choice((rnd.randrange(1 << 24), -rnd.randrange(1, 40000), rnd.randrange(-2 ** 31, 2 ** 31))))
+        code[i + 11] = 0xEB
+    slots = bytearray(rnd.randbytes(30_000))
+    for i in range(7, len(slots) - 16, 16):
+        v = int.from_bytes(slots[i:i + 16], "little")
+        for s in range(3):
+            v = v & ~(15 << 42 + s * 41) | 5 << 42 + s * 41
+        slots[i:i + 16] = v.to_bytes(16, "little")
+    code, slots, wave = bytes(code), bytes(slots), bytes(128 + round(100 * math.sin(i / 9)) for i in range(30_000))
+    # The last number is the CRC-32 of what unrar 6.11 makes of each. Ours is checked against it, as of any file.
+    filters = [("5-delta", rar5_filtered(wave, 0, 7, 29_000, 3), 0x3746874D), ("5-e8", rar5_filtered(code, 1, 7, 29_000), 0x3F988AAD),
+               ("5-e8e9", rar5_filtered(code, 2, 7, 29_000), 0xFF3B5455), ("5-arm", rar5_filtered(code, 3, 7, 29_000), 0x6FB78750)]
+    for name, n, crc, data, regs, want in (
+            ("e8", 53, 0xAD576887, code, {}, 0x3F988AAD), ("e8e9", 57, 0x3CD7E57E, code, {}, 0xFF3B5455), ("itanium", 120, 0x3769893F, slots, {}, 0x8A23A242),
+            ("delta", 29, 0x0E06077D, wave, {0: 5}, 0x0F16CCEB), ("rgb", 149, 0x1C2C5DC8, wave, {0: 300, 1: 2}, 0x1CACEBE7),
+            ("audio", 216, 0xBC85E701, wave, {0: 2}, 0x95B399BE)):
+        filters.append((f"4-{name}", rar4_filtered(data, crc_forged(n, crc), 7, 29_000, regs), want))
+    for name, packed, crc in filters:
+        v5 = name[0] == "5"
+        b = rar5(rar5_file("a.bin", packed, 30_000, crc, method=3)) if v5 else rar4(rar4_file(b"a.bin", packed, 30_000, crc, method=3))
+        (work / f"rar{name}.rar").write_bytes(b)
+        out[f"rar{name}.rar"] = (5 if v5 else 4, "normal", {"a.bin": None})
+
+    # Names and the rest of what a header can say. `want`, in zip-test.js, has what each should come out as.
+    hi = b"hi\n"
+    link = lambda kind, to: [(5, vint(kind) + b"\0" + vint(len(to)) + to)]
+    (work / "names5.rar").write_bytes(rar5(
+        rar5_file("dir/Größe ソフト.txt", hi), rar5_file("empty", b"", kind=1), rar5_file("nothing.txt", b""),
+        rar5_file("link", b"", extra=link(1, b"dir/to")), rar5_file("win", b"", extra=link(2, b"\\??\\C:\\x")), rar5_file("hard", b"", extra=link(4, b"nothing.txt")),
+        rar5_file("copy.txt", b"", extra=link(5, "dir/Größe ソフト.txt".encode())), rar5_file("lost.txt", b"", extra=link(5, b"gone.txt")),
+        rar5_file("old.txt", hi, extra=[(4, b"\0\2")]), rar5_file("locked.txt", hi, extra=[(1, bytes(40))]),
+        rar5_file("new.txt", hi, method=3, version=1), rar5_file("half.txt", hi, flags=0x10), rar5_file("odd.txt", hi, method=6),
+        rar5_file("after.txt", hi, method=3, solid=True), rar5_file("/abs.txt", hi)))
+    (work / "names4.rar").write_bytes(rar4(
+        rar4_file(b"DIR\\DOS.TXT", hi), rar4_file("né.txt".encode("latin-1"), hi), rar4_file("né.txt".encode(), hi),
+        # Coded: a high byte of 4, then `a`, 0x0431 two ways, and the end of the plain name.
+        rar4_file(b"a??.txt\0" + bytes([4, 0b00011011, 0x61, 0x31, 0x31, 0x04, 0x02]), hi, flags=0x200),
+        rar4_file(b"folder", b"", flags=0xE0), rar4_file(b"link", b"DIR/to", system=3, mode=0o120777),
+        rar4_file(b"rar2.txt", hi, method=3, version=20), rar4_file(b"rar15.txt", hi, method=3, version=15), rar4_file(b"locked.txt", hi, flags=4),
+        rar4_file(b"half.txt", hi, flags=1)))
+
+    # Damaged ones.
+    flip = lambda b, at: b[:at] + bytes([b[at] ^ 0xFF]) + b[at + 1:]
+    a5, a4 = rar5_file("a.txt", hi), rar4_file(b"a.txt", hi)
+    (work / "rar-badcrc.rar").write_bytes(rar5(rar5_file("a.txt", hi, crc=1)))
+    (work / "rar-badhead5.rar").write_bytes(rar5(flip(a5, 20)))
+    (work / "rar-badhead4.rar").write_bytes(rar4(flip(a4, 34)))
+    (work / "rar-second5.rar").write_bytes(rar5(a5, flip(a5, 20)))
+    (work / "rar-second4.rar").write_bytes(rar4(a4, flip(a4, 34)))
+    (work / "rar-short.rar").write_bytes(rar5(rar5_file("a.bin", rar5_filtered(wave, 1, 7, 29_000)[:-1000], 30_000, 0, method=3)))
+    (work / "rar-cut.rar").write_bytes(rar5(a5, a5, end=False)[:-2])
+    (work / "rar-old.rar").write_bytes(b"RE~^" + bytes(20))
+
+    unrar = shutil.which("unrar")
+    if unrar:
+        for name, (_, _, files) in out.items():
+            # (The names depend on the locale, a set is missing its next part, and copies come out empty from `unrar p`.)
+            if "set." in name or "copies" in name:
+                continue
+            r = subprocess.run([unrar, "p", "-inul", "-p-", str(work / name)], capture_output=True)
+            assert r.returncode == 0, f"unrar: {name}: {r.returncode}"
+            if len(files) == 1 and None not in files.values():
+                assert hashlib.md5(r.stdout).hexdigest() in files.values(), f"unrar: {name}"
     return out
 
 

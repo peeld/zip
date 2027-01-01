@@ -84,7 +84,13 @@ async function byType(file, b, type, found) {
     }
     case 'Z': return `Unix compress data (.Z), codes up to ${b[2] & 0x1f} bits`;
     case '7z': return `7-Zip archive, version ${b[6]}.${b[7]}`;
-    case 'rar': return b[6] === 1 ? 'RAR archive, version 5' : 'RAR archive, version 4';
+    case 'rar': {
+      const kind = `RAR archive, version ${b[6] === 1 ? 5 : 4}`;
+      let a;
+      try { a = await (await import('./rar.js')).readRar(file); } catch (e) { return `${kind} (${e.message})`; }
+      const n = a.entries.filter((e) => !e.dir).length;
+      return [kind, `${n} file${n === 1 ? '' : 's'}`, a.methods.join(' + '), a.solid && 'solid', a.volume && (a.volume.part ? `part ${a.volume.part} of a set` : 'part of a set')].filter(Boolean).join(', ');
+    }
     case 'tar': return !b ? 'tar archive' : latin1(b.subarray(257, 265)) === 'ustar  \0' ? 'tar archive (GNU)' : 'tar archive (POSIX)';
     case 'cpio': return b ? `cpio archive (${(await import('./cpio.js')).cpioFormat(b)})` : 'cpio archive';
     case 'rpm': return rpm(file);

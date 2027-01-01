@@ -27,6 +27,7 @@ import { unlzop, lzopInfo, unlzopName } from '../public/lib/lzop.js';
 import { readXar, xarFile } from '../public/lib/xar.js';
 import { readCab, openCabEntry, cabWalk } from '../public/lib/cab.js';
 import { readLha, openLhaEntry } from '../public/lib/lha.js';
+import { readRar, openRarEntry, rarWalk } from '../public/lib/rar.js';
 import { unpbzx } from '../public/lib/pbzx.js';
 import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/lib/lzip.js';
 import { compression } from '../public/lib/decompress.js';
@@ -988,6 +989,98 @@ async function run() {
     const d = [];
     for (const n of ['lh5.lzh', 'names.lzh', 'cuthead.lzh']) d.push((await describeFile(await fx2(n))).text);
     check(d.join(' | ') === `LHA archive (.lzh), ${Object.keys(manifest.lhas[0].files).length} files, lh5 | LHA archive (.lzh), 8 files, lh0 + lhx + lh7 | LHA archive (.lzh)`, `describeFile: LHA (${d.join(' | ')})`);
+  }
+
+  // 6l8. RAR (lib/rar.js, lib/unrar.js, lib/ppmd.js): RARLAB's own archives in test/rar, and make_rar_fixtures in run_tests.py.
+  if (wants('rar')) {
+    const read = async (s) => bytes(await streamToBlob(s));
+    const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+    const md5 = async (s) => (await hashStream(s, ['md5'])).md5;
+    for (const [file, [version, methods, files]] of Object.entries(manifest.rars)) {
+      const blob = await fx2(file);
+      const bad = [], names = Object.keys(files);
+      const t = performance.now();
+      try {
+        const a = await readRar(blob);
+        const mine = a.entries.filter((e) => e.data);
+        if (mine.map((e) => e.name).sort().join('|') !== [...names].sort().join('|')) bad.push(`names: ${mine.map((e) => e.name)}`);
+        if (a.version !== version || a.methods.join() !== methods || a.problem || a.missing) bad.push(`${a.version}, ${a.methods}, ${a.problem}, ${a.missing}`);
+        for (const e of mine) {
+          const sum = await md5(openRarEntry(blob, a, e));
+          if (files[e.name] && files[e.name] !== sum) bad.push(e.name);
+        }
+        if (a.solid) {
+          // One pass, leaving one file unread.
+          let n = 0;
+          for await (const { entry, stream } of rarWalk(blob, a)) {
+            if (!stream) continue;
+            if (n++ === 1) await stream.cancel();
+            else if (await md5(stream) !== files[entry.name]) bad.push(`walk: ${entry.name}`);
+          }
+          if (n !== names.length) bad.push(`walk: ${n} files`);
+        }
+      } catch (e) { bad.push(e.message); }
+      check(!bad.length, `readRar: ${file}: ${names.length} files match (${Math.round(performance.now() - t)} ms) ${bad.join(', ')}`);
+    }
+    const describe = async (n) => {
+      const b = await fx2(n), a = await readRar(b), got = [];
+      for (const e of a.entries) got.push(`${e.name}${e.dir ? ' (folder)' : e.link ? ` -> ${e.link}` : e.special ? ` (${e.special})` : `=${new TextDecoder().decode(await read(openRarEntry(b, a, e))).trim()}`}`);
+      return got.join('|');
+    };
+    const want = {
+      'names5.rar': ['dir/Größe ソフト.txt=hi', 'empty (folder)', 'nothing.txt=', 'link -> dir/to', 'win -> C:/x', 'hard -> nothing.txt', 'copy.txt=hi',
+        "lost.txt (a copy of gone.txt, which isn't here)", 'old.txt;2=hi', 'locked.txt (encrypted: not supported)', 'new.txt (RAR 7 compression: not supported)',
+        'half.txt (partly in another part of the set)', 'odd.txt (method 6: not supported)', "after.txt (packed with odd.txt, which can't be read)", 'abs.txt=hi'],
+      'names4.rar': ['DIR/DOS.TXT=hi', 'né.txt=hi', 'né.txt=hi', 'aбб.txt=hi', 'folder (folder)', 'link -> DIR/to', 'rar2.txt (RAR 2 compression: not supported)',
+        'rar15.txt (RAR 1.5 compression: not supported)', 'locked.txt (encrypted: not supported)', 'half.txt (partly in another part of the set)'],
+    };
+    for (const [n, w] of Object.entries(want)) {
+      const got = await describe(n);
+      check(got === w.join('|'), `readRar: ${n}: names, folders, links and what can't be read (${got})`);
+    }
+    const readAll = async (n) => { const b = await fx2(n), a = await readRar(b); return read(openRarEntry(b, a, a.entries[0])); };
+    const wrong = {
+      'rar-badcrc.rar': 'CRC check failed: the data is corrupt', 'rar-short.rar': "corrupt RAR archive: a file's data ends early",
+      'rar-badhead5.rar': 'corrupt RAR archive: a header fails its checksum', 'rar-badhead4.rar': 'corrupt RAR archive: a header fails its checksum',
+      'rar-lockedlist5.rar': 'the list of files is encrypted: not supported', 'rar-lockedlist4.rar': 'the list of files is encrypted: not supported',
+      'rar-old.rar': 'made by RAR 1.4 or older: not supported', 'src/random.bin': 'not a RAR archive', 'src/empty.txt': 'empty file',
+    };
+    for (const [n, w] of Object.entries(wrong)) {
+      const msg = await err(() => readAll(n));
+      check(msg === w, `RAR: ${n} (${msg})`);
+    }
+    const cut = await readRar(await fx2('rar-cut.rar'));
+    const seconds = await Promise.all(['rar-second5.rar', 'rar-second4.rar'].map(async (n) => readRar(await fx2(n))));
+    check(cut.missing === 2 && cut.entries.map((e) => e.special).join() === ',cut off'
+      && seconds.every((a) => a.entries.length === 1 && a.problem === 'corrupt RAR archive: a header fails its checksum'), 'readRar: what comes before the damage is still listed');
+    const part2 = await readRar(await fx2('rar-set.part02.rar'));
+    check(part2.volume.part === 2 && part2.volume.more && part2.entries.every((e) => e.special === 'partly in another part of the set'), 'readRar: the second part of a set');
+    // Damaged data: an error, never a hang, a crash or wrong bytes.
+    const kinds = new Set();
+    for (const n of ['rar-blake2.rar', 'rar-arm.rar', 'rar-best4.rar', 'rar4-audio.rar', 'rar5-delta.rar']) {
+      const clean = await bytes(await fx2(n));
+      const a = await readRar(new Blob([clean]));
+      const e = a.entries.find((x) => x.data);
+      const { offset, packed } = e.data.file;
+      for (let i = 0; i < 15; i++) {
+        const b = clean.slice();
+        b[offset + (i * i * 37) % packed] ^= 1 << (i % 8);
+        kinds.add((await err(() => read(openRarEntry(new Blob([b]), a, e)))).split(':')[0]);
+      }
+    }
+    // (A bit that means nothing can be flipped: '' is no error, with the right checksum.)
+    kinds.delete('');
+    check([...kinds].sort().join() === 'BLAKE2 check failed,CRC check failed,a filter RAR itself never wrote,corrupt RAR archive'
+      || [...kinds].sort().join() === 'BLAKE2 check failed,CRC check failed,corrupt RAR archive', `rarData: 75 damaged copies (${[...kinds].join(' / ')})`);
+    const before = offloadStats.jobs;
+    const sb = await fx2('rar-solid5.rar'), sa = await readRar(sb);
+    await read(openRarEntry(sb, sa, sa.entries[3]));
+    check(offloadStats.jobs === before + 1, 'openRarEntry: in a worker');
+    check(await sniffFile(sb) === 'rar' && await sniffFile(await fx2('rar-solid4.rar')) === 'rar', 'sniffFile: rar');
+    const d = [];
+    for (const n of ['rar-solid5.rar', 'rar-set.part02.rar', 'rar-win4.rar', 'rar-lockedlist4.rar']) d.push((await describeFile(await fx2(n))).text);
+    check(d.join(' | ') === 'RAR archive, version 5, 7 files, best, solid | RAR archive, version 5, 1 file, best, solid, part 2 of a set | RAR archive, version 4, 3 files, stored'
+      + ' | RAR archive, version 4 (the list of files is encrypted: not supported)', `describeFile: RAR (${d.join(' | ')})`);
   }
 
   // 6l2. lzip (lib/lzip.js): members built by hand with Python's lzma, and by the lzip tool when it's installed.
@@ -2798,6 +2891,7 @@ async function run() {
       'pickOp: .xar / .pkg / .xip or xar content -> unxar, a .pkg that is a tar -> untar, a pbzx Payload -> uncpio');
     check(id([f('data1.cab')]) === 'uncab' && id([f('KB123.msu')]) === 'uncab' && by('x.dat', 'cab') === 'uncab', 'pickOp: .cab / .msu or cab content -> uncab');
     check(id([f('GAME.LZH')]) === 'unlha' && id([f('tool.lha')]) === 'unlha' && by('x.dat', 'lzh') === 'unlha', 'pickOp: .lzh / .lha or LHA content -> unlha');
+    check(id([f('a.rar')]) === 'unrar' && id([f('Comic 01.cbr')]) === 'unrar' && by('a.cbr', 'rar') === 'unrar' && by('a.cbr', 'zip') === 'unzip', 'pickOp: .rar / .cbr or RAR content -> unrar');
     check(id([f('a.7z')]) === 'un7z' && id([f('A.7Z')]) === 'un7z' && by('a.dat', '7z') === 'un7z', 'pickOp: .7z or 7z content -> un7z');
     check(id([f('a.zz')]) === 'unzlib' && by('3b18e512dba79e4c8300dd08aeb37f8e728b8d', 'zlib') === 'unzlib' && id([f('a.txt')], 'zlib') === 'zlib'
       && id([f('a.zz')], 'zlib') === 'zlib', 'pickOp: .zz or zlib content -> unzlib; zlib takes anything while running');
@@ -3191,6 +3285,15 @@ async function run() {
         for (let i = 0; i < 50 && !root.textContent.includes('names.lzh: '); i++) await sleep(100);
         check(root.textContent.includes("names.lzh: 5 files, 15 B uncompressed, 2 more can't be extracted, 1 links (not extracted). lh0 + lhx + lh7"),
           `unlha op: says what can't be extracted (${root.textContent.slice(0, 200)})`);
+      }
+      if (op.id === 'unrar') {
+        await api.addFiles([{ path: 'solid.rar', file: new File([await fx2('rar-solid5.rar')], 'solid.rar') }]);
+        for (let i = 0; i < 50 && !root.querySelector('tbody tr'); i++) await sleep(100);
+        check(root.querySelectorAll('tbody tr').length === 7 && root.textContent.includes('. RAR 5, best, solid'), 'unrar op: lists a RAR archive');
+        await api.addFiles([{ path: 'names.rar', file: new File([await fx2('names4.rar')], 'names.rar') }]);
+        for (let i = 0; i < 50 && !root.textContent.includes('names.rar: '); i++) await sleep(100);
+        check(root.textContent.includes("names.rar: 4 files, 12 B uncompressed, 4 more can't be extracted, 1 links (not extracted). RAR 4, stored"),
+          `unrar op: says what can't be extracted (${root.textContent.slice(0, 200)})`);
       }
       if (op.id === 'uniso') {
         const name = manifest.isos.some((x) => x.file === 'boot-udf.iso') ? 'boot-udf.iso' : 'hand.iso';

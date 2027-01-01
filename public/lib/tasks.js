@@ -34,6 +34,8 @@ export const TASKS = {
   cab: async (blob, folder) => (await import('./cab.js')).cabFolder(blob, folder),
   /** One file in an LHA archive; `blob` is its packed bytes, args the entry's `data` from readLha. */
   lha: async (blob, data) => (await import('./lha.js')).lhaData(blob, data),
+  /** Files in a RAR archive, one after another; `blob` is the archive, args { version, files, from, window } for lib/rar.js rarData. */
+  rar: async (blob, job) => (await import('./rar.js')).rarData(blob, job),
   /** One 7z folder's whole output; `blob` is the .7z, args the folder from read7z. */
   '7z': async (blob, folder) => (await import('./7z.js')).folderStream(blob, folder),
   /**
