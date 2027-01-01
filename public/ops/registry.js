@@ -14,7 +14,11 @@
 // `several` (optional): for a file with several pictures in it (lib/fileinfo.js
 // `several`: 'layers', 'frames', …), whether `open` runs this op ('first') or
 // only offers it next to the one that reads the file ('also').
-// Dropped files go to the running op if it takes them, otherwise to the first
+// `images` (optional): an op that takes any files but needs this many images
+// among them (`orSeveral`: or one with several pictures in it). The shell's list
+// of ops for a dropped file (core/files.js opsFor) leaves it out otherwise.
+// Files dropped while no op runs get that list. Otherwise they
+// go to the running op if it takes them, otherwise to the first
 // op in this list that does, so put specific ops (unzip: .zip only) before
 // catch-alls (zip: anything).
 //
@@ -196,7 +200,7 @@ export const OPS = [
     options: [{ name: 'raw', type: 'bool', default: false, help: "each frame as stored (its own rectangle), not combined with the ones before; each layer its own size" }] },
   // Takes any files, only while running, and leaves out what isn't an image: a folder with something else in it still works.
   { id: 'animate', group: 'image', title: 'Make an animation from images', description: 'Pack images into one animated GIF, WebP or APNG, in name order.',
-    input: { multiple: true, folders: true },
+    input: { multiple: true, folders: true, images: 2 },
     options: [
       { name: 'to', positional: true, type: 'choice', default: 'gif', help: 'the format to write', values: [['gif', 'GIF'], ['webp', 'WebP'], ['apng', 'APNG']] },
       { name: 'name', short: 'n', type: 'text', placeholder: 'animation', remember: false, help: "the file's name (the extension is added)" },
@@ -206,7 +210,7 @@ export const OPS = [
     ] },
   // Takes files as animate does.
   { id: 'sheet', group: 'image', title: 'Make a contact sheet', description: 'Put images, or the frames, pages or layers of one, on a single image as labelled tiles.',
-    input: { multiple: true, folders: true },
+    input: { multiple: true, folders: true, images: 2, orSeveral: true },
     options: [
       { name: 'to', positional: true, type: 'choice', default: 'png', help: 'the format to write', values: [['png', 'PNG'], ['jpeg', 'JPEG'], ['webp', 'WebP']], aliases: { jpg: 'jpeg' } },
       { name: 'name', short: 'n', type: 'text', placeholder: 'sheet', remember: false, help: "the file's name (the extension is added)" },
@@ -219,7 +223,7 @@ export const OPS = [
     aliases: { montage: '' } },
   // Takes files as animate does.
   { id: 'pdf', group: 'image', title: 'Make a PDF from images', description: 'Put images in one PDF, a page each, in name order.',
-    input: { multiple: true, folders: true },
+    input: { multiple: true, folders: true, images: 1 },
     options: [
       { name: 'paper', positional: true, type: 'choice', default: 'fit', help: 'the page size (fit: as big as its image)',
         values: [['fit', 'Image size'], ['a4', 'A4'], ['letter', 'Letter'], ['a3', 'A3'], ['a5', 'A5'], ['legal', 'Legal']] },

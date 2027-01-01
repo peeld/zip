@@ -21,8 +21,8 @@ Of the archive commands in
 table in [new-ops.md](new-ops.md). It has no plan yet.
 
 ## Picking this up
-- Work is on the `zlib` branch (the name is from an older feature), one commit per
-  feature, well ahead of `main` and not pushed. Run `git status` first: a finished feature waits there, uncommitted, until
+- Work is on `main`, one commit per feature (the `zlib` branch is older work, all of it
+  in `main`). Run `git status` first: a finished feature waits there, uncommitted, until
   someone asks for the commit.
 - The last full test run, with `pdf`'s white pages in: 2272 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
   Now and then a `cli-zc*.zip: no password / a wrong one` check fails by chance: 1 wrong ZipCrypto password in 256
@@ -35,6 +35,7 @@ table in [new-ops.md](new-ops.md). It has no plan yet.
   commands the README's browser table marks "untested" in Chrome and Safari.
 
 ## Home page
+- [x] A file dropped with no command running lists the commands that can take it ([../done/2026-12-31-choose-command.md](../done/2026-12-31-choose-command.md)).
 - [ ] The page starts bare and `clear` strips it to one line ([../done/2026-12-31-bare-homepage.md](../done/2026-12-31-bare-homepage.md)); `help` wraps; `info`, `thanks` and `eula` are in.
 
 ## Sound

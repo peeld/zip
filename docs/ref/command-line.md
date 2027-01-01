@@ -199,7 +199,7 @@ an op can have it, and in ops without one `-9` stays an unknown option. `what` n
 A URL is a source, like a dropped file (`core/net.js`, `net/fetch.html`,
 `fetchLine` / `fetchInto` / `openUrls` in `app.js`):
 - **A line of URLs** (every word `http://` or `https://`, `isUrl`) fetches
-  each one and opens it like a drop (`openFiles`: on the list, then `route`).
+  each one and opens it like a drop (`openFiles`: on the list, then `route`, or the list of commands if none is running).
   The line is echoed with a status line ("fetching from example.com: the
   network frame on the left shows it.", then "fetched." / "not fetched." and
   the error), and the running op's panel stays under it meanwhile, so a file
@@ -238,7 +238,27 @@ to download it and drop it instead. The browser can't tell that apart from an
 unreachable server, so the message names both. The whole file is in memory,
 as a product is.
 
+## Choosing a command for dropped files
+When files come (a drop, the chooser, a URL, a click on a name) and no command
+is running, `chooseOp` in `app.js` lists the commands that can take them in the
+output area, laid out like `help`: the one that opens the file first ("opens
+it:"), then the rest by group. Above them is what the file is
+(`backup.dat: tar archive, gzip-compressed`), or `3 files`.
+
+`opsFor` in `core/files.js` says which ones. It starts from `acceptsFiles`, so
+several files never show a one-file command (`gzip`, `convert`). It also leaves out:
+- `frames`, unless the file has several pictures in it (`input.several`);
+- `animate`, `sheet` and `pdf`, unless there are enough images (`input.images`;
+  `input.orSeveral`: one with several pictures will do). SVG doesn't count: they refuse it;
+- `brotli` / `unbrotli` in a browser without them, and `open`, which would only pick one of the others.
+
+The files wait (`waiting` in `app.js`) until a command runs, clicked in the
+list or typed, and it gets them if it takes them (`runWaiting`). Looking at
+`help` in between is fine; `clear` forgets them. Files that come one after another wait
+together; clicking a name narrows it to that file; `[x]` takes one out.
+
 ## Routing dropped files
+This is for files that come while a command is running.
 `pickOp` in `core/files.js`: the running op gets the files if its `input`
 accepts them; otherwise the first op in the registry that does. So specific
 ops (`.zip`, `.tar`, `.a`/`.deb`, `.gz`, `.b64`, `.uu`, `.hex`, `.b32`/`.a85`/`.qp`/`.urlenc`) are listed before the catch-all `zip`, and

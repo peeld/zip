@@ -14,7 +14,7 @@ public/
   index.html, app.js, style.css   shell: drop zone + command prompt + lazy loader (no op code)
   core/                           shared helpers every op can use
     ui.js                         el, button, row, table, task (text progress/status), textBar, fmtBytes, isAbort
-    files.js                      chooseFiles, filesFromDrop, acceptsFiles, pickOp, openerFor, openersFor, prepareSave, download,
+    files.js                      chooseFiles, filesFromDrop, acceptsFiles, pickOp, openerFor, openersFor, opsFor, prepareSave, download,
                                   pickDirectory, writeToDirectory, makeDirs, safePath
     viewer.js                     viewer (text / hex / image panel), decodeText, hexDump
     options.js                    registry options: tokenize, parseArgs, formatArgs, optionHelp, completeArg, optionsForm (the popup)
@@ -214,7 +214,10 @@ Rules:
    `lib/magic.js` `sniffFile` (`['zip']`); a recognised type beats the name. `running` lists
    more types it takes only while it's the running command (`unzip`: an
    OpenRaster / Krita image, which otherwise goes to `convert`). Leave it out if the op takes no
-   files. Dropped files go to the running op if it accepts them, otherwise to
+   files. An op that takes any files but works on images says how many it needs
+   (`images: 2`; `orSeveral: true` if one with several pictures will do), so it isn't
+   offered for a text file. Files dropped while no op runs get a list of the ops that can take them
+   (`opsFor`). Otherwise they go to the running op if it accepts them, or else to
    the first op in the registry that does. So list specific ops (`.zip` only)
    before catch-alls (`zip` takes anything). An op listed after a catch-all
    (`gzip`, `input: {}`) only gets files while it's the running command. `pickOp` tests in

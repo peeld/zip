@@ -77,7 +77,7 @@ export function acceptsFiles(input, files, types = [], running = false) {
   });
 }
 
-/** Which op gets dropped files: the running one if it takes them, else the first in the registry that does. */
+/** Which op gets dropped files (with none running the shell asks: opsFor): the running one if it takes them, else the first in the registry that does. */
 export function pickOp(ops, files, currentId, types = []) {
   const cur = ops.find((o) => o.id === currentId);
   if (cur && acceptsFiles(cur.input, files, types, true)) return cur;
@@ -108,6 +108,30 @@ export function openersFor(ops, files, types = [], several = null) {
   const op = several && ops.find((o) => o.input?.several?.[several]);
   if (!op || op === main) return main ? [main] : [];
   return (op.input.several[several] === 'first' ? [op, main] : [main, op]).filter(Boolean);
+}
+
+/**
+ * The ops that can do something with these files, in registry order: the list
+ * the shell shows when files come and no op is running. An op has to take them
+ * (acceptsFiles), and one that takes any file but works on images
+ * (`input.images`: how many it needs) needs one among them, and enough in `all`,
+ * the whole list, which is what it works on. An op with `input.several` is
+ * left out unless the file has several pictures of a kind it names.
+ * `without`: ids to leave out. `open` is left out: it only picks one of these.
+ */
+export function opsFor(ops, files, types = [], { several = null, all = files, without = [] } = {}) {
+  const pictures = ops.find((o) => o.id === 'crop')?.input; // the images convert reads, but not SVG: those ops refuse it
+  const isImage = (f) => {
+    const type = types[files.indexOf(f)];
+    return acceptsFiles(pictures, [f], type ? [type] : []);
+  };
+  return ops.filter(({ id, input }) => {
+    if (id === 'open' || without.includes(id) || !acceptsFiles(input, files, types)) return false;
+    if (input.several && !input.several[several]) return false;
+    if (!input.images) return true;
+    if (!files.some(isImage)) return false;
+    return all.filter(isImage).length >= input.images || !!(input.orSeveral && several);
+  });
 }
 
 // ---------------------------------------------------------------- output

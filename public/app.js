@@ -2,7 +2,9 @@
 // Typing an op's id ("zip", "unzip") runs it; its output appears below.
 // `help` lists ops by registry group; `help <group>` and `help <cmd>` narrow it.
 // An op's code is loaded only the first time it runs.
-// Files dropped anywhere (or chosen) go to the running op if it accepts them,
+// Files dropped anywhere (or chosen) while no op runs bring up a list of the
+// ops that can take them (chooseOp); the op picked there, or typed, gets them.
+// With one running they go to it if it accepts them,
 // otherwise to the first op in the registry that does (see pickOp); a single
 // file is matched by its content first, its name second. While `open` runs,
 // a file goes on to the op that reads it (openersFor), and `open <name>` does
@@ -22,7 +24,7 @@
 // connect) and opens it like a dropped file; `<cmd> <url>` hands it to that
 // command, `open <url>` to the command that reads it.
 import { OPS, GROUPS } from './ops/registry.js';
-import { chooseFiles, filesFromDrop, pickOp, openersFor } from './core/files.js';
+import { chooseFiles, filesFromDrop, acceptsFiles, pickOp, openersFor, opsFor } from './core/files.js';
 import { button, fmtBytes } from './core/ui.js';
 import { tokenize, quote, parseArgs, formatArgs, defaults, sameValue, optionHelp, completeArg, optionsForm } from './core/options.js';
 import { loadSettings, saveSettings, loadHistory, saveHistory, clearAll } from './core/store.js';
@@ -43,6 +45,8 @@ const welcome = document.getElementById('welcome');
 const uploaded = []; // { path, file }[] for this visit, in arrival order
 const loaded = new Map(); // op id -> { panel, api } (kept, so op state survives)
 let current = null; // id of the op on screen
+let waiting = null; // { files, types }: files that came while no op ran, for the next one that does
+let menu = null; // the list of ops for them (chooseOp); it may be off screen again
 const settings = new Map(); // op id -> option values set (typed, in the popup, or kept from the last visit)
 const past = loadHistory(); // command history, oldest first
 let histPos = past.length;
@@ -98,6 +102,7 @@ function screen(cmd, ...nodes) {
  */
 function clearScreen() {
   screen(null);
+  waiting = null;
   banner.hidden = folderBtn.hidden = true;
   markPicked(null);
   closeView();
@@ -163,6 +168,10 @@ function linkLine(hash) {
 
 const cmdLink = (id) => el('button', { type: 'button', className: 'cmd', textContent: id, onclick: () => run(id) });
 
+const NAME_WIDTH = Math.max(...names().map((n) => n.length)) + 2;
+/** A command and what it does, on one line of `help` or the list of ops for a file. */
+const cmdLine = ({ id, description }) => hang(el('div', {}, '  ', cmdLink(id), ' '.repeat(NAME_WIDTH - id.length) + description), NAME_WIDTH + 2);
+
 /** `help`: all commands under group headings. `help <group>`: one group. `help <cmd>`: one command. */
 function help(arg = '') {
   arg = arg.toLowerCase();
@@ -175,17 +184,15 @@ function help(arg = '') {
     return line(`help: no command or group '${arg}'. groups: ${Object.keys(GROUPS).join(', ')}`, 'error');
   }
 
-  const w = Math.max(...names().map((n) => n.length)) + 2;
-  const item = ({ id, description }) => hang(el('div', {}, '  ', cmdLink(id), ' '.repeat(w - id.length) + description), w + 2);
   const lines = [];
-  for (const g of groups) lines.push(line(`${GROUPS[g]}:`), ...OPS.filter((o) => o.group === g).map(item), line(' '));
+  for (const g of groups) lines.push(line(`${GROUPS[g]}:`), ...OPS.filter((o) => o.group === g).map(cmdLine), line(' '));
   if (arg) return el('div', { className: 'help' }, ...lines);
   const other = OPS.filter((o) => !GROUPS[o.group]);
-  if (other.length) lines.push(line('other:'), ...other.map(item), line(' '));
+  if (other.length) lines.push(line('other:'), ...other.map(cmdLine), line(' '));
   return el('div', { className: 'help' },
     line('help <command> or help <group> for more.', 'muted'),
-    line('drop files on the page to open them with the right command.', 'muted'),
-    line('or paste a URL (https://…) at the prompt: it\'s fetched in a network frame, then opened the same way.', 'muted'),
+    line('drop files on the page to see the commands that can take them.', 'muted'),
+    line('or paste a URL (https://…) at the prompt: it\'s fetched in a network frame, then treated the same way.', 'muted'),
     line('keys: tab completes, up/down recalls history', 'muted'),
     line('options you set and the history are kept in this browser for next time; reset forgets them.', 'muted'),
     line(' '),
@@ -196,7 +203,7 @@ function help(arg = '') {
     line(' '),
     ...lines,
     line('shell:'),
-    ...BUILTINS.filter((b) => !Object.hasOwn(ABOUT, b.id)).map(item)); // those are linked at the top
+    ...BUILTINS.filter((b) => !Object.hasOwn(ABOUT, b.id)).map(cmdLine)); // those are linked at the top
 }
 
 /** What a file-type `accept` list looks like to a person: ".zip, .gz" (mime types dropped). */
@@ -289,6 +296,7 @@ async function runOp(op, cmd, values = {}, before = []) {
   // Once the panel has the values: save them, and put them in the link.
   const settled = () => { if (op.options) persist(); updateLink(); };
   setCurrent(op.id);
+  waiting = null;
   if (op.options) settings.set(op.id, { ...optionValues(op), ...values });
   const existing = loaded.get(op.id);
   if (existing && !existing.failed) {
@@ -353,7 +361,7 @@ function run(cmd) {
     if (op.id === 'open' && urls.length) return openUrls(urls, cmd, values.name);
     if (op.id === 'open' && values.name) return openNamed(values.name, cmd);
     if (urls.length) return fetchInto(op, urls, cmd, values);
-    return runOp(op, cmd, values);
+    return waiting ? runWaiting(op, cmd, values) : runOp(op, cmd, values);
   }
   setCurrent(null);
   if (name === 'clear') clearScreen();
@@ -392,10 +400,11 @@ const small = (text, onclick, label) => {
 };
 const sameFile = (a, b) => a.path === b.path && a.file.size === b.file.size && a.file.lastModified === b.file.lastModified;
 
-/** Add files to the list (a file dropped twice is listed once). */
+/** Add files to the list (a file dropped twice is listed once). Returns their entries on it. */
 function remember(files) {
   for (const f of files) if (!uploaded.some((u) => sameFile(u, f))) uploaded.push(f);
   renderFiles();
+  return files.map((f) => uploaded.find((u) => sameFile(u, f)));
 }
 
 /** Send the list to every loaded op that works on all of it. */
@@ -409,6 +418,15 @@ function forget(f) {
   if (viewing === f) closeView();
   if (picked === f) picked = null;
   renderFiles();
+  syncWaiting();
+}
+
+function forgetAll() {
+  uploaded.length = 0;
+  picked = null;
+  closeView();
+  renderFiles();
+  syncWaiting();
 }
 
 /** A file's path as a button that keeps the file name visible: the folders part is what gets cut off. */
@@ -451,7 +469,7 @@ function renderFiles() {
   });
   const head = el('div', { className: 'file muted' },
     el('span', { className: 'name', textContent: `${uploaded.length} file${uploaded.length === 1 ? '' : 's'}` }),
-    el('span', { className: 'actions' }, small('clear', () => { uploaded.length = 0; picked = null; closeView(); renderFiles(); }, 'clear the file list')));
+    el('span', { className: 'actions' }, small('clear', forgetAll, 'clear the file list')));
   fileList.replaceChildren(head, ...rows);
 }
 
@@ -481,13 +499,16 @@ function closeView() {
 function openFiles(files, cmd) {
   if (!files.length) return;
   hideWelcome();
-  remember(files);
+  const listed = remember(files);
+  // Files that come one after another, with no op picked yet, are all for the one that will be.
+  if (!current) return chooseOp([...new Set([...(waiting?.files || []), ...listed])], cmd);
   return route(files, cmd);
 }
 
-/** Hand files ({ path, file }[]) to the right op. `cmd`: the line to echo if a new op comes up. */
+/** Hand files ({ path, file }[]) to the right op, or ask which if none runs. `cmd`: the line to echo if a new op comes up. */
 async function route(files, cmd) {
   if (!files.length) return;
+  if (!current) return chooseOp(files, cmd);
   const types = await sniff(files);
   const op = pickOp(OPS, files, current, types);
   if (op?.id === 'open') return openWith(files, types, cmd);
@@ -500,6 +521,67 @@ async function route(files, cmd) {
   if (!api?.setFiles) api?.addFiles?.(files); // setFiles ops already have the whole list
 }
 
+// ---------------------------------------------------------------- choosing an op
+// Files that come while no op runs wait, and the ops that can take them are
+// listed like `help`. Clicking one runs its command, as typing it does, and
+// whichever op runs next gets the files (runWaiting).
+
+/** What a file is, from its content: { text, several } (lib/fileinfo.js), or null if that can't be said. */
+async function describe(file, types) {
+  try {
+    const { describeFile } = await import('./lib/fileinfo.js');
+    return await describeFile(file, types.length ? types[0] : undefined);
+  } catch {
+    return null;
+  }
+}
+
+/** The ops this browser can't run: brotli has no fallback for the browser's own (lib/brotli.js). */
+async function unsupported() {
+  const { canBrotli, canUnbrotli } = await import('./lib/brotli.js');
+  return [!canBrotli() && 'brotli', !canUnbrotli() && 'unbrotli'].filter(Boolean);
+}
+
+/** List the ops that can take `files` (entries on the list). `cmd`: the line that brought them. */
+async function chooseOp(files, cmd) {
+  const mine = waiting = { files, types: [] };
+  mine.types = await sniff(files);
+  const one = files.length === 1;
+  const [d, without] = await Promise.all([one ? describe(files[0].file, mine.types) : null, unsupported()]);
+  if (waiting !== mine) return; // an op took them, or more files came, meanwhile
+  const ops = opsFor(OPS, files, mine.types, { several: d?.several, all: uploaded, without });
+  const best = one ? openersFor(OPS, files, mine.types, d?.several).filter((o) => ops.includes(o)) : [];
+  const section = (title, list) => (list.length ? [line(`${title}:`), ...list.map(cmdLine), line(' ')] : []);
+  menu = el('div', { className: 'help' },
+    line(one ? `${files[0].path}${d ? `: ${d.text}` : ''}` : `${files.length} files`),
+    line('choose what to do, or type a command.', 'muted'),
+    ...(uploaded.length > files.length ? [line('commands that take several files use the whole list on the left.', 'muted')] : []),
+    line(' '),
+    ...section('opens it', best),
+    ...Object.keys(GROUPS).flatMap((g) => section(GROUPS[g], ops.filter((o) => o.group === g && !best.includes(o)))));
+  screen(cmd, menu);
+}
+
+/** Run an op and give it the waiting files, if it takes them. */
+async function runWaiting(op, cmd, values) {
+  const { files, types } = waiting;
+  waiting = null;
+  const takesThem = acceptsFiles(op.input, files, types, true);
+  if (op.id === 'open' && takesThem) return openWith(files, types, cmd);
+  const api = await runOp(op, cmd, values);
+  if (takesThem && !api?.setFiles) api?.addFiles?.(files); // setFiles ops already have the whole list
+}
+
+/** Files were taken off the list: they no longer wait, and the ops shown may change. */
+function syncWaiting() {
+  if (!waiting) return;
+  const left = waiting.files.map((f, i) => [f, waiting.types[i]]).filter(([f]) => uploaded.includes(f));
+  waiting = left.length ? { files: left.map(([f]) => f), types: left.map(([, t]) => t) } : null;
+  if (!menu?.isConnected) return;
+  if (waiting) chooseOp(waiting.files);
+  else screen(null);
+}
+
 // ---------------------------------------------------------------- open
 // `open` keeps no files: one dropped or clicked while it runs, or named
 // (`open backup.dat`), goes to the op that reads it, with a line saying what
@@ -509,15 +591,9 @@ async function route(files, cmd) {
 
 /** Open files in the op that reads them. `types`: from sniff. `cmd`: the line to echo. */
 async function openWith(files, types, cmd = 'open') {
-  let what = '', several = null;
-  try {
-    const { describeFile } = await import('./lib/fileinfo.js');
-    const d = await describeFile(files[0].file, types.length ? types[0] : undefined);
-    what = `${d.text} `;
-    several = d.several;
-  } catch {
-    // Say only where it went.
-  }
+  const d = await describe(files[0].file, types);
+  const what = d ? `${d.text} ` : ''; // if it can't be said: only where it went
+  const several = d?.several;
   const [target, other] = openersFor(OPS, files, types, several);
   if (!target) {
     const api = current === 'open' && loaded.get('open')?.api || await runOp(OPS.find((o) => o.id === 'open'), cmd);

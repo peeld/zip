@@ -73,7 +73,8 @@ export function viewer() {
   const imageBtn = button('Image', () => render('image'));
   const textBtn = button('Text', () => render('text'));
   const hexBtn = button('Hex', () => render('hex'));
-  const closeBtn = button('Close', () => close(), { link: true });
+  const closeBtn = button('x', () => close(), { link: true });
+  closeBtn.setAttribute('aria-label', 'close');
   const frames = stepper(img, () => shown, (msg) => { note.textContent += ` · ${msg}`; });
   const sound = player();
   const panel = el('div', { className: 'viewer', hidden: true },

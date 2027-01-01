@@ -9,7 +9,9 @@ and it's vendored under `public/vendor/` (see
 ## Using it
 
 The page is a terminal-style prompt (`>`); files can be dropped anywhere on it. Type `help` to
-list commands, then a command such as `unzip` or `zip`. Or just drop files:
+list commands, then a command such as `unzip` or `zip`. Or just drop files: with no
+command running, the page lists the ones that can take them, and the one you click (or type) gets them.
+Once a command is running, files it takes go to it, and others go to the command for them:
 a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz / .tar.lzo / .tar.Z in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz / .cpio.lzo / .cpio.Z or an .rpm in `uncpio` (and the `Payload` of a macOS .pkg), a .7z in `un7z`, an .iso in `uniso`, a squashfs image (.sqfs, a .snap, an AppImage) in `unsquashfs`, a .xar or a macOS .pkg / .xip in `unxar`, a Windows .cab / .msu in `uncab`, a .gz in
 `gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .lz in `unlzip`, a .lzo in `unlzop`, a .Z in `uncompress`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. Run `open` first and a dropped (or clicked) file goes to
 the command that reads it whatever is running, images to `convert` too, a layered Photoshop / OpenRaster file to `frames`; for a file with several pictures in it (frames, pages, layers) it offers the other of the two. `open <name>` does that for a file on the list. `file`
@@ -19,7 +21,7 @@ image (PNG, JPEG, GIF, WebP, BMP, ICO, ICNS, AVIF, TIFF, a Canon CR2's preview, 
 Photoshop / OpenRaster / Krita for their merged image in;
 PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI, PPM out, and an animation to
 APNG, WebP or GIF with every frame: `convert webp --speed 2`), run
-`convert` first: a dropped image goes to `zip` otherwise. `frames` lists the
+`convert`, or drop it first and pick `convert`. `frames` lists the
 frames of an animated GIF, APNG or WebP, each as a PNG of the whole picture at
 that moment (`--raw`: as stored), to view, save or extract; `convert -f 12`
 converts just frame 12. `frames` (or `pages`) lists the pages of a TIFF and

@@ -2,7 +2,7 @@
 import { createZip, readZip, entryBlob, peekEntry } from '../public/lib/zip.js';
 import { aesEncryptBlock, aesCtr, aesKeys, pbkdf2Sha1 } from '../public/lib/zipcrypt.js';
 import { decodeText, hexDump, viewer } from '../public/core/viewer.js';
-import { safePath, acceptsFiles, pickOp, openerFor, openersFor } from '../public/core/files.js';
+import { safePath, acceptsFiles, pickOp, openerFor, openersFor, opsFor } from '../public/core/files.js';
 import { describeFile } from '../public/lib/fileinfo.js';
 import { OPS, GROUPS } from '../public/ops/registry.js';
 import { gzip, gunzip, parseHeader, gunzipName, isGzip } from '../public/lib/gzip.js';
@@ -2721,6 +2721,27 @@ async function run() {
       'openersFor: layers open in frames, then convert; an animation, pages or sizes in convert, then frames');
     check(pickOp(OPS, [f('a.png'), f('a.txt')], 'animate', ['png', null])?.id === 'animate' && pickOp(OPS, [f('a.png'), f('b.png')], null, ['png', 'png'])?.id === 'zip'
       && opener('a.png', 'png') === 'convert', 'pickOp: animate takes a mixed list, but only while running');
+    // The list of ops for files that come while none runs: only ones that can do something with them.
+    const offered = (names, types = [], opts) => opsFor(OPS, names.map((n) => f(n)), types, opts).map((o) => o.id);
+    const ANY = 'zip,tar,ar,cpio,gzip,brotli,zlib,lz4,base64,uuencode,hex,encode';
+    let ids = offered(['a.txt']).join();
+    check(ids === `${ANY},hash,file`, `opsFor: a text file (${ids})`);
+    ids = offered(['a.dat'], ['tar.gz']).join();
+    check(ids === `untar,gunzip,${ANY},hash,file`, `opsFor: by content, every op that reads it (${ids})`);
+    ids = offered(['a.png'], ['png']).join();
+    check(ids === `${ANY},convert,crop,pdf,hash,file`, `opsFor: a still image: no frames, animate or sheet (${ids})`);
+    ids = offered(['a.gif'], ['gif'], { several: 'frames' }).join();
+    check(ids === `${ANY},convert,crop,frames,sheet,pdf,hash,file`, `opsFor: an animation has frames and sheet (${ids})`);
+    ids = offered(['a.svg'], ['svg']).join();
+    check(ids === `${ANY},convert,hash,file`, `opsFor: an SVG only has convert (${ids})`);
+    ids = offered(['a.png', 'b.jpg', 'c.txt']).join();
+    check(ids === 'zip,tar,ar,cpio,animate,sheet,pdf,hash,file', `opsFor: several files, no op that takes one (${ids})`);
+    ids = offered(['a.zip', 'b.txt']).join();
+    check(ids === 'zip,tar,ar,cpio,hash,file', `opsFor: several files, no images (${ids})`);
+    const pngs = [f('a.png'), f('b.png')];
+    check(opsFor(OPS, [pngs[0]], ['png'], { all: pngs }).some((o) => o.id === 'animate')
+      && !opsFor(OPS, [f('a.txt')], [], { all: pngs }).some((o) => o.id === 'animate'), 'opsFor: animate counts the whole list, for an image on it');
+    check(!offered(['a.txt'], [], { without: ['brotli'] }).includes('brotli'), "opsFor: leaves out what the browser can't do");
     check(pickOp(OPS, [f('a.txt')], 'open')?.id === 'open' && pickOp(OPS, [f('a.txt')])?.id === 'zip' && pickOp(OPS, [f('a.txt'), f('b')], 'file')?.id === 'file',
       'pickOp: open and file take files only while running');
 
@@ -4586,6 +4607,46 @@ async function shellTests() {
     await until(() => d.querySelector('#out #op-frames')?.textContent.includes('dance.gif'));
     check(d.querySelector('#out #op-frames')?.textContent.includes('dance.gif: GIF, 5 frames'), "shell: file's second button opens the file in that command");
 
+    // No command running: a dropped file brings up the commands that can take it.
+    const menu = () => [...d.querySelectorAll('#out .help button.cmd')].map((b) => b.textContent);
+    type('clear');
+    await submit();
+    [...d.querySelectorAll('#files .actions button')].find((b) => b.textContent === 'clear').click();
+    await dropFiles(new w.File([await fx2('pax.tar.gz')], 'backup.dat'));
+    await until(() => menu().length);
+    check(menu()[0] === 'untar' && menu().includes('zip') && menu().includes('gunzip') && !menu().includes('unzip') && !menu().includes('convert')
+      && out2().startsWith('backup.dat: tar archive, gzip-compressed') && ruled('#out', 'Left') && w.location.hash === '',
+      `shell: a file dropped with no command running lists the commands for it, the one that opens it first (${menu()})`);
+    [...d.querySelectorAll('#out .help button.cmd')].find((b) => b.textContent === 'gunzip').click();
+    await until(() => d.querySelector('#op-gunzip')?.textContent.includes('backup.dat'));
+    check(d.querySelector('#out #op-gunzip')?.textContent.includes('backup.dat'), 'shell: a command picked there gets the file');
+    type('clear');
+    await submit();
+    await dropFiles(new w.File(['one\n'], 'one.txt'));
+    await until(() => menu().includes('gzip'));
+    const single = menu().includes('gzip');
+    await dropFiles(new w.File(['two\n'], 'two.txt'));
+    await until(() => !menu().includes('gzip'));
+    check(single && out2().startsWith('2 files') && menu().includes('zip') && !menu().includes('gzip'), `shell: another file joins it, and the commands for one file go (${menu()})`);
+    [...d.querySelectorAll('#files .file:not(.muted)')].find((r) => r.textContent.includes('two.txt')).querySelector('.actions button').click();
+    await until(() => menu().includes('gzip'));
+    check(out2().startsWith('one.txt') && menu().includes('gzip'), 'shell: a file taken off the list leaves the menu too');
+    type('help');
+    await submit();
+    type('base64 -w 0');
+    await submit();
+    await until(() => d.querySelector('#op-base64')?.textContent.includes('one.txt'));
+    check(d.querySelector('#out #op-base64')?.textContent.includes('one.txt') && out2().startsWith('> base64 -w 0'), 'shell: a typed command gets the waiting file too');
+    type('base64 -w 76');
+    await submit();
+    type('clear');
+    await submit();
+    d.querySelector('#files .file:not(.muted) .name').click();
+    await until(() => menu().length);
+    const clicked = menu().length > 0;
+    [...d.querySelectorAll('#files .actions button')].find((b) => b.textContent === 'clear').click();
+    check(clicked && !d.getElementById('out').hasChildNodes(), 'shell: a clicked name lists its commands; clearing the files closes the list');
+
     type('hash md5 sha1');
     await submit();
   } finally {
@@ -4713,6 +4774,10 @@ async function urlTests() {
       && frames()[0].querySelector('.host').textContent === location.host,
       `URL: a pasted URL opens a sandboxed network frame, in view (${fr?.getAttribute('sandbox')}, ${fr?.getAttribute('src')})`);
     check(out().startsWith(`> ${at('/cors/python.zip')}`), `URL: the line is echoed (${out().slice(0, 120)})`);
+    const inMenu = (id) => [...d.querySelectorAll('#out .help button.cmd')].find((b) => b.textContent === id);
+    await until(() => inMenu('unzip'));
+    check(inMenu('unzip') && out().startsWith('> http') && out().includes('opens it:'), `URL: with no command running, the file's commands are listed (${out().slice(0, 200)})`);
+    inMenu('unzip')?.click();
     await until(() => d.querySelector('#op-unzip') && out().includes('hello.txt'));
     check(listed().includes('python.zip') && d.querySelector('#op-unzip') && out().includes('hello.txt') && /^done · .* · disconnected$/.test(state()),
       `URL: the fetched zip goes on the list and opens in unzip (${listed()}, ${state()})`);
