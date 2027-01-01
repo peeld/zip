@@ -1,25 +1,22 @@
 # TODO
 
 ## Next up
-Image phase 7 is done: contact sheets, layered files, `frames`, animated output,
-`animate` and `sheet` ([../done/2026-12-29-sheet.md](../done/2026-12-29-sheet.md);
-the others are in [../done/](../done/) from 2026-12-26 on), and so is `crop`
-([../done/2026-12-29-crop.md](../done/2026-12-29-crop.md)). `.icns` and a Canon
-`.cr2`'s preview are read too ([../done/2026-12-30-icns.md](../done/2026-12-30-icns.md));
-so are `.dds` textures ([../done/2026-12-30-dds.md](../done/2026-12-30-dds.md));
-the next easy image formats are `.exr` and `.cr3` previews (HEIC is on hold). Neither has a plan yet:
-  - `.exr`: floats in linear light, so shown as `lib/dds.js` shows them (sRGB, clipped to 0-1). It has its own
-    compressions (ZIP, PIZ, PXR24, B44, DWA) and tiles as well as rows; start with none, RLE and ZIP, and refuse the rest by name.
-  - `.cr3`: an MP4-like box file (`ftypcrx `), not a TIFF. Only its JPEG preview is wanted, as for `.cr2`.
+In this order, as a suggestion. None has a plan beyond what's here.
+1. **`.cr3` previews** (Canon's newer raw files) in `convert` and `frames`, as `.cr2` is read now
+   ([../done/2026-12-30-icns.md](../done/2026-12-30-icns.md)). An MP4-like box file (`ftypcrx `), not a TIFF.
+   `sniffType` calls it `mp4` now, so it needs a type of its own, before that one. Only the JPEGs in it are
+   wanted, not the raw data. One real file (a 24-megapixel camera's) has three:
+   - **full size**, 6000 × 4000: the first `trak` in `moov`. Its `stsd` entry is `CRAW` with the width and height, its size is in
+     `stsz` and its place in `co64`, both a single one. The other `CRAW` tracks are the raw data.
+   - **1620 × 1080**: a `PRVW` box in the top-level `uuid` box `eaf42b5e-1c98-4b88-b9fb-b7dc406e4d16`, 8 bytes in.
+   - **160 × 120**: a `THMB` box in the `uuid` box `85c0b687-820f-11e0-8111-f4ce462b6a48` in `moov`. That also has
+     `CMT1`, which should be a small TIFF with the orientation (not checked).
+2. **`unrar`**, which lists any RAR and extracts stored files: see the Tier 2 table in [new-ops.md](new-ops.md). Most
+   files in real ones are compressed: of nine tried, every one had some compressed files, and three had nothing else. So it will often only list.
+3. **`.exr`**: floats in linear light, so shown as `lib/dds.js` shows them (sRGB, clipped to 0-1). It has its own
+   compressions (ZIP, PIZ, PXR24, B44, DWA) and tiles as well as rows; start with none, RLE and ZIP, and refuse the rest by name.
 
-Of the archive commands in
-[new-ops.md](new-ops.md), `uncompress`, `unlzop`, `unxar`, `uncab` and `unlha` are done
-([../done/2026-12-29-uncompress.md](../done/2026-12-29-uncompress.md),
-[../done/2026-12-30-unlzop.md](../done/2026-12-30-unlzop.md),
-[../done/2026-12-30-unxar.md](../done/2026-12-30-unxar.md),
-[../done/2026-12-30-uncab.md](../done/2026-12-30-uncab.md),
-[../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)); `unrar` for stored files is next: see the Tier 2
-table in [new-ops.md](new-ops.md). It has no plan yet.
+HEIC is on hold. Image phase 7, `crop`, `.icns`, `.dds`, `pdf`, `audio` and the archive commands up to `unlha` are done: see [../done/](../done/).
 
 ## Picking this up
 - Work is on `main`, one commit per feature (the `zlib` branch is older work, all of it
@@ -31,6 +28,9 @@ table in [new-ops.md](new-ops.md). It has no plan yet.
 - A quicker loop than the full run (about 3.5 minutes): run one block of `test/zip-test.js` on its own page, with
   the fixtures `run_tests.py` makes for it. `node --check` a copy of the test file first: a syntax error there only
   shows up as a run that times out with no results. `lib/` runs in Node on real files, except what needs a canvas.
+- The suite sets `setOffloadThreshold(0)`, so every decode goes through a worker. A test must not reset it: later checks count worker jobs.
+- For a format with no spec, another open source reader is the best check, and its own test files are good samples:
+  `unlha` was compared with lhasa on 233 of them ([../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)).
 - Pillow isn't always right (BC6H, one kind of `.icns`): when it disagrees, find a second opinion before changing our code.
 - Still to try by hand: a real block-compressed (BC1 to BC7) .dds, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a real macOS .xip and a .pkg with a pbzx payload, and the
   commands the README's browser table marks "untested" in Chrome and Safari.
