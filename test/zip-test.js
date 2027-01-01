@@ -3406,7 +3406,7 @@ async function run() {
         check(go.disabled && says().startsWith('no files yet'), 'animate op: an empty list');
       }
       if (op.id === 'sheet' && manifest.images) {
-        const { sheetPlan, drawSheet, GAP, LABEL } = await import('../public/lib/sheet.js');
+        const { sheetPlan, previewPlan, drawSheet, GAP, LABEL } = await import('../public/lib/sheet.js');
         const says = () => root.querySelector('.muted').textContent;
         const go = root.querySelector('button.primary');
         const src = async (n, path = n) => ({ path, file: new File([await fx2(`img/${n}`)], path.split('/').pop()) });
@@ -3435,6 +3435,10 @@ async function run() {
         const at = (x, y) => [...bctx.getImageData(x, y, 1, 1).data].slice(0, 3).join();
         check(at(8, 8) === '0,0,0' && at(71, 55) === '0,0,0' && at(12, 12) === '255,255,255' && at(80 + 60, 8 + 4) !== '255,255,255',
           `drawSheet: a box for an image that can't be decoded, the rest drawn (${at(8, 8)} | ${at(12, 12)} | ${at(140, 12)})`);
+        const few = previewPlan(big), wide = previewPlan(sheetPlan(Array(300).fill([4000, 3000]), { columns: 50 })), all = previewPlan(p5);
+        check(few.total === 5000 && few.pages.length === 1 && few.pages[0].to <= 100 && few.pages[0].to % few.columns === 0 && few.pages[0].height * few.scale <= 4000
+          && wide.scale < 0.2 && wide.pages[0].to === 100 && all.scale === 1 && JSON.stringify(all.pages) === JSON.stringify(p5.pages),
+        `previewPlan: the first rows, smaller when wide; a small sheet whole (${few.pages[0].to} of ${few.total}, ${wide.scale})`);
         // Images: 2 before 10, one that breaks half way, a text file.
         const cut = { path: 'p/7.png', file: new File([(await fx2('img/opaque.png')).slice(0, 60)], '7.png') };
         await api.setFiles([await src('alpha.qoi', 'p/10.qoi'), await src('opaque.png', 'p/1.png'), cut, await src('rotated.jpg', 'p/2.jpg'), { path: 'notes.txt', file: new File(['x'], 'notes.txt') }]);
@@ -3449,6 +3453,39 @@ async function run() {
         check((await create('sheet-plain.png')).join() === 'proof.png png 152x152', 'sheet op: -b, --no-labels and a name');
         api.setOptions({ to: 'jpeg', labels: true, columns: null, background: '', name: '' });
         check(box.checked && (await create('sheet.jpg')).join() === 'sheet.jpg jpg 224x188', 'sheet op: a JPEG');
+        // The preview: drawn only on the page, as the sheet will be, and again on a change.
+        const pane = root.querySelector('.pack-preview'), shot = pane.querySelector('img');
+        const drawn = async (old) => {
+          for (let i = 0; i < 100 && (!shot.src || shot.src === old || !shot.complete); i++) await sleep(100);
+          return `${shot.naturalWidth}x${shot.naturalHeight}`;
+        };
+        const pixels = async (src) => {
+          const b = await createImageBitmap(src);
+          const c = new OffscreenCanvas(b.width, b.height).getContext('2d');
+          c.drawImage(b, 0, 0);
+          return c.getImageData(0, 0, b.width, b.height).data;
+        };
+        check(!shot.src, 'sheet op: no preview while the panel is off the page');
+        const spot = root.parentNode;
+        document.body.prepend(root);
+        root.scrollIntoView();
+        api.setOptions({ to: 'png' });
+        const first = await drawn();
+        const count = api.products.items.length;
+        await create('sheet-preview.png');
+        const want = await pixels(api.products.items.find((p) => p.name === 'sheet.png').blob), got = await pixels(shot);
+        const off = want.reduce((n, v, i) => n + (Math.abs(v - got[i]) > 2), 0);
+        check(first === '224x188' && want.length === got.length && off === 0 && pane.textContent === 'preview' && count > 0,
+          `sheet op: the preview is the sheet (${first}, ${off} values differ, ${pane.textContent})`);
+        const old = shot.src;
+        api.setOptions({ columns: 1, labels: false });
+        check(await drawn(old) === '80x296', `sheet op: an option changes the preview (${shot.naturalWidth}x${shot.naturalHeight})`);
+        const before = shot.src;
+        await api.setFiles([await src('frames.gif')]);
+        check(await drawn(before) === '80x288', `sheet op: a preview of frames (${shot.naturalWidth}x${shot.naturalHeight})`);
+        await api.setFiles([await src('opaque.png')]);
+        check(pane.hidden && !shot.src, 'sheet op: no preview when there is nothing to make');
+        if (spot) spot.append(root); else root.remove();
         // One file with several pictures in it: a tile each.
         api.setOptions({ to: 'png', labels: false, columns: 5 });
         await api.setFiles([await src('frames.gif')]);

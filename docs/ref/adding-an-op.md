@@ -66,7 +66,7 @@ public/
     ccitt.js                      ccitt (fax G3 / G4 / RLE decoding, for tiff.js)
     psd.js                        readPsd, psdInfo (a Photoshop file's merged image; loaded by image.js only for one)
     animate.js                    convertAnimation, animationPlan (every frame of an animation, as an APNG, WebP or GIF), animateImages, imagesPlan (separate images as one)
-    sheet.js                      sheetPlan, drawSheet (images or frames as labelled tiles on one image)
+    sheet.js                      sheetPlan, previewPlan, drawSheet (images or frames as labelled tiles on one image)
     pdf.js                        imagePages, pdfPlan, writePdf (images as a PDF, a page each), jpegParts, PAPERS
     crop.js                       parseRatio, parseArea, areaText, fitRatio, moveBox, resizeBox (the crop box's arithmetic)
     frames.js                     readFrames, frameLabel, framePngs, duration, loopText (the frames of a GIF / APNG / WebP, combined on a canvas)
@@ -190,6 +190,8 @@ Rules:
    `choice` adds a select for a format, `inspect(files)` looks at the list when
    it changes, and `describe(found, options)` says what will be made, or the
    `error` that stops it. `make` can return several files, `[{ name, data }]`.
+   `preview(found, options, { onProgress, stale })` returns `{ blob, text }`, an image of
+   what will be made, shown under the panel and drawn again on a change.
    See `ops/animate/op.js` and `ops/sheet/op.js`.
 
    **Results go on the right.** An op that makes files lists them with

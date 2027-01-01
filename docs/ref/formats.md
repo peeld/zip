@@ -1175,6 +1175,8 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   page of it in the worker (task `sheet`), one picture decoded at a time. A page
   stays within 16383 pixels a side (WebP's limit) and 64 megapixels. The canvas
   is opaque. Frames come from `framePngs(anim).all()`, once per page.
+  The preview is `previewPlan`'s first rows, drawn from small copies of the images
+  with their real `sizes`, and a `scale` when the sheet is wide.
 - **A PDF of images** (`lib/pdf.js`, `pdf`; writing only): PDF 1.4, plain
   numbered objects and a classic `xref` table, whose entries must be exactly 20
   bytes. A page is three objects: the page, its content (`q … cm /Im Do Q`) and the image.

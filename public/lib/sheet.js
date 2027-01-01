@@ -17,6 +17,9 @@ const FONT = '12px monospace';
 const WIDTH = 160;             // a tile's width unless -w says (less if every picture is smaller)
 const MAX_SIDE = 16383;        // WebP's limit, and within every browser's canvas
 const MAX_PIXELS = 64e6;       // of one page: 256 MB while it's drawn
+const PREVIEW_WIDTH = 1200;    // a preview's pixels across, at most
+const PREVIEW_HEIGHT = 4000;   // and down, unless one row is taller
+const PREVIEW_TILES = 100;     // each one is an image to decode
 
 /** The formats a sheet can be. */
 export const SHEET_TYPES = OUTPUTS.filter((o) => ['png', 'jpeg', 'webp'].includes(o.id));
@@ -50,6 +53,20 @@ export function sheetPlan(sizes, { width, columns, labels = true } = {}) {
   const text = [`${cols} across, tiles of ${w} × ${h}`,
     pages.length > 1 ? `too big for one image: ${pages.length} sheets, the first ${pages[0].width} × ${pages[0].height}` : `${pages[0].width} × ${pages[0].height} in all`].join('; ');
   return { columns: cols, tile: [w, h], labels, pages, text };
+}
+
+/**
+ * `plan` cut down for a preview: the first rows of its first page, drawn
+ * smaller (`scale`) when it's wide. `total`: how many pictures the whole has.
+ */
+export function previewPlan(plan) {
+  const { columns, tile: [, h], pages } = plan;
+  const { width, to: last } = pages[0];
+  const ch = h + GAP + (plan.labels ? LABEL : 0);
+  const scale = Math.min(1, PREVIEW_WIDTH / width);
+  const rows = Math.max(1, Math.min(Math.floor(PREVIEW_TILES / columns), Math.floor((PREVIEW_HEIGHT / scale - GAP) / ch)));
+  const to = Math.min(last, rows * columns, PREVIEW_TILES);
+  return { ...plan, scale, total: pages[pages.length - 1].to, pages: [{ from: 0, to, width, height: Math.ceil(to / columns) * ch + GAP }] };
 }
 
 /** `text` cut in the middle until it's at most `width` wide in ctx's font. The end keeps more: the number and the extension. */
@@ -88,19 +105,22 @@ async function* pictures(files, picked, { from, to }) {
  * Page `page` of `plan` (sheetPlan's) as a Blob of OUTPUTS[type]. `files`: a
  * picture each; or one file and `picked`, the indexes of its frames
  * (lib/frames.js) to show. `labels`: a text per tile. A picture that can't be
- * decoded leaves a box that says so. onTile(1) after each tile.
+ * decoded leaves a box that says so. onTile(1) after each tile. For a preview
+ * (previewPlan's plan) the files can be small copies, with the pictures' real
+ * `sizes` to lay them out by.
  */
-export async function drawSheet({ files, picked = null, labels }, { plan, page, type = 'png', background = '', quality = QUALITY }, onTile = () => {}) {
+export async function drawSheet({ files, picked = null, labels, sizes = null }, { plan, page, type = 'png', background = '', quality = QUALITY }, onTile = () => {}) {
   const out = output(type);
   if (!(await canWrite(out.mime))) throw new Error(`this browser can't write ${out.label}`);
-  const { columns, tile: [w, h], pages } = plan;
+  const { columns, tile: [w, h], pages, scale = 1 } = plan;
   const { from, width, height } = pages[page];
-  const canvas = new OffscreenCanvas(width, height);
+  const canvas = new OffscreenCanvas(Math.round(width * scale), Math.ceil(height * scale));
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error(`can't make a ${width} × ${height} canvas (out of memory?)`);
   const bg = colourRgb(background || 'white');
   ctx.fillStyle = `rgb(${bg.join(',')})`;
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.scale(scale, scale);
   // Text in whichever of black and white stands out.
   ctx.fillStyle = ctx.strokeStyle = bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114 > 140 ? '#000' : '#fff';
   ctx.font = FONT;
@@ -113,9 +133,14 @@ export async function drawSheet({ files, picked = null, labels }, { plan, page, 
       ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
       ctx.fillText(fitText(ctx, "can't read", w), x + w / 2, y + h / 2);
     } else {
-      const k = Math.min(1, w / bitmap.width, h / bitmap.height);
-      const pw = Math.max(1, Math.round(bitmap.width * k)), ph = Math.max(1, Math.round(bitmap.height * k));
-      ctx.drawImage(k < 1 ? scaled(bitmap, pw, ph) : bitmap, x + Math.floor((w - pw) / 2), y + Math.floor((h - ph) / 2));
+      // By the longer side, so it doesn't matter if the size is from before an EXIF turn.
+      const real = sizes ? Math.max(...sizes[index]) / Math.max(bitmap.width, bitmap.height) : 1;
+      const rw = bitmap.width * real, rh = bitmap.height * real;
+      const k = Math.min(1, w / rw, h / rh);
+      const pw = Math.max(1, Math.round(rw * k)), ph = Math.max(1, Math.round(rh * k));
+      const dw = Math.max(1, Math.round(pw * scale)), dh = Math.max(1, Math.round(ph * scale)); // in the canvas's own pixels
+      const smaller = dw < bitmap.width || dh < bitmap.height;
+      ctx.drawImage(smaller ? scaled(bitmap, dw, dh) : bitmap, x + Math.floor((w - pw) / 2), y + Math.floor((h - ph) / 2), pw, ph);
       bitmap.close();
     }
     if (plan.labels) ctx.fillText(fitText(ctx, labels[index], w), x + w / 2, y + h + LABEL / 2);

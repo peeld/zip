@@ -252,6 +252,12 @@ td:first-child { word-break: break-all; width: 100%; }
 .crop-w, .crop-nw, .crop-sw { left: 0; }
 .crop-e, .crop-ne, .crop-se { left: 100%; }
 
+/* What a pack op will make (core/pack.js): a long one scrolls. */
+.pack-preview { margin-top: 1rem; }
+.pack-preview .sheet { max-height: 32rem; overflow: auto; margin-top: .5rem; }
+.pack-preview img { display: block; max-width: 100%; height: auto; }
+.pack-preview img[hidden] { display: none; }
+
 /* Contact sheet (core/grid.js): an archive's images as tiles, in place of the table. */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr)); gap: .75rem 1.5ch;
   max-height: 32rem; overflow: auto; padding: 2px; --tile: 9rem; }

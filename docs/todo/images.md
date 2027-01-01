@@ -469,7 +469,8 @@ has a usable font in Firefox and Chrome; else draw on the page). Past the
    ~~`animate`~~ (done: [../done/2026-12-29-animate.md](../done/2026-12-29-animate.md)).
    Step 5 is done.
 6. ~~Saved contact sheet~~: done, as `sheet`
-   ([../done/2026-12-29-sheet.md](../done/2026-12-29-sheet.md)).
+   ([../done/2026-12-29-sheet.md](../done/2026-12-29-sheet.md)), with a preview
+   ([../done/2027-01-01-sheet-preview.md](../done/2027-01-01-sheet-preview.md)).
 7. Not planned: combining XCF layers ourselves; video out (GIF to MP4 /
    WebM through `VideoEncoder` / `MediaRecorder`); an editor (layer
    visibility toggles that redraw, a timeline, reordering frames).

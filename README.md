@@ -29,7 +29,7 @@ the sizes in an ICO / CUR / ICNS, and the faces of a DDS cube map the same way, 
 layer (`convert -f 2`, `convert -f "Layer 1"`). `animate` is the reverse: it
 packs the images on the list into one GIF, WebP or APNG, in name order
 (`animate webp -d 80`). `sheet` puts them on one image as labelled tiles, or the
-frames, pages or layers of a single file (`sheet jpeg -c 6`). `pdf` puts them in a PDF, a page
+frames, pages or layers of a single file (`sheet jpeg -c 6`), with a preview first. `pdf` puts them in a PDF, a page
 each, JPEGs without recompressing them (`pdf a4 -m 10`; `-q 80` for a smaller file). PDFs are only written, not read. `crop` cuts an image, or
 every frame of an animation, down to a box you drag on its preview (`crop 16:9` keeps the shape).
 `audio` plays a sound file (WAV, AIFF, AU, FLAC, MP3, AAC / M4A, Ogg, Opus), says what each channel holds, and
