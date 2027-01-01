@@ -50,7 +50,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
 
 ## Viewer ("view" in unzip, untar, and the transform ops)
 - [ ] "Show more" button: load the next chunk (re-reads the entry from the start, which is cheap for small entries).
-- [ ] Video preview: `media-src blob:` is in the CSP now, and sound files have a player (`core/player.js`).
+- [ ] Video preview: `media-src blob:` is in the CSP now, and sound files have a player (`core/player.js`). Step 1 of [video.md](video.md).
 - Rule: never show HTML/SVG/PDF as a live document; images (SVG included) only through `<img>` from a `blob:` URL (see `docs/ref/formats.md`, "Untrusted content").
 
 ## Shell / ops
@@ -65,4 +65,4 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
 
 ## Later
 - [ ] Command line follow-ups: a `history` command, `help` usage text and a `man` alias, `tar` / `cpio` compressors past gzip, saying where dropped files went, a `theme` command. (`help` completion, per-op aliases and saved history are done.) See [commands.md](commands.md).
-- [ ] Video operations using the same static, no-upload approach.
+- [ ] Video: a preview, a `video` summary, stills, then trimming and the like without re-encoding. See [video.md](video.md).
