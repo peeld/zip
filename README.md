@@ -1,6 +1,6 @@
 # ZipMedia
 
-File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, unxar, uncab, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, unlzop, uncompress, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet, pdf, audio). Files are never uploaded: all the
+File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, unxar, uncab, unlha, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, unlzop, uncompress, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet, pdf, audio). Files are never uploaded: all the
 work happens in the user's tab. The site is plain static files with no build
 step. Third-party code is allowed only when it's light and earns its place,
 and it's vendored under `public/vendor/` (see
@@ -12,7 +12,7 @@ The page is a terminal-style prompt (`>`); files can be dropped anywhere on it. 
 list commands, then a command such as `unzip` or `zip`. Or just drop files: with no
 command running, the page lists the ones that can take them, and the one you click (or type) gets them.
 Once a command is running, files it takes go to it, and others go to the command for them:
-a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz / .tar.lzo / .tar.Z in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz / .cpio.lzo / .cpio.Z or an .rpm in `uncpio` (and the `Payload` of a macOS .pkg), a .7z in `un7z`, an .iso in `uniso`, a squashfs image (.sqfs, a .snap, an AppImage) in `unsquashfs`, a .xar or a macOS .pkg / .xip in `unxar`, a Windows .cab / .msu in `uncab`, a .gz in
+a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz / .tar.lzo / .tar.Z in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz / .cpio.lzo / .cpio.Z or an .rpm in `uncpio` (and the `Payload` of a macOS .pkg), a .7z in `un7z`, an .iso in `uniso`, a squashfs image (.sqfs, a .snap, an AppImage) in `unsquashfs`, a .xar or a macOS .pkg / .xip in `unxar`, a Windows .cab / .msu in `uncab`, a .lzh / .lha in `unlha`, a .gz in
 `gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .lz in `unlzip`, a .lzo in `unlzop`, a .Z in `uncompress`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. Run `open` first and a dropped (or clicked) file goes to
 the command that reads it whatever is running, images to `convert` too, a layered Photoshop / OpenRaster file to `frames`; for a file with several pictures in it (frames, pages, layers) it offers the other of the two. `open <name>` does that for a file on the list. `file`
 says what each file on the list is (`ELF 64-bit LSB pie executable, x86-64`, `PNG image, 640 × 480`, `Microsoft Word document (.docx)`) and which command opens it. To check a download, run `hash` and drop the file
@@ -64,7 +64,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, about, wasm, player, sound, decode-audio)
-  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
+  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (lame: MP3 writing)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -153,7 +153,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | audio | untested | yes | untested |
 | open / file | untested | yes | untested |
 | unxz / unzstd / bunzip2 / unlz4 / lz4 / unlzip / unlzop / uncompress | untested | yes | untested |
-| un7z / uniso / unsquashfs / unxar / uncab | untested | yes | untested |
+| un7z / uniso / unsquashfs / unxar / uncab / unlha | untested | yes | untested |
 | brotli / unbrotli (the browser's own codec) | untested | yes | untested |
 | zlib / unzlib | untested | yes | untested |
 
@@ -275,6 +275,15 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 - Files share compressed streams, so viewing or saving one decodes what's before it.
 - Not opened: a cab inside an .msi or an .exe, and InstallShield's own .cab files, which
   are another format with the same name.
+
+## Limits of lib/lha.js (`unlha`)
+
+- Reads stored files (lh0, lz4), lh1 and lh4 to lh7, and checks each file's CRC. The rest are
+  listed but not extracted: LArc's lzs and lz5, PMarc's pm0 to pm2, and the rare lh2, lh3, lhx and LHARK's lh7.
+- Nothing in an archive says what its names are written in. They're taken as UTF-8, then Shift-JIS,
+  then Latin, so an accented name from DOS can come out wrong.
+- A file from a Mac may still have its 128-byte MacBinary header.
+- Symbolic links are listed but not extracted. A self-extracting .exe isn't opened.
 
 ## Limits of lib/iso.js
 

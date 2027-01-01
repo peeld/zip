@@ -141,6 +141,7 @@ def make_fixtures(work: Path) -> dict:
     compresses = make_compress_fixtures(work, src, text, png)
     xars = make_xar_fixtures(work, src)
     cabs = make_cab_fixtures(work, src)
+    lhas = make_lha_fixtures(work)
     bzip2s = make_bzip2_fixtures(work, src, text, png)
     inflates = make_inflate_fixtures(work, text)
     sevenzips = make_7z_fixtures(work, src)
@@ -149,7 +150,7 @@ def make_fixtures(work: Path) -> dict:
     images = make_image_fixtures(work)
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
-                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "cabs": cabs, "compresses": compresses, "squashfs": sqfs,
+                                                    "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "cabs": cabs, "lhas": lhas, "compresses": compresses, "squashfs": sqfs,
                                                     "images": images, "isos": isos, "cryptZips": crypt_zips, "zlibs": zlibs}))
     return {"zips": zips}
 
@@ -1691,6 +1692,299 @@ def make_cab_fixtures(work: Path, src: Path) -> list:
         (0, [(b"whole.", 6)], [(b"whole.txt", 6, 0, 32, None)]),
         (0, [(b"first" + b"half", 9), (b"mor", 0)], [(b"first.txt", 5, 0, 32, None), (b"goes-on.txt", 500, 5, 32, 0xFFFE)]),
     ], prev="ONE.CAB", next="THREE.CAB", part=1))
+    return out
+
+
+class LhaPacker:
+    """A small LHA compressor (hash-table matches, no lazy ones), for the fixtures: lh1, and lh4 to lh7."""
+    WINDOW = {"lh1": 12, "lh4": 12, "lh5": 13, "lh6": 15, "lh7": 16}
+
+    def __init__(self, method: str, blocks=(16384,)):
+        self.method, self.blocks, self.codes_used = method, blocks, 0  # blocks: how many codes in each, repeated
+
+    def put(self, value, n):
+        self.acc = (self.acc << n) | value
+        self.n += n
+        while self.n >= 8:
+            self.n -= 8
+            self.out.append(self.acc >> self.n)
+            self.acc &= (1 << self.n) - 1
+
+    def tokens(self, data: bytes) -> list:
+        """(byte, None) or (256 + length - 3, distance - 1). The window before the start is all spaces, and can be matched."""
+        window = 1 << self.WINDOW[self.method]
+        longest = 60 if self.method == "lh1" else 256
+        data = b" " * window + data
+        seen, out, i = {b"   ": window - 3}, [], window
+        while i < len(data):
+            at, k = seen.get(data[i:i + 3]), 0
+            if at is not None and i - at <= window:
+                while k < longest and i + k < len(data) and data[i + k] == data[at + k]:
+                    k += 1
+            out.append((data[i], None) if k < 3 else (253 + k, i - at - 1))
+            for j in range(i, i + max(k, 1) if k >= 3 else i + 1):
+                seen[data[j:j + 3]] = j
+            i = j + 1
+        return out
+
+    def pack(self, data: bytes) -> bytes:
+        self.acc = self.n = 0
+        self.out = bytearray()
+        tokens = self.tokens(data)
+        self.codes_used = len(tokens)
+        if self.method == "lh1":
+            self.adaptive(tokens)
+        else:
+            at = 0
+            for n in itertools.cycle(self.blocks):
+                if at >= len(tokens):
+                    break
+                self.block(tokens[at:at + n])
+                at += n
+        if self.n:
+            self.put(0, 8 - self.n)
+        return bytes(self.out)
+
+    def code(self, freq, n) -> tuple:
+        """(lengths, codes), or (None, the symbol) when there's only one: it takes no bits."""
+        used = [s for s, f in freq.items() if f]
+        if len(used) < 2:
+            return None, used[0] if used else 0
+        lens = LzxPacker.lengths(freq, n, 16)
+        return lens, LzxPacker.codes(lens)
+
+    def put_short(self, lens, only, bits, gap):
+        if lens is None:
+            self.put(0, bits); self.put(only, bits)
+            return
+        n = max(i for i, x in enumerate(lens) if x) + 1
+        self.put(n, bits)
+        i = 0
+        while i < n:
+            k = lens[i]
+            i += 1
+            self.put(*((k, 3) if k <= 6 else ((1 << (k - 3)) - 2, k - 3)))
+            if i == gap:
+                while i < 6 and lens[i] == 0:
+                    i += 1
+                self.put(i - 3, 2)
+
+    def block(self, tokens: list):
+        self.put(len(tokens), 16)
+        lens, codes = self.code(collections.Counter(t[0] for t in tokens), 510)
+        if lens is None:
+            self.put_short(None, 0, 5, 3); self.put(0, 9); self.put(codes, 9)
+        else:
+            n = max(i for i, x in enumerate(lens) if x) + 1
+            syms, i = [], 0
+            while i < n:
+                if lens[i]:
+                    syms.append((lens[i] + 2, 0, 0)); i += 1
+                    continue
+                run = next(k for k in range(i, n) if lens[k]) - i
+                i += run
+                if run <= 2: syms += [(0, 0, 0)] * run
+                elif run <= 18: syms.append((1, run - 3, 4))
+                elif run == 19: syms += [(0, 0, 0), (1, 15, 4)]
+                else: syms.append((2, run - 20, 9))
+            t_lens, t_codes = self.code(collections.Counter(s[0] for s in syms), 19)
+            self.put_short(t_lens, t_codes, 5, 3)
+            self.put(n, 9)
+            for s, extra, bits in syms:
+                if t_lens:
+                    self.put(t_codes[s], t_lens[s])
+                self.put(extra, bits)
+        count_bits = 4 if self.method in ("lh4", "lh5") else 5
+        p_lens, p_codes = self.code(collections.Counter(t[1].bit_length() for t in tokens if t[1] is not None), 17)
+        self.put_short(p_lens, p_codes, count_bits, -1)
+        for s, d in tokens:
+            if lens:
+                self.put(codes[s], lens[s])
+            if d is not None:
+                k = d.bit_length()
+                if p_lens:
+                    self.put(p_codes[k], p_lens[k])
+                if k > 1:
+                    self.put(d - (1 << (k - 1)), k - 1)
+
+    def adaptive(self, tokens: list):
+        """LZHUF's tree, the slow and plain way: nodes [count, parent, children or symbol] in order of their counts."""
+        leaves = 314
+        nodes = [[1, None, s] for s in range(leaves)]
+        leaf = list(nodes)
+        def join(a, b):
+            n = [a[0] + b[0], None, (a, b)]
+            a[1] = b[1] = n
+            return n
+        i = 0
+        while len(nodes) < leaves * 2 - 1:
+            nodes.append(join(nodes[i], nodes[i + 1]))
+            i += 2
+        where = {id(n): i for i, n in enumerate(nodes)}
+        top = LzxPacker.codes(lens := [n for n, k in zip(range(3, 9), (1, 3, 8, 12, 24, 16)) for _ in range(k)])
+        for s, d in tokens:
+            n, bits = leaf[s], []
+            while n[1]:
+                bits.append(int(n[1][2][1] is n))
+                n = n[1]
+            for b in reversed(bits):
+                self.put(b, 1)
+            if d is not None:
+                self.put(top[d >> 6], lens[d >> 6]); self.put(d & 63, 6)
+            if nodes[-1][0] == 0x8000:
+                nodes = [x for x in nodes if not isinstance(x[2], tuple)]
+                for x in nodes:
+                    x[0] = (x[0] + 1) // 2
+                i = 0
+                while len(nodes) < leaves * 2 - 1:
+                    x = join(nodes[i], nodes[i + 1])
+                    i += 2
+                    at = len(nodes)
+                    while nodes[at - 1][0] > x[0]:
+                        at -= 1
+                    nodes.insert(at, x)
+                nodes[-1][1] = None
+                where = {id(x): i for i, x in enumerate(nodes)}
+            n = leaf[s]
+            while n:
+                i = to = where[id(n)]
+                while to + 1 < len(nodes) and nodes[to + 1][0] == n[0]:
+                    to += 1
+                n[0] += 1
+                if to != i:
+                    o = nodes[to]
+                    nodes[i], nodes[to] = o, n
+                    where[id(o)], where[id(n)] = i, to
+                    pn, po = n[1], o[1]
+                    swap = lambda p: tuple(o if c is n else n if c is o else c for c in p[2])
+                    new = swap(pn), swap(po)
+                    pn[2], po[2] = new
+                    n[1], o[1] = po, pn
+                n = n[1]
+
+
+def crc16_arc(b: bytes) -> int:
+    c = 0
+    for x in b:
+        c ^= x
+        for _ in range(8):
+            c = (c >> 1) ^ 0xA001 if c & 1 else c >> 1
+    return c
+
+
+def lha_entry(level: int, method: str, name: bytes, data: bytes, packed: bytes, folder=None, system=b"U", mode=None, exts=(), size=None, crc=None) -> bytes:
+    """One file of an LHA archive: its header, at any level, and its packed data. folder: bytes with 0xff between its parts.
+    exts: more extended headers, as (type, data)."""
+    size = len(data) if size is None else size
+    crc = crc16_arc(data) if crc is None else crc
+    base = lambda n: b"-" + method.encode() + b"-" + struct.pack("<II", n, size)
+    dos_time = struct.pack("<I", (2024 - 1980) << 25 | 5 << 21 | 6 << 16)
+    if level == 0:
+        extra = system + b"\0" + struct.pack("<IHHH", 1715000000, mode or 0o100644, 1000, 1000) if system == b"U" else b""
+        h = base(len(packed)) + dos_time + bytes([0x20, 0, len(name)]) + name + struct.pack("<H", crc) + extra
+        return bytes([len(h), sum(h) & 255]) + h + packed
+    wide = 4 if level == 3 else 2
+    size_of = lambda n: n.to_bytes(wide, "little")
+    parts = ([(1, name)] if level > 1 else []) + ([(2, folder)] if folder else []) + ([(0x50, struct.pack("<H", mode))] if mode else []) + list(exts)
+    if level > 1:
+        parts.insert(0, (0, b"\0\0"))
+    # Each extended header ends with the size of the next one.
+    sizes = [1 + len(d) + wide for _, d in parts] + [0]
+    ext = b"".join(bytes([t]) + d + size_of(n) for (t, d), n in zip(parts, sizes[1:]))
+    if level == 1:
+        h = base(len(packed) + len(ext)) + dos_time + bytes([0x20, 1, len(name)]) + name + struct.pack("<H", crc) + system + size_of(sizes[0])
+        return bytes([len(h), sum(h) & 255]) + h + ext + packed
+    rest = base(len(packed)) + struct.pack("<I", 1715000000) + bytes([0x20, level]) + struct.pack("<H", crc) + system
+    if level == 2:
+        total = 2 + len(rest) + 2 + len(ext)
+        pad = b"\0" if total % 256 == 0 else b""  # a first byte of zero would mean the end
+        h = struct.pack("<H", total + len(pad)) + rest + size_of(sizes[0]) + ext + pad
+    else:
+        h = struct.pack("<H", 4) + rest + struct.pack("<I", 2 + len(rest) + 8 + len(ext)) + size_of(sizes[0]) + ext
+    at = 2 + len(rest) + (4 if level == 3 else 0) + wide + 1
+    return h[:at] + struct.pack("<H", crc16_arc(h)) + h[at + 2:] + packed
+
+
+def make_lha_fixtures(work: Path) -> list:
+    """.lzh files by hand, every method we read and every header level, read back by 7-Zip and lhasa when they're installed.
+    Each entry: { file, files: { name: fixture with its content }, methods }."""
+    out = []
+    text = (work / "bgzf-like.txt").read_bytes()[:200_000]
+    # Spaces first: a match into the window from before the start. One byte over and over: codes of a single symbol.
+    data = {**SOURCES, "text.txt": text, "spaces.txt": b" " * 700 + b"after the spaces\n", "same.bin": b"\0" * 5000}
+    for n in ("text.txt", "spaces.txt", "same.bin"):
+        (work / f"lha-{n}").write_bytes(data[n])
+    where = {n: f"src/{n}" for n in SOURCES} | {n: f"lha-{n}" for n in ("text.txt", "spaces.txt", "same.bin")}
+    plain = tuple(n for n in data if n != "spaces.txt")
+
+    def add(name, level, method, blocks=(16384,), names=plain, tools=(find_7z(), shutil.which("lhasa"))):
+        b = b""
+        for n in names:
+            packer = LhaPacker(method, blocks) if method in LhaPacker.WINDOW else None
+            packed = packer.pack(data[n]) if packer else data[n]
+            if method == "lh1" and n == "text.txt":
+                assert packer.codes_used > 33_000, "lh1: too few codes for the tree's counts to be halved"
+            folder, _, base = n.rpartition("/")
+            if level:
+                b += lha_entry(level, method, base.encode(), data[n], packed, folder=folder.replace("/", "\xff").encode("latin-1") + b"\xff" if folder else None)
+            else:
+                b += lha_entry(0, method, n.replace("/", "\\").encode(), data[n], packed, system=b"")
+        (work / name).write_bytes(b + b"\0")
+        out.append({"file": name, "files": {n: where[n] for n in names}, "methods": method})
+        for tool in tools:
+            if not tool:
+                continue
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                cmd = [tool, f"xq2w={tmp}", str(work / name)] if "lhasa" in tool else [tool, "x", "-tlzh", f"-o{tmp}", str(work / name)]
+                r = subprocess.run(cmd, capture_output=True)
+                if method == "lh1" and "lhasa" not in tool and b"Unsupported Method" in r.stdout + r.stderr:
+                    continue
+                assert r.returncode == 0, f"{tool}: {name}: {r.stdout[-300:]} {r.stderr[-300:]}"
+                for n in names:
+                    if n.isascii() and data[n]:  # how a tool names the others depends on the locale
+                        assert (Path(tmp) / n).read_bytes() == data[n], f"{tool}: {name}: {n}"
+
+    add("lh0.lzh", 0, "lh0")
+    add("lh1.lzh", 1, "lh1")
+    add("lh4.lzh", 0, "lh4")
+    add("lh5.lzh", 2, "lh5", (16384, 1, 300, 65535))
+    add("lh6.lzh", 2, "lh6", (65535,))
+    add("lh7.lzh", 1, "lh7", (5000, 2))
+    # 7-Zip doesn't open level 3.
+    add("level3.lzh", 3, "lh6", names=("hello.txt", "dir/sub/nested.csv"), tools=(shutil.which("lhasa"),))
+    # 7-Zip has nothing in the window before the start, and calls a match there an error.
+    add("lh5-spaces.lzh", 0, "lh5", names=("spaces.txt",), tools=(shutil.which("lhasa"),))
+    add("lh1-spaces.lzh", 0, "lh1", names=("spaces.txt",), tools=(shutil.which("lhasa"),))
+
+    # Names and the rest of what a header can say. `want`, in zip-test.js, has what each should come out as.
+    hi = b"hi\n"
+    (work / "names.lzh").write_bytes(b"".join([
+        lha_entry(0, "lh0", b"DIR\\DOS.TXT", hi, hi, system=b""),
+        lha_entry(1, "lh0", "表.txt".encode("shift_jis"), hi, hi, folder="ソフト".encode("shift_jis") + b"\xff", system=b"M"),
+        lha_entry(2, "lh0", "Größe".encode("latin-1"), hi, hi, system=b"A"),
+        lha_entry(2, "lhd", b"", b"", b"", folder=b"empty\xff", mode=0o40755),
+        lha_entry(0, "lh0", b"old-empty/", b"", b"", system=b""),
+        lha_entry(2, "lhd", b"link|dir/target", b"", b"", mode=0o120777),
+        lha_entry(2, "lh0", b"/abs.txt", hi, hi, size=0xFFFFFFFF, exts=[(0x42, struct.pack("<QQ", 3, 3))]),
+        lha_entry(2, "lhx", b"new.bin", hi, hi),
+        lha_entry(1, "lh7", b"lhark.bin", hi, hi, system=b" "),
+        lha_entry(3, "lh0", b"last.txt", hi, hi),
+    ]))  # no zero at the end: some have none
+
+    # Damaged ones.
+    hello = SOURCES["hello.txt"]
+    packed = LhaPacker("lh5").pack(hello)
+    good = lha_entry(2, "lh5", b"hello.txt", hello, packed)
+    first = lha_entry(0, "lh0", b"a.txt", hi, hi)
+    flip = lambda b, at: b[:at] + bytes([b[at] ^ 0xFF]) + b[at + 1:]
+    (work / "badcrc.lzh").write_bytes(lha_entry(2, "lh5", b"hello.txt", hello, packed, crc=1) + b"\0")
+    (work / "short.lzh").write_bytes(lha_entry(2, "lh5", b"hello.txt", hello, packed[:-20]) + b"\0")
+    (work / "cut.lzh").write_bytes(first + good[:-10])
+    (work / "cuthead.lzh").write_bytes(good[:30])
+    (work / "badhead.lzh").write_bytes(flip(good, 34))  # in the name
+    (work / "badhead0.lzh").write_bytes(flip(first, 24))
+    (work / "second.lzh").write_bytes(first + flip(first, 24))
+    (work / "stored.lzh").write_bytes(lha_entry(0, "lh0", b"a.txt", hi, hi, size=9) + b"\0")
     return out
 
 

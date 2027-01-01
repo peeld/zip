@@ -32,6 +32,8 @@ export const TASKS = {
   xar: async (blob, data) => (await import('./xar.js')).xarFile(blob, data),
   /** One cab folder's whole output; `blob` is the .cab, args the folder from readCab. */
   cab: async (blob, folder) => (await import('./cab.js')).cabFolder(blob, folder),
+  /** One file in an LHA archive; `blob` is its packed bytes, args the entry's `data` from readLha. */
+  lha: async (blob, data) => (await import('./lha.js')).lhaData(blob, data),
   /** One 7z folder's whole output; `blob` is the .7z, args the folder from read7z. */
   '7z': async (blob, folder) => (await import('./7z.js')).folderStream(blob, folder),
   /**

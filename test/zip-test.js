@@ -26,6 +26,7 @@ import { uncompress, uncompressName, compressBits } from '../public/lib/compress
 import { unlzop, lzopInfo, unlzopName } from '../public/lib/lzop.js';
 import { readXar, xarFile } from '../public/lib/xar.js';
 import { readCab, openCabEntry, cabWalk } from '../public/lib/cab.js';
+import { readLha, openLhaEntry } from '../public/lib/lha.js';
 import { unpbzx } from '../public/lib/pbzx.js';
 import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/lib/lzip.js';
 import { compression } from '../public/lib/decompress.js';
@@ -917,6 +918,64 @@ async function run() {
     for (const n of ['lzx.cab', 'part.cab', 'cuthead.cab']) d.push((await describeFile(await fx2(n))).text);
     check(d.join(' | ') === `Microsoft Cabinet archive (.cab), ${lc.entries.length} files, LZX | Microsoft Cabinet archive (.cab), 5 files, stored, part 2 of a set | Microsoft Cabinet archive (.cab)`,
       `describeFile: cab (${d.join(' | ')})`);
+  }
+
+  // 6l7. LHA (lib/lha.js): built by lha_entry and LhaPacker in run_tests.py, which 7-Zip and lhasa read back.
+  {
+    const read = async (s) => bytes(await streamToBlob(s));
+    const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+    for (const x of manifest.lhas) {
+      const blob = await fx2(x.file);
+      const bad = [];
+      let a = null;
+      const t = performance.now();
+      try {
+        a = await readLha(blob);
+        if (a.entries.map((e) => e.name).join('|') !== Object.keys(x.files).join('|')) bad.push(`names: ${a.entries.map((e) => e.name)}`);
+        for (const e of a.entries) if (!same(await read(openLhaEntry(blob, e)), await bytes(await fx2(x.files[e.name])))) bad.push(e.name);
+      } catch (e) { bad.push(e.message); }
+      check(!bad.length && a.methods.join() === x.methods && !a.problem && !a.missing, `readLha: ${x.file}: ${Object.keys(x.files).length} files match (${Math.round(performance.now() - t)} ms) ${bad.join(', ')}`);
+    }
+    const nb = await fx2('names.lzh');
+    const names = await readLha(nb);
+    const got = [];
+    for (const e of names.entries) got.push(`${e.name}${e.dir ? ' (folder)' : e.link ? ` -> ${e.link}` : e.special ? ` (${e.special})` : `=${new TextDecoder().decode(await read(openLhaEntry(nb, e))).trim()}`}`);
+    const want = ['DIR/DOS.TXT=hi', 'ソフト/表.txt=hi', 'Größe=hi', 'empty/ (folder)', 'old-empty/ (folder)', 'link -> dir/target', 'abs.txt=hi',
+      'new.bin (lhx: not supported)', "lhark.bin (LHARK's lh7: not supported)", 'last.txt=hi'];
+    check(got.join('|') === want.join('|') && !names.problem, `readLha: names, folders, links and every header level (${got.join('|')})`);
+    const readAll = async (n) => { const b = await fx2(n); const a = await readLha(b); return read(openLhaEntry(b, a.entries[0])); };
+    const wrong = {
+      'badcrc.lzh': 'CRC check failed: the data is corrupt', 'short.lzh': "corrupt LHA archive: a file's data ends early", 'cuthead.lzh': 'LHA archive is cut off',
+      'badhead.lzh': 'corrupt LHA archive: a header fails its checksum', 'badhead0.lzh': 'corrupt LHA archive: a header fails its checksum',
+      'stored.lzh': 'corrupt LHA archive: a stored file has two sizes', 'src/random.bin': 'not an LHA archive', 'src/empty.txt': 'empty file',
+    };
+    for (const [n, w] of Object.entries(wrong)) {
+      const msg = await err(() => readAll(n));
+      check(msg === w, `LHA: ${n} (${msg})`);
+    }
+    const cut = await readLha(await fx2('cut.lzh')), second = await readLha(await fx2('second.lzh'));
+    check(cut.missing === 10 && cut.entries.map((e) => e.special).join() === ',cut off' && second.entries.length === 1 && second.problem === 'corrupt LHA archive: a header fails its checksum',
+      'readLha: what comes before the damage is still listed');
+    // Damaged data: an error, never a hang, a crash or wrong bytes.
+    const kinds = new Set();
+    for (const n of ['lh1.lzh', 'lh5.lzh', 'lh7.lzh']) {
+      const clean = await bytes(await fx2(n));
+      const e = (await readLha(new Blob([clean]))).entries.find((x) => x.name === 'text.txt');
+      for (let i = 0; i < 15; i++) {
+        const b = clean.slice();
+        b[e.offset + i * i * 37] ^= 1 << (i % 8);
+        kinds.add((await err(() => read(openLhaEntry(new Blob([b]), e)))).split(':')[0]);
+      }
+    }
+    check([...kinds].every((k) => k === 'corrupt LHA archive' || k === 'CRC check failed') && kinds.size === 2, `lhaData: 45 damaged copies (${[...kinds].join(' / ')})`);
+    const before = offloadStats.jobs;
+    const lb = await fx2('lh5.lzh');
+    const viaWorker = await read(openLhaEntry(lb, (await readLha(lb)).entries.find((e) => e.name === 'text.txt')));
+    check(offloadStats.jobs === before + 1 && same(viaWorker, await bytes(await fx2('lha-text.txt'))), 'openLhaEntry: the same in a worker');
+    check(await sniffFile(lb) === 'lzh' && await sniffFile(nb) === 'lzh' && await sniffFile(new Blob(['xx-lhasa- is a city in Tibet'])) === null, 'sniffFile: lzh');
+    const d = [];
+    for (const n of ['lh5.lzh', 'names.lzh', 'cuthead.lzh']) d.push((await describeFile(await fx2(n))).text);
+    check(d.join(' | ') === `LHA archive (.lzh), ${Object.keys(manifest.lhas[0].files).length} files, lh5 | LHA archive (.lzh), 8 files, lh0 + lhx + lh7 | LHA archive (.lzh)`, `describeFile: LHA (${d.join(' | ')})`);
   }
 
   // 6l2. lzip (lib/lzip.js): members built by hand with Python's lzma, and by the lzip tool when it's installed.
@@ -2669,6 +2728,7 @@ async function run() {
       && by('tool.pkg', 'tar.zst') === 'untar' && by('Payload', 'cpio.pbzx') === 'uncpio',
       'pickOp: .xar / .pkg / .xip or xar content -> unxar, a .pkg that is a tar -> untar, a pbzx Payload -> uncpio');
     check(id([f('data1.cab')]) === 'uncab' && id([f('KB123.msu')]) === 'uncab' && by('x.dat', 'cab') === 'uncab', 'pickOp: .cab / .msu or cab content -> uncab');
+    check(id([f('GAME.LZH')]) === 'unlha' && id([f('tool.lha')]) === 'unlha' && by('x.dat', 'lzh') === 'unlha', 'pickOp: .lzh / .lha or LHA content -> unlha');
     check(id([f('a.7z')]) === 'un7z' && id([f('A.7Z')]) === 'un7z' && by('a.dat', '7z') === 'un7z', 'pickOp: .7z or 7z content -> un7z');
     check(id([f('a.zz')]) === 'unzlib' && by('3b18e512dba79e4c8300dd08aeb37f8e728b8d', 'zlib') === 'unzlib' && id([f('a.txt')], 'zlib') === 'zlib'
       && id([f('a.zz')], 'zlib') === 'zlib', 'pickOp: .zz or zlib content -> unzlib; zlib takes anything while running');
@@ -3051,6 +3111,15 @@ async function run() {
         for (let i = 0; i < 50 && !root.textContent.includes('of a set'); i++) await sleep(100);
         check(root.textContent.includes('2 files, 11 B uncompressed, 3 more partly in other cabs (not extracted). stored, part 2 of a set (ONE.CAB before it, THREE.CAB after it)'),
           `uncab op: one cab of a set (${root.textContent.slice(0, 200)})`);
+      }
+      if (op.id === 'unlha') {
+        await api.addFiles([{ path: 'lh5.lzh', file: new File([await fx2('lh5.lzh')], 'lh5.lzh') }]);
+        for (let i = 0; i < 50 && !root.querySelector('tbody tr'); i++) await sleep(100);
+        check(root.querySelectorAll('tbody tr').length === Object.keys(manifest.lhas[0].files).length && root.textContent.includes('. lh5'), 'unlha op: lists an LHA archive');
+        await api.addFiles([{ path: 'names.lzh', file: new File([await fx2('names.lzh')], 'names.lzh') }]);
+        for (let i = 0; i < 50 && !root.textContent.includes('names.lzh: '); i++) await sleep(100);
+        check(root.textContent.includes("names.lzh: 5 files, 15 B uncompressed, 2 more can't be extracted, 1 links (not extracted). lh0 + lhx + lh7"),
+          `unlha op: says what can't be extracted (${root.textContent.slice(0, 200)})`);
       }
       if (op.id === 'uniso') {
         const name = manifest.isos.some((x) => x.file === 'boot-udf.iso') ? 'boot-udf.iso' : 'hand.iso';

@@ -86,7 +86,7 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
     so we never start one that way.
   - **What runs there:** only the jobs in `lib/tasks.js` (unxz, unzstd,
     bunzip2, unlz4, unlzip, unlzop, uncompress, lz4 compression, a zip entry for methods 12/14/93/95, a 7z folder,
-    one squashfs file, one xar file, a cab folder, pbzx, an image conversion, a thumbnail). A message names
+    one squashfs file, one xar file, a cab folder, a file in an LHA archive, pbzx, an image conversion, a thumbnail). A message names
     a task; it never carries a module URL or code. `offload(task, blob, args)`
     returns a ReadableStream. The Blob is sent (cheap: no copy), chunks come
     back transferred, and the worker decodes one chunk ahead of the reader.
@@ -1320,6 +1320,25 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - Tests: `cab_file` and `LzxPacker` (a small LZX compressor) in `run_tests.py`, read back by 7-Zip and
   cabextract. 234 real cabs were also tried by hand (see [../done/2026-12-30-uncab.md](../done/2026-12-30-uncab.md)).
 
+## LHA (`lib/lha.js`)
+- Our own, decode only, checked against lhasa and 7-Zip (there's no one spec). Each file is a header
+  and its own packed data, so any one can be read alone, in a worker when it's big. A zero byte ends the archive, or just the end of the file.
+- **Headers** come in four levels: 0 (a name, an 8-bit sum), 1 (0 and then extended headers, which the
+  packed size counts), 2 (extended headers only), 3 (2 with 32-bit sizes). The extended ones we use: name,
+  folder (`0xff` between its parts), Unix mode, 64-bit sizes, and the header's own CRC.
+- **lh4 to lh7** are one method with windows of 4, 8, 32 and 64 KB: blocks of up to 64K codes, each
+  block with its own Huffman codes. A code with one symbol takes no bits. **lh1** is LZHUF: one Huffman tree that
+  changes after every code, its counts halved when they reach 32768. 70 to 140 MB/s in Node.
+- **The window starts full of spaces**, and a match may reach back into them. LHA and lhasa do this;
+  7-Zip 21 calls it an error, so those fixtures are checked by lhasa only. Nor does 7-Zip open level 3.
+- **Names:** UTF-8 if valid, else Shift-JIS, else Windows-1252. An Amiga's (system `A`) skip Shift-JIS, which
+  Latin letters often pass as. `\` becomes `/` after decoding: it can be half of a Shift-JIS character.
+- **Oddities:** LHA for OS-9/68K leaves 2 bytes out of a level 2 header's size. LHARK (level 1, system a space) calls a
+  method of its own lh7. Old Amiga archives store an empty folder as a file named `folder/`. Unix keeps a symbolic link as a folder named `link|target`.
+- A damaged header stops the list there; the files before it can still be read.
+- Tests: `lha_entry` and `LhaPacker` (a small compressor for lh1 and lh4 to lh7) in `run_tests.py`. lhasa's own sample
+  archives were tried by hand (see [../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)).
+
 ## pbzx (`lib/pbzx.js`)
 - What Apple wraps the cpio in a .pkg's `Payload` or a .xip's `Content` with. No spec: the
   layout is from the open source pbzx tools. `pbzx`, the chunk size (16 MB), then
@@ -1370,7 +1389,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), icns, dds, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), icns, dds, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, lzh (an LHA method such as `-lh5-` at byte 2, and a header level up to 3), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, aiff, au, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`, `.pbzx`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress, pbzx) whose first decompressed

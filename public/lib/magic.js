@@ -39,6 +39,7 @@ const TYPES = [
   ['pbzx', 'application/x-pbzx', 0, ascii('pbzx')], // Apple's, around the cpio in a .pkg or .xip
   ['xar', 'application/x-xar', 0, ascii('xar!')], // and macOS .pkg, .xip
   ['cab', 'application/vnd.ms-cab-compressed', 0, ascii('MSCF\0\0\0\0')], // and .msu
+  ...['-lh', '-lz', '-pm'].map((m) => ['lzh', 'application/x-lzh-compressed', 2, ascii(m)]), // LHA, LArc, PMarc; checked further below
   ['squashfs', 'application/vnd.squashfs', 0, ascii('hsqs')],
   ['squashfs', 'application/vnd.squashfs', 0, ascii('sqsh')], // big-endian (version 3 or older): unsquashfs says so
   ['appimage', 'application/vnd.appimage', 0, [0x7f, ...ascii('ELF')]], // checked further below: "AI" 2 at byte 8
@@ -94,6 +95,8 @@ export function sniffType(b) {
       if (ext === 'aiff' && !ascii('FORM').every((x, i) => b[i] === x)) continue;
       if (ext === 'bmp' && !isBmp(b)) continue;
       if (ext === 'Z' && !((b[2] & 0x1f) >= 9 && (b[2] & 0x1f) <= 16)) continue;
+      // The first file's method ("-lh5-") and header level are all there is to go by (lib/lha.js isLha).
+      if (ext === 'lzh' && !(b.length >= 21 && b[0] && /[\da-z]/.test(String.fromCharCode(b[5])) && b[6] === 0x2d && b[20] <= 3)) continue;
       if (ext === 'appimage' && !(b.length >= 11 && b[8] === 0x41 && b[9] === 0x49 && b[10] === 2)) continue;
       return { ext, mime };
     }

@@ -51,7 +51,7 @@ export async function describeFile(file, type) {
 
 const NAMES = {
   zip: 'Zip archive', gz: 'gzip compressed data', bz2: 'bzip2 compressed data', xz: 'xz compressed data',
-  '7z': '7-Zip archive', rar: 'RAR archive', zst: 'Zstandard compressed data', lz4: 'LZ4 compressed data', lz: 'lzip compressed data', lzo: 'lzop compressed data', Z: 'Unix compress data (.Z)', pbzx: 'pbzx compressed data (xz chunks, from a macOS package)', xar: 'xar archive', cab: 'Microsoft Cabinet archive (.cab)',
+  '7z': '7-Zip archive', rar: 'RAR archive', zst: 'Zstandard compressed data', lz4: 'LZ4 compressed data', lz: 'lzip compressed data', lzo: 'lzop compressed data', Z: 'Unix compress data (.Z)', pbzx: 'pbzx compressed data (xz chunks, from a macOS package)', xar: 'xar archive', cab: 'Microsoft Cabinet archive (.cab)', lzh: 'LHA archive (.lzh)',
   tar: 'tar archive', rpm: 'RPM package', deb: 'Debian package', a: 'ar archive', cpio: 'cpio archive',
   wasm: 'WebAssembly module', mp3: 'MP3 audio', ogg: 'Ogg data', flac: 'FLAC audio', wav: 'WAVE audio', aiff: 'AIFF audio', au: 'Sun / NeXT .au audio',
   mp4: 'ISO media (MP4)', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
@@ -92,6 +92,11 @@ async function byType(file, b, type, found) {
     case 'cab': {
       const c = await (await import('./cab.js')).readCab(file);
       return [`${NAMES.cab}, ${c.entries.length} file${c.entries.length === 1 ? '' : 's'}`, c.methods.join(' + '), (c.prev || c.next) && `part ${c.part} of a set`].filter(Boolean).join(', ');
+    }
+    case 'lzh': {
+      const a = await (await import('./lha.js')).readLha(file);
+      const n = a.entries.filter((e) => !e.dir).length;
+      return [`${NAMES.lzh}, ${n} file${n === 1 ? '' : 's'}`, a.methods.join(' + ')].filter(Boolean).join(', ');
     }
     case 'xar': return xar(file);
     case 'squashfs': return squashfs(b);

@@ -84,6 +84,8 @@ export const OPS = [
     input: { accept: '.xar,.pkg,.mpkg,.xip,.safariextz,application/x-xar', sniff: ['xar'] } },
   { id: 'uncab', group: 'archive', title: 'Open a cab file', description: 'View the files in a Windows cabinet (.cab, .msu) and extract them.',
     input: { accept: '.cab,.msu,application/vnd.ms-cab-compressed', sniff: ['cab'] } },
+  { id: 'unlha', group: 'archive', title: 'Open an LHA archive', description: 'View the files in a .lzh or .lha archive and extract them.',
+    input: { accept: '.lzh,.lha,application/x-lzh-compressed', sniff: ['lzh'] } },
   { id: 'gunzip', group: 'compress', title: 'Decompress a gzip file', description: 'Decompress a .gz file.',
     input: { accept: '.gz,.tgz,application/gzip,application/x-gzip', sniff: ['gz', 'tar.gz', 'cpio.gz', 'svgz'] } },
   { id: 'unxz', group: 'compress', title: 'Decompress an xz file', description: 'Decompress a .xz or .lzma file.', aliases: { unlzma: '' },
