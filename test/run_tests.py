@@ -3850,6 +3850,7 @@ def exr_file(parts: list, *, unwritten=()) -> bytes:
         heads += attr("channels", "chlist", chans + b"\0") + attr("compression", "compression", bytes([how]))
         heads += attr("dataWindow", "box2i", struct.pack("<4i", *window)) + attr("displayWindow", "box2i", struct.pack("<4i", *p.get("view", window)))
         heads += attr("lineOrder", "lineOrder", bytes([1 if p.get("down") else 0])) + attr("pixelAspectRatio", "float", struct.pack("<f", 1))
+        heads += attr("screenWindowCenter", "v2f", bytes(8)) + attr("screenWindowWidth", "float", struct.pack("<f", 1))
         if tile:
             heads += attr("tiles", "tiledesc", struct.pack("<2IB", *tile, 1 if p.get("mips") else 0))
         if many:
@@ -3882,7 +3883,34 @@ def layered_exr() -> bytes:
     diffuse = {n: c for n, c in exr_channels(pattern(w, h), "diffuse.").items() if n != "diffuse.A"}
     return exr_file([
         {"name": "main", "size": (w, h), "how": 3, "channels": {**diffuse, **exr_channels(alpha_pattern(w, h)), "Z": ("f", lambda x, y: x / 39)}},
-        {"name": "extra", "size": (20, 10), "how": 4, "channels": {"Y": ("e", lambda x, y: 0)}}])
+        {"name": "extra", "size": (20, 10), "how": 5, "channels": {"Y": ("e", lambda x, y: 0)}}])
+
+
+def piz_files() -> dict:
+    """What's in test/exr/*.exr: { name: (parts for exr_file, how its first image is stored, its pixel at (x, y)) }.
+    exr_file can't write PIZ: OpenEXR's own library did (test/exr/README.md)."""
+    im = alpha_pattern(37, 35)
+    px = im.load()
+    grey = lambda v: (linear_srgb(v),) * 3 + (255,)
+    # Enough different values (over 16384 in a block) for the wavelet that wraps round at 16 bits.
+    wide = lambda x, y: struct.unpack("<f", struct.pack("<I", 0x3e000000 + (y * 700 + x) * 977))[0]
+    luma, red, blue = (lambda x, y: x / 128), (lambda x, y: (x // 2) / 64 - 0.5), (lambda x, y: (y // 2) / 64 - 0.25)
+    def chroma(x, y):
+        x, y = x + 4, y + 2
+        v = luma(x, y)
+        r, b = (red(x, y) + 1) * v, (blue(x, y) + 1) * v
+        return linear_srgb(r), linear_srgb((v - 0.2126 * r - 0.0722 * b) / 0.7152), linear_srgb(b), 255
+    return {
+        "piz": ([{"size": (37, 35), "channels": exr_channels(im)}], "RGBA float, 16-bit, PIZ", lambda x, y: px[x, y] if px[x, y][3] else (0, 0, 0, 0)),
+        "piz-tiles": ([{"size": (90, 70), "tile": (64, 40), "channels": {"R": ("f", lambda x, y: x / 128), "G": ("e", lambda x, y: y / 128), "B": ("f", lambda x, y: 0.25)}}],
+            "RGB float, 32-bit, PIZ", lambda x, y: (linear_srgb(x / 128), linear_srgb(y / 128), linear_srgb(0.25), 255)),
+        "piz-chroma": ([{"size": (96, 72), "at": (4, 2), "step": {"RY": 2, "BY": 2}, "channels": {"Y": ("e", luma), "RY": ("e", red), "BY": ("e", blue)}}],
+            "luma and chroma float, 16-bit, PIZ", chroma),
+        "piz-wide": ([{"size": (700, 33), "channels": {"Y": ("f", wide)}}], "grey float, 32-bit, PIZ", lambda x, y: grey(wide(x, y))),
+        # Whole numbers, and a part of nothing but 0.
+        "piz-parts": ([{"name": "ids", "size": (40, 34), "channels": {"id": ("I", lambda x, y: x // 8)}},
+                       {"name": "blank", "size": (40, 34), "channels": {c: ("e", lambda x, y: 0) for c in "RGB"}}], "RGB float, 16-bit, PIZ", lambda x, y: (0, 0, 0, 255)),
+    }
 
 
 def make_exr_fixtures(d: Path):
@@ -3940,6 +3968,9 @@ def make_exr_fixtures(d: Path):
             {"size": (40, 40), "at": (-5, -5), "view": (3, 3, 22, 20), "how": 3, "tile": tile, "channels": ramp}, size=(20, 18), note="stored area 40 × 40 at -8,-8")
     # A render that was stopped: rows 16 to 31 were never written.
     add("stopped", "RGB float, 16-bit, ZIP", lambda x, y: (0, 0, 0, 255) if 16 <= y < 32 else shown(x, y), {"size": (10, 40), "how": 3, "channels": ramp}, unwritten=[1], note="cut off")
+    for name, (parts, stored, want) in piz_files().items():
+        add(name, stored, want, *parts)
+        shutil.copy(ROOT / "test" / "exr" / f"{name}.exr", d)
     (d / "list.json").write_text(json.dumps(listed))
 
     # Names: what Blender calls its layers, one named twice, and one that isn't a file name.

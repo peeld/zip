@@ -9,8 +9,8 @@
 // An image here is a group of channels that make a picture: a layer's R, G, B
 // and A, its X, Y and Z, or one channel alone, as grey. The likeliest to be *the* picture is first.
 //
-// Read: no compression, RLE and ZIP (1 or 16 rows at a time). The rest (PIZ,
-// PXR24, B44, DWA, …) are refused by name.
+// Read: no compression, RLE, ZIP (1 or 16 rows at a time) and PIZ (lib/piz.js).
+// The rest (PXR24, B44, DWA, …) are refused by name.
 
 const le32 = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
 
@@ -19,7 +19,8 @@ const MAX_IMAGES = 10000;
 const MAX_HEADER = 64 << 20;
 
 const COMPRESSIONS = ['uncompressed', 'RLE', 'ZIP (single rows)', 'ZIP', 'PIZ', 'PXR24', 'B44', 'B44A', 'DWAA', 'DWAB', 'HTJ2K', 'HTJ2K'];
-const ROWS = [1, 1, 1, 16]; // rows in a block, for the ones read
+const ROWS = [1, 1, 1, 16, 32]; // rows in a block, for the ones read
+const RLE = 1, PIZ = 4;
 const UINT = 0, HALF = 1;   // pixel types; 2 is a 32-bit float
 
 const damaged = (what) => new Error(`can't decode this image: damaged OpenEXR file (${what})`);
@@ -379,6 +380,7 @@ export async function readExr(blob, check, k = 0) {
   const across = tile ? Math.ceil(data.w / tile.w) : 1, rows = ROWS[compression];
   const used = [...im.colour, im.a];
   const lines = used.map(() => null);
+  const unpiz = compression === PIZ && (await import('./piz.js')).unpiz;
 
   for (let n = 0; n < at.length; n++) {
     const tx = n % across, ty = Math.floor(n / across);
@@ -394,13 +396,13 @@ export async function readExr(blob, check, k = 0) {
     if ((multi && le32(b, 0) !== im.index) || (tile ? le32(b, q) !== tx || le32(b, q + 4) !== ty : (le32(b, q) | 0) !== y0)) {
       throw damaged("a block isn't where it says");
     }
-    let want = 0;
-    for (const c of channels) want += samples(x0, w, c.xs) * samples(y0, h, c.ys) * c.bytes;
-    // Deflate can't shrink more than 1032 times: don't make room for what can't be there.
+    const planes = channels.map((c) => ({ nx: samples(x0, w, c.xs), ny: samples(y0, h, c.ys), words: c.bytes / 2, ys: c.ys }));
+    const want = planes.reduce((n, c) => n + c.nx * c.ny * c.words * 2, 0);
+    // Deflate can't shrink more than 1032 times, and PIZ about 450: don't make room for what can't be there.
     if (size > want || want > size * 1100 || (!compression && size !== want)) throw damaged('a block of the wrong size');
     let raw = await read(at[n] + head, size);
     if (raw.length < size) continue;
-    if (size < want) raw = unmix(compression === 1 ? unrle(raw, want) : await inflate(raw, want));
+    if (size < want) raw = unpiz ? unpiz(raw, want, planes, y0, h) : unmix(compression === RLE ? unrle(raw, want) : await inflate(raw, want));
 
     const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
     let p = 0;

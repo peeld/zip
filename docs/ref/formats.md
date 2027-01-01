@@ -950,18 +950,26 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - **OpenEXR (`lib/exr.js`)**, loaded only for one (`76 2F 31 01`). Little-endian.
   A version number with flags (0x200 tiles, 0x800 deep, 0x1000 several parts),
   a header of named attributes a part, then a table of 64-bit block offsets a part, then the blocks.
-  - A block is a few rows (1, or 16 for ZIP) or a tile, and starts with its
+  - A block is a few rows (1, 16 for ZIP or 32 for PIZ) or a tile, and starts with its
     place (and its part, when there are several) and its size. In it, row by row, each channel's
     numbers for that row, channels in name order. An offset of 0 is a block that was never written.
   - RLE and ZIP: the bytes are split into even ones then odd ones, then each is
     kept as the difference from the last, + 128; then packed. A block that
     wouldn't get smaller is stored as it is, which only its size says.
+  - PIZ (`lib/piz.js`) sees only 16-bit numbers (a 32-bit one is two), one channel after another. A block is:
+    a bitmap of the values used (its first and last byte's places, then those bytes), a length, and Huffman data.
+    - The values are numbered from 0 in order (0 always counts), and each channel goes through a 2D Haar wavelet.
+      With 2^14 values or fewer the sums are plain signed ones; with more they wrap round at 16 bits.
+    - Huffman: a 20-byte header (first and last symbol, the table's size, the number of bits, 0), the code lengths
+      in 6 bits each (59 to 63 are runs of unused symbols), then the codes, top bit first. The last symbol means
+      "repeat the last number", with an 8-bit count. Codes are up to 58 bits, and the longest have the lowest values.
+    - To check a change, save files as PIZ with OpenEXR's library: `test/exr/topiz.cpp`.
   - Smaller copies (mipmaps, ripmaps) come after the full-size tiles in the table, so they're never reached.
   - `dataWindow` is the stored area, `displayWindow` the frame; either can be the larger.
   - Channels: the layer is the name up to the last dot. `pictures` groups them.
     Y with RY and BY is brightness and chroma: R = (RY + 1) × Y, B = (BY + 1) × Y.
   - Colours are multiplied by the alpha, in linear light: divided before they're made sRGB.
-  - Before making room for a block, its size is checked against the most Deflate can unpack (1032 times).
+  - Before making room for a block, its size is checked against the most Deflate can unpack (1032 times); PIZ stays under 460.
 - **Photoshop (.psd, .psb) is ours (`lib/psd.js`)**, loaded only for one.
   `sniffType` knows `8BPS` (version 1 PSD, 2 PSB). `psdInfo(blob)` reads the
   header, the image resources (1057 version info: `hasRealMergedData`; 1039
