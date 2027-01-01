@@ -1029,7 +1029,9 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   (SVG needs `image/svg+xml`); TGA / QOI / PNM go through `convertImage` to
   PNG first (the `image` task). Not previewed: over 64 MB (SVG: 8 MB, since
   it's rasterised on the page) or over 100 megapixels by the header. A file
-  that won't decode stays in text / hex with a note. Images up to 48 px are
+  that won't decode is shown as text / hex with a note. While an image loads
+  the panel says "opening the image…" and shows no bytes, so hex doesn't flash
+  up first; Text or Hex clicked meanwhile wins. Images up to 48 px are
   shown at 8rem, pixelated; transparency gets a checkerboard. Each show bumps
   a counter, so a slow load never lands on a later file.
 

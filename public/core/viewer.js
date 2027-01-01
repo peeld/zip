@@ -16,6 +16,7 @@ export const PREVIEW_SVG_BYTES = 8 << 20; // SVG is rasterised on the page: a he
 export const PREVIEW_PIXELS = 100e6;
 const SOUNDS = ['wav', 'aiff', 'au', 'flac', 'mp3', 'ogg'];
 const SOUND_NAME = /\.(wav|wave|aiff?|aifc|au|flac|mp3|mp2|aac|m4a|m4b|ogg|oga|opus)$/i;
+const BINARY = 'This looks like binary data';
 const TINY = 48; // raster images up to this size are shown bigger, pixelated
 const FRAME_CACHE_BYTES = 64 << 20; // frames already drawn, kept so stepping back doesn't redraw from the first
 
@@ -86,8 +87,26 @@ export function viewer() {
   let shown = 0; // bumps per show / error / close, so a slow image load can't land on a later file
   let url = null;
   let imageReady = false;
+  let waiting = false; // it may be an image: nothing is shown yet, so the bytes don't flash up before it
+
+  /** Leave the content blank, at the height the panel had (so the page doesn't jump), until render(). */
+  function wait(height) {
+    waiting = true;
+    panel.style.minHeight = `${height}px`;
+    pre.textContent = '';
+    pre.classList.remove('wrap');
+    pre.hidden = true;
+    frames.el.hidden = true;
+    for (const b of [imageBtn, textBtn, hexBtn]) b.setAttribute('aria-pressed', 'false');
+    textBtn.disabled = text === null;
+    textBtn.title = text === null ? BINARY : '';
+  }
+
+  const renderBytes = () => render(text !== null ? 'text' : 'hex');
 
   function render(mode) {
+    waiting = false;
+    panel.style.minHeight = '';
     const isImage = mode === 'image' && imageReady;
     const isText = !isImage && mode === 'text' && text !== null;
     if (!isImage) {
@@ -102,11 +121,13 @@ export function viewer() {
     textBtn.setAttribute('aria-pressed', String(isText));
     hexBtn.setAttribute('aria-pressed', String(!isImage && !isText));
     textBtn.disabled = text === null;
-    textBtn.title = text === null ? 'This looks like binary data' : '';
+    textBtn.title = text === null ? BINARY : '';
   }
 
   function reset() {
     shown++;
+    waiting = false;
+    panel.style.minHeight = '';
     if (url) URL.revokeObjectURL(url);
     url = null;
     imageReady = false;
@@ -147,12 +168,15 @@ export function viewer() {
     }
   }
 
-  /** Show `source` as an image if it is one this can preview; else leave the text / hex view as it is. */
+  /** Show `source` as an image if it is one this can preview; else leave it to show() to show the bytes. */
   async function preview(id, name, total, source) {
     const { previewType, imageInfo } = await import('../lib/image.js');
     const kind = await previewType(bytes, name).catch(() => null);
     if (id !== shown) return;
-    if (!kind) return listen(id, name, total, source);
+    if (!kind) {
+      if (waiting) renderBytes(); // now: a sound file can take a while to read
+      return listen(id, name, total, source);
+    }
     const say = (msg) => { if (id === shown) note.textContent = ` · ${msg}`; };
     const cap = kind.format === 'svg' ? PREVIEW_SVG_BYTES : PREVIEW_BYTES;
     if (total != null && total > cap) return say(`too big to preview (over ${fmtBytes(cap)})`);
@@ -161,6 +185,7 @@ export function viewer() {
       head = await imageInfo(new File([bytes], name)).catch(() => null);
       if (head?.width * head?.height > PREVIEW_PIXELS) return say(`${head.width} × ${head.height}: too big to preview`);
     }
+    say('opening the image…');
     let blob;
     try {
       blob = typeof source === 'function' ? await source() : source;
@@ -191,7 +216,7 @@ export function viewer() {
     const animated = kind.format === 'gif' || (['png', 'webp'].includes(kind.format) && head?.animated);
     if (animated) await frames.load(id, blob);
     if (id !== shown) return;
-    render('image');
+    if (waiting) render('image'); // else Text or Hex was clicked meanwhile: stay there
   }
 
   return {
@@ -205,6 +230,7 @@ export function viewer() {
     /** The frame stepper: { count (0: not an animation), index (the frame shown, from 0; null while playing) }. */
     get frames() { return { count: frames.count, index: frames.index }; },
     async show(name, data, total = data.length, { blob } = {}) {
+      const height = panel.offsetHeight;
       reset();
       const id = shown;
       bytes = data;
@@ -216,9 +242,14 @@ export function viewer() {
           : fmtBytes(total);
       info.classList.remove('error');
       textBtn.hidden = hexBtn.hidden = false;
-      render(text !== null ? 'text' : 'hex');
       panel.hidden = false;
-      if (blob && data.length) await preview(id, name, total, blob);
+      if (!blob || !data.length) return renderBytes();
+      wait(height);
+      try {
+        await preview(id, name, total, blob);
+      } finally {
+        if (id === shown && waiting) renderBytes(); // not an image, or one that can't be shown
+      }
     },
     error(name, message) {
       reset();

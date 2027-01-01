@@ -2630,6 +2630,32 @@ async function run() {
     await v.show('later.png', new Uint8Array(await (await img('opaque.png')).slice(0, 1000).arrayBuffer()), 2000,
       { blob: async () => { calls++; return img('opaque.png'); } });
     check(calls === 1 && v.mode === 'image', 'viewer: the whole file is read through blob() only for an image');
+    // While an image loads, its bytes aren't shown, unless they're asked for.
+    const pre = v.el.querySelector('pre');
+    const head1000 = new Uint8Array(await (await img('opaque.png')).slice(0, 1000).arrayBuffer());
+    const gated = () => {
+      let open;
+      const gate = new Promise((r) => { open = r; });
+      let asked;
+      const reading = new Promise((r) => { asked = r; });
+      const done = v.show('wait.png', head1000, 2000, { blob: async () => { asked(); await gate; return img('opaque.png'); } });
+      return { open, reading, done };
+    };
+    let g = gated();
+    const atOnce = pre.hidden && v.content === '';
+    await g.reading;
+    check(atOnce && pre.hidden && v.content === '' && v.image.hidden && v.el.textContent.includes('opening the image'),
+      'viewer: no flash of hex before an image');
+    g.open();
+    await g.done;
+    check(v.mode === 'image' && pre.hidden && !v.el.style.minHeight, 'viewer: then the image');
+    g = gated();
+    await g.reading;
+    btn('Hex').click();
+    const hexNow = !pre.hidden && v.content.startsWith('00000000  89 50 4e 47');
+    g.open();
+    await g.done;
+    check(hexNow && v.mode === 'hex' && !btn('Image').hidden, 'viewer: Hex clicked while an image loads stays on hex');
     const slow = v.show('slow.png', new Uint8Array(await (await img('opaque.png')).slice(0, 1000).arrayBuffer()), 2000,
       { blob: async () => { await new Promise((r) => setTimeout(r, 200)); return img('opaque.png'); } });
     v.show('notes.txt', new TextEncoder().encode('hello'), 5, { blob: new Blob(['hello']) });
