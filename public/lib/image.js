@@ -164,6 +164,7 @@ async function load(blob, inner = false) {
   if (format === 'tif') return (await import('./tiff.js')).readTiff(new Uint8Array(await blob.arrayBuffer()), checkSize);
   if (format === 'psd') return (await import('./psd.js')).readPsd(blob, checkSize);
   if (format === 'dds') return (await import('./dds.js')).readDds(blob, checkSize);
+  if (format === 'exr') return (await import('./exr.js')).readExr(blob, checkSize);
   if (format === 'icns') {
     const { icnsImages, largest } = await import('./icns.js');
     const best = largest((await icnsImages(blob)).images);
@@ -603,7 +604,7 @@ function svgInfo(text, info) {
 const HEAD = 1 << 20; // header bytes read by imageInfo
 
 const LABELS = { png: 'PNG', jpg: 'JPEG', gif: 'GIF', webp: 'WebP', bmp: 'BMP', avif: 'AVIF', ico: 'ICO', tif: 'TIFF', qoi: 'QOI', pnm: 'PNM', tga: 'TGA', svg: 'SVG',
-  ora: 'OpenRaster', kra: 'Krita', psd: 'Photoshop', icns: 'ICNS', dds: 'DDS', cr3: 'Canon raw (CR3)' };
+  ora: 'OpenRaster', kra: 'Krita', psd: 'Photoshop', icns: 'ICNS', dds: 'DDS', exr: 'OpenEXR', cr3: 'Canon raw (CR3)' };
 // Zips of layers with a flattened copy (mergedimage.png): see layeredParts.
 const LAYERED = new Set(['ora', 'kra']);
 
@@ -653,7 +654,7 @@ const SHOWN = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'im
 /**
  * Whether the viewer can show these first bytes of `name` as an image:
  * { format, label, mime (to give the blob: URL), convert (true: to PNG first,
- * for TGA / DDS / QOI / PNM / TIFF / ICNS, and OpenRaster / Krita for their merged image) }, or null.
+ * for TGA / DDS / EXR / QOI / PNM / TIFF / ICNS, and OpenRaster / Krita for their merged image) }, or null.
  */
 export async function previewType(b, name = '') {
   if (isSvg(b)) return { format: 'svg', label: 'SVG', mime: 'image/svg+xml', convert: false };
@@ -678,12 +679,14 @@ export async function previewType(b, name = '') {
  * (links to other files), gzipped (.svgz); its size is read from the first 1 MB.
  * A DDS texture has compression too ('BC7', 'RGBA float, 32-bit'), images (how many),
  * kind when there are several ('cube map', 'volume' or 'array'), and linear (floats, in linear light).
+ * An OpenEXR file has those too (kind 'layers'), and stored ('RGBA float, 16-bit, ZIP'), overscan (some of it is
+ * outside the frame), missing (the share, 0-1, that isn't in the file) and primaries (its own, not sRGB's).
  * A Photoshop file ('psd'; label 'Photoshop' or 'Photoshop PSB') also has
  * layers, and colour ('CMYK', 'grey', 'Lab', 'indexed', 'bitmap', 'duotone')
  * when it isn't RGB.
  * OpenRaster and Krita ('ora', 'kra') give their merged image's size, alpha and
  * depth, and layers (how many; null if the layer list couldn't be read).
- * Throws if it isn't an image format this reads (or a TIFF, ICNS or DDS it can't decode,
+ * Throws if it isn't an image format this reads (or a TIFF, ICNS, DDS or EXR it can't decode,
  * or a layered file without a merged image).
  */
 export async function imageInfo(blob) {
@@ -703,8 +706,9 @@ export async function imageInfo(blob) {
   if (format === 'icns') return icnsInfo(blob, info(format));
   if (format === 'cr3') return cr3Info(blob, info(format));
   if (format === 'dds') return ddsImageInfo(blob, info(format));
+  if (format === 'exr') return exrImageInfo(blob, info(format));
   const parse = PARSERS[format];
-  if (!parse) throw new Error('not an image this can convert (PNG, JPEG, GIF, WebP, BMP, ICO, ICNS, AVIF, TIFF, CR3, TGA, DDS, QOI, PNM or SVG)');
+  if (!parse) throw new Error('not an image this can convert (PNG, JPEG, GIF, WebP, BMP, ICO, ICNS, AVIF, TIFF, CR3, TGA, DDS, EXR, QOI, PNM or SVG)');
   const i = info(format);
   try {
     parse(b, i);
@@ -753,6 +757,16 @@ async function ddsImageInfo(blob, i) {
   if (t.unsupported) throw new Error(`DDS, ${t.width} × ${t.height}: can't convert it: ${t.unsupported}`);
   const { width, height, alpha, depth, linear, kind, images, stored } = t;
   return Object.assign(i, { width, height, alpha, depth, linear, compression: stored, images: images.length, ...(kind && { kind }) });
+}
+
+/** imageInfo for an OpenEXR file (lib/exr.js): the likeliest of its layers. Throws if none can be read, saying why. */
+async function exrImageInfo(blob, i) {
+  const { images, meta } = await (await import('./exr.js')).exrInfo(blob);
+  const [best] = images;
+  if (!best) throw new Error('OpenEXR: it has no channels in it');
+  if (best.error) throw new Error(`OpenEXR, ${best.width} × ${best.height}: can't convert it: ${best.error}`);
+  const { width, height, alpha, depth, compression, stored, overscan, missing, primaries } = best;
+  return Object.assign(i, { width, height, alpha, depth, compression, stored, overscan, missing, primaries, linear: true, images: images.length, meta, ...(images.length > 1 && { kind: 'layers' }) });
 }
 
 /** Orientation and GPS from an EXIF block (a TIFF header and IFD0). */
@@ -1073,7 +1087,10 @@ export function imageNotes(info, type, { quality = QUALITY * 100, width, height,
   else if (info.colour === 'duotone') notes.push('duotone: its grey base only, without the inks');
   if (info.linear || (info.format === 'psd' && info.depth === 32)) notes.push(`${info.linear ? 'floating point' : '32-bit'} (linear light): made sRGB, clipped to 0-1`);
   if (info.pages > 1 && !info.frame) notes.push(`${info.pages >= 1000 ? '1000 or more' : info.pages} pages: only the first is kept (-f picks another)`);
-  if (info.images > 1 && !info.frame) notes.push(`${info.kind === 'array' ? 'an array' : `a ${info.kind}`} of ${info.images} images: only the first is kept (-f picks another)`);
+  if (info.primaries) notes.push('its own colour primaries: colours not converted');
+  if (info.missing && !info.frame) notes.push(`cut off or unfinished: ${Math.max(1, Math.round(info.missing * 100))}% of the picture isn't in the file`);
+  if (info.overscan && !info.frame) notes.push('what it stores outside the frame is left out');
+  if (info.images > 1 && !info.frame) notes.push(info.kind === 'layers' ? `${info.images} layers: only the first is kept (-f picks another)` : `${info.kind === 'array' ? 'an array' : `a ${info.kind}`} of ${info.images} images: only the first is kept (-f picks another)`);
   if (info.raw) notes.push(`a camera raw file: only its preview image (the ${info.format === 'cr3' ? 'largest' : 'first'} in the file) is read`);
   if (info.sizes > 1 && !info.frame) notes.push(out.id === 'ico' ? `made again from the largest of its ${info.sizes} sizes${info.larger ? ' that can be read' : ''}` : `${info.sizes} icon sizes: only one is kept (-f picks one)`);
   if (info.larger && !info.frame) notes.push(`its ${info.larger} image can't be read: the next largest is used`);

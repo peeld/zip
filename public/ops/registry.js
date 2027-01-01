@@ -167,12 +167,12 @@ export const OPS = [
   { id: 'encode', group: 'encode', title: 'Encode as text', description: 'Encode one file as base32, ascii85, quoted-printable or URL-encoded text.',
     input: {}, options: [textFormat('the text format')], aliases: { base32: 'base32', base32hex: 'base32hex', ascii85: 'ascii85' } },
   // Takes images, but only while it's the running command: a dropped image still goes to zip.
-  { id: 'convert', group: 'image', title: 'Convert an image', description: 'Convert an image (SVG, TIFF, ICNS, DDS, Photoshop, OpenRaster, Krita too) to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM, or an animation to APNG, WebP or GIF.',
-    input: { accept: '.png,.apng,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.icns,.avif,.qoi,.dds,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.svg,.svgz,.tif,.tiff,.cr2,.cr3,.ora,.kra,.psd,.psb,'
-      + 'image/png,image/jpeg,image/gif,image/webp,image/bmp,image/x-icon,image/vnd.microsoft.icon,image/icns,image/avif,image/qoi,image/x-tga,image/vnd-ms.dds,'
+  { id: 'convert', group: 'image', title: 'Convert an image', description: 'Convert an image (SVG, TIFF, ICNS, DDS, OpenEXR, Photoshop, OpenRaster, Krita too) to PNG, JPEG, WebP, GIF, ICO, BMP, TIFF, TGA, QOI or PPM, or an animation to APNG, WebP or GIF.',
+    input: { accept: '.png,.apng,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.icns,.avif,.qoi,.dds,.exr,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.svg,.svgz,.tif,.tiff,.cr2,.cr3,.ora,.kra,.psd,.psb,'
+      + 'image/png,image/jpeg,image/gif,image/webp,image/bmp,image/x-icon,image/vnd.microsoft.icon,image/icns,image/avif,image/qoi,image/x-tga,image/vnd-ms.dds,image/x-exr,'
       + 'image/x-portable-bitmap,image/x-portable-graymap,image/x-portable-pixmap,image/x-portable-anymap,image/svg+xml,image/tiff,'
       + 'image/openraster,application/x-krita,image/vnd.adobe.photoshop',
-      sniff: ['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd', 'icns', 'dds', 'cr3'] },
+      sniff: ['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'svg', 'svgz', 'ora', 'kra', 'psd', 'icns', 'dds', 'exr', 'cr3'] },
     options: [
       { name: 'to', positional: true, type: 'choice', default: 'png', help: 'the format to write',
         values: [['png', 'PNG'], ['apng', 'APNG'], ['jpeg', 'JPEG'], ['webp', 'WebP'], ['gif', 'GIF'], ['ico', 'ICO'], ['bmp', 'BMP'], ['tiff', 'TIFF'], ['tga', 'TGA'], ['qoi', 'QOI'], ['ppm', 'PPM']],
@@ -185,8 +185,8 @@ export const OPS = [
     aliases: { topng: 'png', tojpg: 'jpeg', towebp: 'webp', toapng: 'apng', togif: 'gif', toico: 'ico', totiff: 'tiff' } },
   // Takes images only while it's the running command, like convert; an SVG just to say it can't.
   { id: 'crop', group: 'image', title: 'Crop an image', description: 'Cut an image, or every frame of an animation, down to a box you drag on its preview.',
-    input: { accept: '.png,.apng,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.icns,.avif,.qoi,.dds,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.tif,.tiff,.cr2,.cr3,.ora,.kra,.psd,.psb',
-      sniff: ['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'ora', 'kra', 'psd', 'icns', 'dds', 'cr3'], running: ['svg', 'svgz'] },
+    input: { accept: '.png,.apng,.jpg,.jpeg,.jfif,.jpe,.gif,.webp,.bmp,.dib,.ico,.cur,.icns,.avif,.qoi,.dds,.exr,.tga,.icb,.vda,.vst,.pbm,.pgm,.ppm,.pnm,.pam,.tif,.tiff,.cr2,.cr3,.ora,.kra,.psd,.psb',
+      sniff: ['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'qoi', 'tif', 'ora', 'kra', 'psd', 'icns', 'dds', 'exr', 'cr3'], running: ['svg', 'svgz'] },
     options: [
       { name: 'ratio', positional: true, type: 'text', what: 'w:h', placeholder: 'free', remember: false, help: 'the shape the box keeps: 16:9, 1:1, … (free: any shape)' },
       { name: 'area', short: 'a', type: 'text', what: 'WxH+X+Y', placeholder: '800x600+10+20', remember: false, help: 'the box in pixels: width x height + left + top (800x600: in the middle)' },
@@ -197,9 +197,9 @@ export const OPS = [
       { name: 'background', short: 'b', type: 'colour', placeholder: 'white', help: 'fill transparency with this colour (JPEG / BMP / PPM: white if not set)' },
     ] },
   // Like convert, takes images only while it's the running command.
-  { id: 'frames', group: 'image', title: 'Frames, pages and layers of an image', description: 'List the frames of an animated GIF, APNG or WebP, the pages of a TIFF, the previews in a Canon raw, the sizes in an ICO or ICNS, the faces of a DDS cube map or the layers of an OpenRaster or Photoshop file, and save them as PNGs.',
-    input: { accept: '.gif,.png,.apng,.webp,.tif,.tiff,.cr2,.cr3,.ico,.cur,.icns,.dds,.ora,.psd,.psb,image/gif,image/png,image/apng,image/webp,image/tiff,image/x-icon,image/vnd.microsoft.icon,image/icns,image/vnd-ms.dds,image/openraster,image/vnd.adobe.photoshop',
-      sniff: ['gif', 'png', 'webp', 'tif', 'ora', 'psd', 'icns', 'dds', 'cr3'],
+  { id: 'frames', group: 'image', title: 'Frames, pages and layers of an image', description: 'List the frames of an animated GIF, APNG or WebP, the pages of a TIFF, the previews in a Canon raw, the sizes in an ICO or ICNS, the faces of a DDS cube map or the layers of an OpenEXR, OpenRaster or Photoshop file, and save them as PNGs.',
+    input: { accept: '.gif,.png,.apng,.webp,.tif,.tiff,.cr2,.cr3,.ico,.cur,.icns,.dds,.exr,.ora,.psd,.psb,image/gif,image/png,image/apng,image/webp,image/tiff,image/x-icon,image/vnd.microsoft.icon,image/icns,image/vnd-ms.dds,image/x-exr,image/openraster,image/vnd.adobe.photoshop',
+      sniff: ['gif', 'png', 'webp', 'tif', 'ora', 'psd', 'icns', 'dds', 'exr', 'cr3'],
       several: { layers: 'first', frames: 'also', pages: 'also', sizes: 'also' } },
     aliases: { pages: '', layers: '' },
     options: [{ name: 'raw', type: 'bool', default: false, help: "each frame as stored (its own rectangle), not combined with the ones before; each layer its own size" }] },

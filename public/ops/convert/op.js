@@ -10,7 +10,7 @@
 // and converts the PNG; without it, the browser's own decode gives the first.
 // As APNG, WebP or GIF every frame is kept (lib/animate.js), or a range (-f 2-4), with
 // --speed and --loop.
-// -f also picks a page of a TIFF or an image of an ICO / CUR or DDS (each as stored),
+// -f also picks a page of a TIFF or an image of an ICO / CUR, DDS or OpenEXR file (each as stored),
 // or a layer of an OpenRaster or Photoshop file, by number or name: alone at
 // its place on the canvas, as `frames` gives it.
 //
@@ -145,7 +145,9 @@ async function withFrames(file, info, { frame: typed, speed, loop }, out) {
     if (anim.kind === 'animation') return out;
     const f = anim.frames[k];
     if (f.error) throw new Error(`${info.label}, ${noun} ${k + 1}: ${f.error}`);
-    return { ...out, width: f.w, height: f.h };
+    // An OpenEXR file's layers differ in these.
+    const own = f.alpha == null ? {} : { alpha: f.alpha, depth: f.depth };
+    return { ...out, width: f.w, height: f.h, ...own };
   }
   if (info.animated) throw new Error(`-f picks a frame of a GIF, APNG or WebP: of an animated ${info.label}, only the first frame can be read`);
   if (pick !== 1 && pick !== 'last') throw new Error(`-f ${pick}: this ${info.label} has one ${'pages' in info ? 'page' : ICONS.includes(info.format) || info.images ? 'image' : 'frame'}`);

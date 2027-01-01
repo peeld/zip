@@ -947,6 +947,21 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
     is shown as grey; with two, blue is 0 (half way in a signed format, whose -1 to 1
     is shown as 0 to 255). DXT2, DXT4 and alpha mode 2 are premultiplied: undone. Alpha mode 3: opaque.
   - Don't check BC6H or signed BC5 against Pillow: it's wrong in places. WebGL is right.
+- **OpenEXR (`lib/exr.js`)**, loaded only for one (`76 2F 31 01`). Little-endian.
+  A version number with flags (0x200 tiles, 0x800 deep, 0x1000 several parts),
+  a header of named attributes a part, then a table of 64-bit block offsets a part, then the blocks.
+  - A block is a few rows (1, or 16 for ZIP) or a tile, and starts with its
+    place (and its part, when there are several) and its size. In it, row by row, each channel's
+    numbers for that row, channels in name order. An offset of 0 is a block that was never written.
+  - RLE and ZIP: the bytes are split into even ones then odd ones, then each is
+    kept as the difference from the last, + 128; then packed. A block that
+    wouldn't get smaller is stored as it is, which only its size says.
+  - Smaller copies (mipmaps, ripmaps) come after the full-size tiles in the table, so they're never reached.
+  - `dataWindow` is the stored area, `displayWindow` the frame; either can be the larger.
+  - Channels: the layer is the name up to the last dot. `pictures` groups them.
+    Y with RY and BY is brightness and chroma: R = (RY + 1) × Y, B = (BY + 1) × Y.
+  - Colours are multiplied by the alpha, in linear light: divided before they're made sRGB.
+  - Before making room for a block, its size is checked against the most Deflate can unpack (1032 times).
 - **Photoshop (.psd, .psb) is ours (`lib/psd.js`)**, loaded only for one.
   `sniffType` knows `8BPS` (version 1 PSD, 2 PSB). `psdInfo(blob)` reads the
   header, the image resources (1057 version info: `hasRealMergedData`; 1039
@@ -1089,6 +1104,8 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
     see "Browser gotchas".
   - DDS (`format: 'dds'`, `kind: 'images'`): `lib/dds.js` (above). Each has a
     `name` (`px`, `layer-02`, `slice-01`); `group` is 'cube map', 'array', 'volume' or ''.
+  - OpenEXR (`format: 'exr'`, `kind: 'images'`): `lib/exr.js` (above). `name` is the part's and the layer's;
+    the first is the likeliest to be the whole picture, the others are as stored, and ones that can't be read are last.
   - CR3 (`format: 'cr3'`, `kind: 'pages'`): `lib/cr3.js` (above).
   - ICNS (`format: 'icns'`, `kind: 'icons'`): `lib/icns.js` (above). `scale` 2
     marks an @2x image, which the op names `16x16@2x.png`.
@@ -1428,7 +1445,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
-webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), cr3 (`ftypcrx `, before mp4), icns, dds, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, lzh (an LHA method such as `-lh5-` at byte 2, and a header level up to 3), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
+webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), cr3 (`ftypcrx `, before mp4), icns, dds, exr, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, lzh (an LHA method such as `-lh5-` at byte 2, and a header level up to 3), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
 ogg, flac, wav, aiff, au, mp4); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`, `.pbzx`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress, pbzx) whose first decompressed

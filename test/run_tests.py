@@ -3621,7 +3621,7 @@ def ico_entries(path: Path) -> list:
 
 # TIFF pages and ICO / CUR images for `frames` (lib/frames.js), with what Pillow says each holds:
 # (file, [(size, how Pillow gets that one)]). The browser's PNGs (pages-out/<file>-<n>.png) are checked against them.
-PAGE_FIXTURES = ["pages.tiff", "sizes.ico", "mixed.ico", "pointer.cur", "icon.icns", "raw.cr2", "raw.cr3", "cube.dds"]
+PAGE_FIXTURES = ["pages.tiff", "sizes.ico", "mixed.ico", "pointer.cur", "icon.icns", "raw.cr2", "raw.cr3", "cube.dds", "layers.exr"]
 
 
 def icns_pack(data: bytes) -> bytes:
@@ -3791,6 +3791,167 @@ def cr3_file() -> bytes:
     return head(at) + struct.pack(">I4sQ", 1, b"mdat", 16 + len(data)) + data
 
 
+def exr_squash(raw: bytes, how: int) -> bytes:
+    """A block as OpenEXR's RLE (1) or ZIP (2, 3) keeps it: even bytes, odd bytes, then differences. As it is when that isn't smaller."""
+    if not how:
+        return raw
+    mixed = raw[::2] + raw[1::2]
+    diff = mixed[:1] + bytes((b - a + 128) & 255 for a, b in zip(mixed, mixed[1:]))
+    if how == 1:
+        packed, i = b"", 0
+        while i < len(diff):
+            n = 1
+            while n < 128 and i + n < len(diff) and diff[i + n] == diff[i]:
+                n += 1
+            if n >= 3:
+                packed += bytes([n - 1, diff[i]])
+            else:
+                n = 1
+                while n < 127 and i + n < len(diff) and diff[i + n:i + n + 1] * 3 != diff[i + n:i + n + 3]:
+                    n += 1
+                packed += bytes([256 - n]) + diff[i:i + n]
+            i += n
+    else:
+        packed = zlib.compress(diff)
+    return packed if len(packed) < len(raw) else raw
+
+
+def exr_file(parts: list, *, unwritten=()) -> bytes:
+    """An .exr by the documented layout. A part: { size: (w, h), channels: { name: (format 'e' / 'f' / 'I', value(x, y)) },
+    how (compression), at (the data window's corner), view (the display window: x0, y0, x1, y1), step ({ name: 2 }: every second pixel),
+    tile (w, h), mips (an extra level, of 0x99), down (rows stored bottom first), name, type, attrs: [(name, type, bytes)] }.
+    `unwritten`: blocks of the first part whose offset is 0, as in a render that was stopped."""
+    many = len(parts) > 1
+    attr = lambda name, kind, data: name.encode() + b"\0" + kind.encode() + b"\0" + struct.pack("<I", len(data)) + data
+    heads, blocks = b"", []
+    for number, p in enumerate(parts):
+        (w, h), (x0, y0) = p["size"], p.get("at", (0, 0))
+        how, step, tile, names = p.get("how", 0), p.get("step", {}), p.get("tile"), sorted(p["channels"])
+        window = (x0, y0, x0 + w - 1, y0 + h - 1)
+        chans = b"".join(n.encode() + b"\0" + struct.pack("<4I", "Ief".index(p["channels"][n][0]), 0, step.get(n, 1), step.get(n, 1)) for n in names)
+
+        def block(bx, by, bw, bh):
+            raw = b"".join(struct.pack(f"<{p['channels'][n][0]}", p["channels"][n][1](x, y))
+                           for y in range(by, by + bh) for n in names if y % step.get(n, 1) == 0
+                           for x in range(bx, bx + bw) if x % step.get(n, 1) == 0)
+            return exr_squash(raw, how)
+
+        made = []
+        if tile:
+            for ty in range(0, h, tile[1]):
+                for tx in range(0, w, tile[0]):
+                    made.append((struct.pack("<4I", tx // tile[0], ty // tile[1], 0, 0), block(x0 + tx, y0 + ty, min(tile[0], w - tx), min(tile[1], h - ty))))
+            if p.get("mips"):
+                made.append((struct.pack("<4I", 0, 0, 1, 1), b"\x99" * 40))
+        else:
+            rows = 16 if how > 2 else 1
+            made = [(struct.pack("<i", y), block(x0, y, w, min(rows, y0 + h - y))) for y in range(y0, y0 + h, rows)]
+        blocks.append([(struct.pack("<I", number) if many else b"") + where + struct.pack("<I", len(data)) + data for where, data in made])
+        heads += attr("channels", "chlist", chans + b"\0") + attr("compression", "compression", bytes([how]))
+        heads += attr("dataWindow", "box2i", struct.pack("<4i", *window)) + attr("displayWindow", "box2i", struct.pack("<4i", *p.get("view", window)))
+        heads += attr("lineOrder", "lineOrder", bytes([1 if p.get("down") else 0])) + attr("pixelAspectRatio", "float", struct.pack("<f", 1))
+        if tile:
+            heads += attr("tiles", "tiledesc", struct.pack("<2IB", *tile, 1 if p.get("mips") else 0))
+        if many:
+            heads += attr("name", "string", p["name"].encode()) + attr("type", "string", p.get("type", "tiledimage" if tile else "scanlineimage").encode())
+            heads += attr("chunkCount", "int", struct.pack("<I", len(made)))
+        heads += b"".join(attr(*a) for a in p.get("attrs", [])) + b"\0"
+    flags = 2 | (0x1000 if many else 0x200 if parts[0].get("tile") else 0)
+    head = struct.pack("<II", 0x01312f76, flags) + heads + (b"\0" if many else b"")
+    at, tables, body = len(head) + 8 * sum(map(len, blocks)), b"", b""
+    for number, made in enumerate(blocks):
+        offsets = [0] * len(made)
+        for k in (reversed(range(len(made))) if parts[number].get("down") else range(len(made))):
+            offsets[k] = 0 if number == 0 and k in unwritten else at + len(body)
+            body += made[k]
+        tables += struct.pack(f"<{len(made)}Q", *offsets)
+    return head + tables + body
+
+
+def exr_channels(im, layer="", form="e") -> dict:
+    """An RGBA image's channels for exr_file: linear light, the colours multiplied by the alpha."""
+    px = im.convert("RGBA").load()
+    light = [v / 255 / 12.92 if v <= 10 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in range(256)]
+    colour = lambda c: lambda x, y: light[px[x, y][c]] * px[x, y][3] / 255
+    return {**{layer + n: (form, colour(c)) for c, n in enumerate("RGB")}, layer + "A": (form, lambda x, y: px[x, y][3] / 255)}
+
+
+def layered_exr() -> bytes:
+    """img/layers.exr: two parts. The picture isn't the first thing in it; the last layer is in a compression that isn't read."""
+    w, h = 40, 30
+    diffuse = {n: c for n, c in exr_channels(pattern(w, h), "diffuse.").items() if n != "diffuse.A"}
+    return exr_file([
+        {"name": "main", "size": (w, h), "how": 3, "channels": {**diffuse, **exr_channels(alpha_pattern(w, h)), "Z": ("f", lambda x, y: x / 39)}},
+        {"name": "extra", "size": (20, 10), "how": 4, "channels": {"Y": ("e", lambda x, y: 0)}}])
+
+
+def make_exr_fixtures(d: Path):
+    """img/exr/<name>.exr, what each should come out as (<name>.rgba) and list.json, for lib/exr.js."""
+    d.mkdir()
+    listed = []
+    grey = lambda v: (linear_srgb(v),) * 3 + (255,)
+
+    def add(name, stored, want, *parts, size=None, note="", **more):
+        (d / f"{name}.exr").write_bytes(exr_file(list(parts), **more))
+        w, h = size or parts[0]["size"]
+        (d / f"{name}.rgba").write_bytes(bytes(v for y in range(h) for x in range(w) for v in want(x, y)))
+        listed.append({"name": name, "stored": stored, "width": w, "height": h, "note": note})
+
+    im = alpha_pattern(37, 35)
+    px = im.load()
+    # A clear pixel has no colour left once it's multiplied by its alpha.
+    rgba = lambda x, y: px[x, y] if px[x, y][3] else (0, 0, 0, 0)
+    for how, label in enumerate(["uncompressed", "RLE", "ZIP (single rows)", "ZIP"]):
+        add(f"half{how}", f"RGBA float, 16-bit, {label}", rgba, {"size": (37, 35), "how": how, "channels": exr_channels(im, form="e")})
+        add(f"float{how}", f"RGBA float, 32-bit, {label}", rgba, {"size": (37, 35), "how": how, "channels": exr_channels(im, form="f")})
+    add("down", "RGBA float, 16-bit, ZIP", rgba, {"size": (37, 35), "how": 3, "down": True, "channels": exr_channels(im)})
+    add("tiles", "RGBA float, 16-bit, ZIP", rgba, {"size": (37, 35), "how": 3, "tile": (16, 10), "mips": True, "channels": exr_channels(im)})
+    add("tiles0", "RGBA float, 32-bit, uncompressed", rgba, {"size": (37, 35), "tile": (64, 64), "channels": exr_channels(im, form="f")})
+
+    # Numbers no picture should have: not a number, infinite, below 0, above 1, and the smallest there are.
+    odd = [float("nan"), float("inf"), float("-inf"), -2.0, 7.5, 2.0 ** -24, 0.0031308, 1.0]
+    add("odd", "grey float, 16-bit, uncompressed", lambda x, y: (0, 0, 0, 255) if x == 0 else grey(odd[x]), {"size": (8, 1), "channels": {"Y": ("e", lambda x, y: odd[x])}})
+    add("uint", "one channel whole numbers, 32-bit, RLE", lambda x, y: grey(x), {"size": (5, 3), "how": 1, "channels": {"id": ("I", lambda x, y: x)}})
+    add("mixed", "RGB float, 32-bit, ZIP", lambda x, y: (linear_srgb(x / 20), linear_srgb(0.5), linear_srgb(y / 20), 255),
+        {"size": (21, 20), "how": 3, "channels": {"R": ("f", lambda x, y: x / 20), "G": ("e", lambda x, y: 0.5), "B": ("e", lambda x, y: y / 20), "AA": ("I", lambda x, y: 9)}})
+    add("normal", "XYZ float, 16-bit, ZIP (single rows)", lambda x, y: (linear_srgb(x / 9 - 0.5), 255, linear_srgb(y / 9), 255),
+        {"size": (10, 10), "how": 2, "channels": {"N.X": ("e", lambda x, y: x / 9 - 0.5), "N.Y": ("e", lambda x, y: 1), "N.Z": ("e", lambda x, y: y / 9)}})
+
+    # Brightness for every pixel, colour for every second one each way, from a corner that isn't 0,0.
+    luma, red, blue = (lambda x, y: (x - 4) / 24), (lambda x, y: (x // 2 - 2) / 12 - 0.5), (lambda x, y: (y // 2 - 1) / 20 - 0.3)
+    def chroma(x, y):
+        x, y = x + 4, y + 2
+        v = luma(x, y)
+        r, b = (red(x, y) + 1) * v, (blue(x, y) + 1) * v
+        return linear_srgb(r), linear_srgb((v - 0.2126 * r - 0.0722 * b) / 0.7152), linear_srgb(b), 255
+    for how, label in [(0, "uncompressed"), (3, "ZIP")]:
+        add(f"chroma{how}", f"luma and chroma float, 16-bit, {label}", chroma, {"size": (24, 20), "at": (4, 2), "how": how, "step": {"RY": 2, "BY": 2},
+            "channels": {"Y": ("e", luma), "RY": ("e", red), "BY": ("e", blue)}})
+
+    # The stored area and the frame: smaller than it (the rest is clear, or black with no alpha), and partly outside it.
+    ramp = {"R": ("e", lambda x, y: (x % 10) / 10), "G": ("e", lambda x, y: (y % 10) / 10), "B": ("e", lambda x, y: 0.25)}
+    shown = lambda x, y: (linear_srgb((x % 10) / 10), linear_srgb((y % 10) / 10), linear_srgb(0.25), 255)
+    add("inside", "RGB float, 16-bit, ZIP", lambda x, y: shown(x - 10, y - 20) if 5 <= x < 17 and 4 <= y < 22 else (0, 0, 0, 255),
+        {"size": (12, 18), "at": (-5, -16), "view": (-10, -20, 14, 9), "how": 3, "channels": ramp}, size=(25, 30), note="stored area 12 × 18 at 5,4")
+    add("inside-alpha", "RGBA float, 16-bit, uncompressed", lambda x, y: shown(x, y) if x >= 6 else (0, 0, 0, 0),
+        {"size": (4, 10), "at": (6, 0), "view": (0, 0, 9, 9), "channels": {**ramp, "A": ("e", lambda x, y: 1)}}, size=(10, 10), note="stored area 4 × 10 at 6,0")
+    for name, tile in [("overscan", None), ("overscan-tiles", (7, 5))]:
+        add(name, "RGB float, 16-bit, ZIP", lambda x, y: shown(x + 3, y + 3),
+            {"size": (40, 40), "at": (-5, -5), "view": (3, 3, 22, 20), "how": 3, "tile": tile, "channels": ramp}, size=(20, 18), note="stored area 40 × 40 at -8,-8")
+    # A render that was stopped: rows 16 to 31 were never written.
+    add("stopped", "RGB float, 16-bit, ZIP", lambda x, y: (0, 0, 0, 255) if 16 <= y < 32 else shown(x, y), {"size": (10, 40), "how": 3, "channels": ramp}, unwritten=[1], note="cut off")
+    (d / "list.json").write_text(json.dumps(listed))
+
+    # Names: what Blender calls its layers, one named twice, and one that isn't a file name.
+    flat = {"size": (4, 2), "channels": {f"View.{layer}.{c}": ("e", lambda x, y: 0.5) for layer in ("AO", "Combined") for c in "RGB"}}
+    flat["channels"].update({"View.Depth.Z": ("f", lambda x, y: 1), "a/b:c.V": ("e", lambda x, y: 1), "a/b:c.U": ("e", lambda x, y: 1)})
+    own = struct.pack("<8f", 0.7347, 0.2653, 0, 1, 0.0001, -0.077, 0.32168, 0.33767) # ACES AP0
+    text = [("owner", "string", b"me"), ("latitude", "float", struct.pack("<f", 1)), ("longitude", "float", struct.pack("<f", 1)), ("chromaticities", "chromaticities", own)]
+    (d / "named.exr").write_bytes(exr_file([{**flat, "attrs": text}]))
+    eyes = [{"name": n, "size": (4, 2), "channels": {c: ("e", lambda x, y, v=v: v) for c in "RGB"}} for n, v in [("left", 0.0), ("right", 1.0)]]
+    (d / "eyes.exr").write_bytes(exr_file(eyes + [{"name": "points", "type": "deepscanline", "size": (4, 2), "channels": {"Z": ("f", lambda x, y: 1)}}]))
+
+
 def dds_file(w: int, h: int, body: bytes, *, dxgi=None, four=b"", masks=None, bits=32, flags=None, mips=1, depth=0,
              caps2=0, dimension=3, misc=0, layers=1, alpha_mode=0) -> bytes:
     """A .dds by the documented layout: `dxgi` for a DX10 header, else `four` letters or `masks` (R, G, B, A)."""
@@ -3907,8 +4068,10 @@ def make_page_fixtures(d: Path):
     """img/pages.tiff: pages of different sizes, kinds and compressions, then a thumbnail with a name and a
     JPEG 2000 page (which lib/tiff.js doesn't read) added by hand. img/sizes.ico: PNG entries (Pillow's
     default); mixed.ico: three images of one size (PNG, 32-bit and 8-bit BMP) and a small one; pointer.cur: BMP cursors.
-    icon.icns, raw.cr2, raw.cr3, cube.dds: see icns_images, cr2_file, cr3_file and cube_file."""
+    icon.icns, raw.cr2, raw.cr3, cube.dds, layers.exr: see icns_images, cr2_file, cr3_file, cube_file and layered_exr."""
     make_dds_fixtures(d / "dds")
+    make_exr_fixtures(d / "exr")
+    (d / "layers.exr").write_bytes(layered_exr())
     (d / "cube.dds").write_bytes(cube_file())
     (d / "icon.icns").write_bytes(icns_file(icns_images()[0]))
     (d / "raw.cr2").write_bytes(cr2_file())
@@ -4174,6 +4337,10 @@ def page_refs(src: Path, name: str) -> list:
         return icns_images()[1]
     if name == "cube.dds":
         return cube_faces()
+    if name == "layers.exr":
+        depth = Image.new("RGBA", (40, 30))
+        depth.putdata([(linear_srgb(x / 39),) * 3 + (255,) for _ in range(30) for x in range(40)])
+        return [alpha_pattern(40, 30), pattern(40, 30).convert("RGBA"), depth, None]
     if name == "raw.cr2":
         preview, thumb = (Image.open(io.BytesIO(j)).convert("RGBA") for j in cr2_jpegs())
         return [preview.transpose(Image.ROTATE_270), thumb, pattern(20, 10).convert("RGBA"), None]
@@ -4231,7 +4398,7 @@ def verify_pages(work: Path, results: list):
     for up, name, i in [("convert-pages.tiff-1.png", "pages.tiff", 1), ("convert-mixed.ico-2.png", "mixed.ico", 2),
                         ("convert-icon.icns-4.png", "icon.icns", 4), ("convert-icon.icns-7.png", "icon.icns", 7),
                         ("convert-raw.cr2-0.png", "raw.cr2", 0), ("convert-raw.cr3-0.png", "raw.cr3", 0), ("convert-raw.cr3-1.png", "raw.cr3", 1), ("convert-cube.dds-0.png", "cube.dds", 0),
-                        ("convert-cube.dds-3.png", "cube.dds", 3)]:
+                        ("convert-cube.dds-3.png", "cube.dds", 3), ("convert-layers.exr-0.png", "layers.exr", 0), ("convert-layers.exr-1.png", "layers.exr", 1)]:
         p = out / up
         if not p.exists():
             check(False, f"convert -f: {up} wasn't made")

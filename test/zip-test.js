@@ -1454,8 +1454,9 @@ async function run() {
       const avif = new TextEncoder().encode('\0\0\0\x1cftypavif\0\0\0\0');
       check(sniffType(bmp)?.ext === 'bmp' && sniffType(new TextEncoder().encode('BMW cars are fast, they say')) === null
         && sniffType(avif)?.mime === 'image/avif' && sniffType(new TextEncoder().encode('\0\0\0\x1cftypisom'))?.ext === 'mp4'
-        && sniffType(new TextEncoder().encode('\0\0\0\x18ftypcrx '))?.ext === 'cr3',
-        'sniffType: BMP (with a real DIB header), AVIF and CR3 before mp4');
+        && sniffType(new TextEncoder().encode('\0\0\0\x18ftypcrx '))?.ext === 'cr3'
+        && sniffType(new Uint8Array([0x76, 0x2f, 0x31, 1, 2, 0, 0, 0]))?.ext === 'exr',
+        'sniffType: BMP (with a real DIB header), AVIF, CR3 before mp4, and OpenEXR');
     }
     check(extForMime('image/svg+xml') === 'svg' && extForMime('application/pdf') === 'pdf' && extForMime('image/png') === 'png'
       && extForMime('application/vnd.ms-excel') === null, 'extForMime');
@@ -2303,7 +2304,7 @@ async function run() {
     for (const b of [await img('opaque.bmp'), new Blob(['GIF89a\x40\x00\x30\x00\x00\x00\x00;'])]) {
       try { await readFrames(b); refused.push('read'); } catch (e) { refused.push(e.message); }
     }
-    check(refused[0] === 'not a file this reads frames from (GIF, APNG, WebP, TIFF, CR3, ICO, ICNS, DDS, OpenRaster or Photoshop)' && refused[1] === 'this GIF has no frames' && MAX_FRAMES === 10000,
+    check(refused[0] === 'not a file this reads frames from (GIF, APNG, WebP, TIFF, CR3, ICO, ICNS, DDS, EXR, OpenRaster or Photoshop)' && refused[1] === 'this GIF has no frames' && MAX_FRAMES === 10000,
       `readFrames: refuses what it can't read (${refused.join(' | ')})`);
 
     // convert -f: one frame, drawn in the worker. run_tests.py checks the uploads (frames-out/convert-*) against Pillow.
@@ -2362,7 +2363,7 @@ async function run() {
 
     // TIFF pages and ICO / CUR images: each its own size, never combined. run_tests.py checks the PNGs (pages-out/*) against Pillow.
     const pg = {};
-    for (const n of ['pages.tiff', 'sizes.ico', 'mixed.ico', 'pointer.cur', 'icon.icns', 'raw.cr2', 'raw.cr3', 'cube.dds']) {
+    for (const n of ['pages.tiff', 'sizes.ico', 'mixed.ico', 'pointer.cur', 'icon.icns', 'raw.cr2', 'raw.cr3', 'cube.dds', 'layers.exr']) {
       try { pg[n] = await readFrames(await img(n)); } catch (e) { check(false, `readFrames ${n}: ${e.message}`); }
     }
     const pdesc = (a) => a && `${a.label} ${a.kind} ${a.width}x${a.height}: ${a.frames.map((f) => `${f.w}x${f.h} ${f.stored}${f.note ? ` (${f.note})` : ''}${f.error ? ` [${f.error}]` : ''}`).join(' | ')}`;
@@ -2408,7 +2409,7 @@ async function run() {
     check(badCr3.every((m) => m === 'Canon raw (CR3): it has no preview image in it'), `.cr3: nothing in it, or damaged (${badCr3.join(' | ')})`);
     const said = await Promise.all(['icon.icns', 'raw.cr2', 'raw.cr3'].map(async (n) => (await describeFile(new File([await img(n)], n))).text));
     check(said.join(' | ') === 'ICNS image, 128 × 128, with alpha, 9 sizes | Canon raw (CR2) image, 48 × 64, 4 pages | Canon raw (CR3) image, 48 × 64, 4 pages, EXIF, GPS location, XMP', `describeFile: .icns, .cr2 and .cr3 (${said.join(' | ')})`);
-    for (const [n, i] of [['icon.icns', 4], ['raw.cr2', 0], ['raw.cr3', 0], ['cube.dds', 0]]) {
+    for (const [n, i] of [['icon.icns', 4], ['raw.cr2', 0], ['raw.cr3', 0], ['cube.dds', 0], ['layers.exr', 0]]) {
       const png = await convertImage(await img(n), { type: 'png' }).catch((e) => e);
       if (png instanceof Blob) await post(`/upload/pages-out/convert-${n}-${i}.png`, png);
       else check(false, `convertImage ${n}: ${png.message}`);
@@ -2453,6 +2454,49 @@ async function run() {
       && claims.frames.length === 1 && claims.notes[0] === 'the file is cut off: it should have 4294967295 images', `DDS: cut off, or claiming too much (${cutCube.notes} | ${claims.notes})`);
     check(refusedDds.join(' | ') === "DDS, 0 × 30: can't convert it: it says it's 0 × 30 | DDS, 40 × 30: can't convert it: its pixel format (DXGI 107) isn't read"
       + " | DDS, 16 × 16: can't convert it: its header doesn't say how the pixels are stored | can't decode this image: not a DDS file", `DDS: refused with the reason (${refusedDds.join(' | ')})`);
+    // OpenEXR: every way of storing the pixels lib/exr.js reads, against run_tests.py make_exr_fixtures.
+    const { exrInfo, readExr } = await import('../public/lib/exr.js');
+    const exr = (n) => img(`exr/${n}`);
+    for (const { name, stored, width, height, note } of await (await exr('list.json')).text().then(JSON.parse)) {
+      try {
+        const file = await exr(`${name}.exr`), [first] = (await exrInfo(file)).images, got = await readExr(file, fits), want = await bytes(await exr(`${name}.rgba`));
+        // Half floats of a nearly clear pixel's colour are rough: compared where it can be seen.
+        const off = want.length === got.pixels.length ? want.reduce((m, v, i) => (want[i | 3] > 20 || (i & 3) === 3 ? Math.max(m, Math.abs(v - got.pixels[i])) : m), 0) : 'the wrong size';
+        check(first.stored === stored && first.note === note && got.width === width && got.height === height && off <= 1, `readExr: ${name} (${first.stored}, ${first.note}, off by ${off})`);
+      } catch (e) { check(false, `readExr ${name}: ${e.message}`); }
+    }
+    check(pdesc(pg['layers.exr']) === "OpenEXR images 40x30: 40x30 RGBA float, 16-bit, ZIP | 40x30 RGB float, 16-bit, ZIP | 40x30 one channel float, 32-bit, ZIP | 20x10 grey float, 16-bit, PIZ [can't decode it: PIZ compression isn't read]"
+      && pg['layers.exr'].frames.map((f) => f.name).join() === 'main,main.diffuse,main.Z,extra' && pg['layers.exr'].notes.join() === 'linear light made sRGB, clipped to 0-1',
+      `readFrames: an OpenEXR file's layers and parts (${pdesc(pg['layers.exr'])}; ${pg['layers.exr']?.frames.map((f) => f.name)}; ${pg['layers.exr']?.notes})`);
+    const exrNames = await Promise.all(['named.exr', 'eyes.exr', 'tiles.exr'].map(async (n) => { const a = await readFrames(await exr(n)); return `${a.frames.map((f) => `${f.name}${f.error ? ` [${f.error}]` : ''}`)}: ${a.notes.slice(0, -1)}`; }));
+    check(exrNames.join(' | ') === "View.Combined,View.AO,a_b_c,View.Depth.Z: its own colour primaries: colours not converted | left,right,points.Z [can't decode it: deep data (many samples a pixel) isn't read]:  | image: its smaller copies aren't listed",
+      `readFrames: OpenEXR names, two eyes, deep data, mip levels (${exrNames.join(' | ')})`);
+    const rightEye = (await (await readFrames(await exr('eyes.exr'))).frames[1].decode()).pixels;
+    check(rightEye.every((v) => v === 255), `readExr: the second part (${rightEye.subarray(0, 4)})`);
+    const exrInfos = await Promise.all([img('layers.exr'), exr('named.exr'), exr('stopped.exr'), exr('overscan.exr')].map(async (f) => imageInfo(await f)));
+    const exrNotes = exrInfos.map((i) => `${says(i)} ${imageNotes(i, 'png').join('; ')}`);
+    const light = 'floating point (linear light): made sRGB, clipped to 0-1', deep16 = '16-bit: written as 8-bit';
+    check(exrNotes.join(' | ') === `exr 40x30 alpha d16 o1 [] ${light}; 4 layers: only the first is kept (-f picks another); ${deep16}; lossless`
+      + ` | exr 4x2 d16 o1 [GPS location,text] ${light}; its own colour primaries: colours not converted; 4 layers: only the first is kept (-f picks another); ${deep16}; GPS location, text dropped; lossless`
+      + ` | exr 10x40 d16 o1 [] ${light}; cut off or unfinished: 33% of the picture isn't in the file; ${deep16}; lossless`
+      + ` | exr 20x18 d16 o1 [] ${light}; what it stores outside the frame is left out; ${deep16}; lossless`, `imageInfo: OpenEXR (${exrNotes.join(' | ')})`);
+    const exrSaid = await Promise.all([img('layers.exr'), exr('float1.exr')].map(async (f) => (await describeFile(new File([await f], 'a.exr'))).text));
+    check(exrSaid.join(' | ') === 'OpenEXR image, 40 × 30, 16-bit, with alpha, RGBA float, ZIP, 4 layers | OpenEXR image, 37 × 35, 32-bit, with alpha, RGBA float, RLE', `describeFile: OpenEXR (${exrSaid.join(' | ')})`);
+    // Damaged: cut off in the last block, in the header, a compression that isn't read, a size nothing could fill, a block out of place, and ZIP data spoilt.
+    const exrBytes = await bytes(await exr('down.exr')), flatBytes = await bytes(await exr('half0.exr')), zipBytes = await bytes(await exr('half3.exr'));
+    const after = (b, name, type) => { const t = new TextEncoder().encode(`${name}\0${type}\0`); for (let i = 8; ; i++) if (t.every((v, k) => b[i + k] === v)) return i + t.length + 4; };
+    const spoil = (b, at, ...v) => { const c = b.slice(); c.set(v, at); return new Blob([c]); };
+    const cutExr = new Blob([exrBytes.subarray(0, exrBytes.length - 50)]), cutExrInfo = await imageInfo(cutExr), cutExrPixels = (await readExr(cutExr, fits)).pixels;
+    check(cutExrInfo.missing > 0.33 && cutExrInfo.missing < 0.34 && cutExrPixels[3] === 0 && cutExrPixels.subarray(16 * 37 * 4).some((v) => v), `.exr: cut off in its last block, its top rows (${cutExrInfo.missing})`);
+    const window = after(zipBytes, 'dataWindow', 'box2i');
+    const badExr = await Promise.all([spoil(zipBytes, after(zipBytes, 'compression', 'compression'), 9), new Blob([zipBytes.subarray(0, 100)]), spoil(zipBytes, window + 8, 255, 255, 255, 255), spoil(zipBytes, 4, 3)]
+      .map((f) => imageInfo(f).then(says, (e) => e.message)));
+    check(badExr.join(' | ') === "OpenEXR, 37 × 35: can't convert it: DWAB compression isn't read | can't decode this image: the file is cut off in its header"
+      + " | OpenEXR, 37 × 35: can't convert it: it says it's 0 × 35 | can't decode this image: OpenEXR version 3 isn't read", `OpenEXR: refused with the reason (${badExr.join(' | ')})`);
+    const spoilt = await Promise.all([spoil(zipBytes, zipBytes.length - 300, 1, 2, 3, 4, 5, 6, 7, 8), spoil(flatBytes, flatBytes.length - 37 * 8 - 8, 7), spoil(zipBytes, window + 8, 255, 255, 255, 127)]
+      .map((f) => readExr(f, fits).then(() => 'read', (e) => e.message)));
+    const broken = (w) => `can't decode this image: damaged OpenEXR file (${w})`;
+    check(spoilt.join(' | ') === [broken('a block of its ZIP data'), broken("a block isn't where it says"), broken('a block of the wrong size')].join(' | '), `OpenEXR: damaged blocks (${spoilt.join(' | ')})`);
     // One with nothing to convert, one cut off in the middle of an image, and one that's only a header.
     const icnsBytes = await bytes(await img('icon.icns'));
     const chunkAt = (t) => { for (let at = 8; ; at += new DataView(icnsBytes.buffer).getUint32(at + 4)) if (String.fromCharCode(...icnsBytes.subarray(at, at + 4)) === t) return at; };
@@ -2492,6 +2536,9 @@ async function run() {
     await cadd('cube.dds');
     const tDds = await convertTo({ to: 'png', frame: '4' }, 'convert-cube.dds-3.png', 'pages-out');
     check(tDds?.startsWith('DDS, 16 × 16') && tDds.includes('only image 4 of 6 is kept') && !tDds.includes('cube map of'), `convert op: -f 4 of a DDS cube map (${tDds})`);
+    await cadd('layers.exr');
+    const tExr = await convertTo({ to: 'png', frame: '2' }, 'convert-layers.exr-1.png', 'pages-out');
+    check(tExr?.startsWith('OpenEXR, 40 × 30 (16-bit)') && tExr.includes('only image 2 of 4 is kept') && !tExr.includes('4 layers'), `convert op: -f 2 of an OpenEXR file (${tExr})`);
     await cadd('mixed.ico');
     capi.setOptions({ frame: '' });
     await sleep(100);
@@ -3885,7 +3932,7 @@ async function run() {
           && status() === "layers.psd: Photoshop, 5 layers · 48 × 32 · 1 hidden · 1 can't be read (not extracted)",
           `frames op: a Photoshop file's layers (${status()} | ${rpsd.join(' / ')})`);
         await api.addFiles([{ path: 'a.bmp', file: new File([await fx2('img/opaque.bmp')], 'a.bmp') }]);
-        check(status() === 'a.bmp: not a file this reads frames from (GIF, APNG, WebP, TIFF, CR3, ICO, ICNS, DDS, OpenRaster or Photoshop)' && !rows().length, `frames op: says what it can't read (${status()})`);
+        check(status() === 'a.bmp: not a file this reads frames from (GIF, APNG, WebP, TIFF, CR3, ICO, ICNS, DDS, EXR, OpenRaster or Photoshop)' && !rows().length, `frames op: says what it can't read (${status()})`);
         root.remove();
       }
       if (op.id === 'untar') {

@@ -69,6 +69,7 @@ public/
     tiff.js                       readTiff, tiffInfo, writeTiff, isTiff (TIFF / BigTIFF; loaded by image.js only for a TIFF)
     ccitt.js                      ccitt (fax G3 / G4 / RLE decoding, for tiff.js)
     psd.js                        readPsd, psdInfo (a Photoshop file's merged image; loaded by image.js only for one)
+    exr.js                        readExr, exrInfo (OpenEXR layers, parts and channels; loaded only for one)
     animate.js                    convertAnimation, animationPlan (every frame of an animation, as an APNG, WebP or GIF), animateImages, imagesPlan (separate images as one)
     sheet.js                      sheetPlan, previewPlan, drawSheet (images or frames as labelled tiles on one image)
     pdf.js                        imagePages, pdfPlan, writePdf (images as a PDF, a page each), jpegParts, PAPERS

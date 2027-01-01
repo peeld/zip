@@ -27,6 +27,7 @@
 // - ICNS: lib/icns.js; its PNGs as they are, the older kinds decoded there.
 // - CR3: lib/cr3.js; its JPEGs as they are, but for the EXIF that turns them (`kind`: 'pages').
 // - DDS: lib/dds.js; a cube map's faces, an array's layers, a volume's slices (`kind`: 'images').
+// - OpenEXR: lib/exr.js; its layers, parts and lone channels, as `images` too.
 // - TIFF: lib/tiff.js decodes the page itself (the browser can't).
 // - OpenRaster: a zip; stack.xml lists the layer PNGs, top first, with their
 //   offsets, opacity, mode and visibility; nested <stack>s are groups.
@@ -114,7 +115,7 @@ const frame = (f) => ({ x: 0, y: 0, delay: 0, dispose: 'none', blend: 'over', da
  *     count, plays once), frames, notes: [short phrases: a cut-off file, odd delays] }
  * A TIFF ('tif', kind 'pages'; so is a Canon raw's previews, 'cr3'), ICO / CUR ('ico', kind 'icons') or ICNS ('icns', the same) gives its
  * pages or images as frames, each its own size at 0,0 (so does a DDS: 'dds', kind 'images', each with a
- * `name`; `group` is 'cube map', 'array', 'volume' or ''); width and height are
+ * `name`; `group` is 'cube map', 'array', 'volume' or ''; and an OpenEXR file, 'exr', `group` 'layers' or ''); width and height are
  * the largest one's. An OpenRaster file ('ora', kind 'layers') gives its merged
  * image and then its layers, bottom first, at their offsets on its canvas; so
  * does a Photoshop file ('psd', label 'Photoshop' or 'Photoshop PSB').
@@ -129,6 +130,7 @@ export async function readFrames(blob) {
   if (magic === 'icns') return pages(await icnsFrames(blob));
   if (str(start, 4, 8) === 'ftypcrx ') return pages(await cr3Frames(blob));
   if (magic === 'DDS ') return pages(await ddsFrames(blob, await import('./dds.js')));
+  if (magic === 'v/1\x01') return pages(await exrFrames(blob, await import('./exr.js')));
   if (magic === '8BPS') return psdFrames(blob, await import('./psd.js'));
   if (magic === 'PK\x03\x04') {
     const type = zipImageType(start);
@@ -141,7 +143,7 @@ export async function readFrames(blob) {
   else if (be32(b, 0) === 0x89504e47 && be32(b, 4) === 0x0d0a1a0a) anim = pngFrames(blob, b);
   else if (str(b, 0, 4) === 'RIFF' && str(b, 8, 4) === 'WEBP') anim = webpFrames(blob, b);
   else if (isIco(b)) return pages(icoFrames(blob, b));
-  else throw new Error('not a file this reads frames from (GIF, APNG, WebP, TIFF, CR3, ICO, ICNS, DDS, OpenRaster or Photoshop)');
+  else throw new Error('not a file this reads frames from (GIF, APNG, WebP, TIFF, CR3, ICO, ICNS, DDS, EXR, OpenRaster or Photoshop)');
   anim.kind = 'animation';
   if (!anim.frames.length) throw new Error(`this ${anim.label} has no frames`);
   const big = tooBig(anim.width, anim.height);
@@ -508,6 +510,25 @@ async function ddsFrames(blob, dds) {
     t.images.length < t.wanted && `the file is cut off: it should have ${t.wanted} images`,
     t.mips > 1 && `its smaller copies (${t.mips - 1} mip level${t.mips === 2 ? '' : 's'}) aren't listed`,
     t.linear && 'linear light made sRGB, clipped to 0-1'].filter(Boolean) };
+}
+
+/** An OpenEXR file's layers, parts and lone channels, the likeliest picture first. */
+async function exrFrames(blob, exr) {
+  const { images, levels } = await exr.exrInfo(blob);
+  const check = (w, h) => {
+    const big = tooBig(w, h);
+    if (big) throw new Error(big);
+  };
+  const frames = images.map((m, k) => frame({
+    w: m.width, h: m.height, name: m.name, stored: m.stored, note: m.note, alpha: m.alpha, depth: m.depth,
+    error: m.error && `can't decode it: ${m.error}`,
+    decode: () => exr.readExr(blob, check, k),
+  }));
+  return { format: 'exr', label: 'OpenEXR', kind: 'images', group: frames.length > 1 ? 'layers' : '', frames, notes: [
+    images.some((m) => m.missing) && 'the file is cut off or unfinished: what it lacks is left blank',
+    levels && "its smaller copies aren't listed",
+    images.some((m) => m.primaries) && 'its own colour primaries: colours not converted',
+    'linear light made sRGB, clipped to 0-1'].filter(Boolean) };
 }
 
 // ---------------------------------------------------------------- OpenRaster layers
