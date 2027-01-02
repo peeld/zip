@@ -30,7 +30,7 @@ import { unlzop, lzopInfo, unlzopName } from '../public/lib/lzop.js';
 import { readXar, xarFile } from '../public/lib/xar.js';
 import { readCab, openCabEntry, cabWalk } from '../public/lib/cab.js';
 import { readLha, openLhaEntry } from '../public/lib/lha.js';
-import { readRar, openRarEntry, rarWalk } from '../public/lib/rar.js';
+import { readRar, openRarEntry, rarWalk, rarParts } from '../public/lib/rar.js';
 import { unpbzx } from '../public/lib/pbzx.js';
 import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/lib/lzip.js';
 import { compression } from '../public/lib/decompress.js';
@@ -1233,13 +1233,42 @@ async function run() {
       && seconds.every((a) => a.entries.length === 1 && a.problem === 'corrupt RAR archive: a header fails its checksum'), 'readRar: what comes before the damage is still listed');
     const part2 = await readRar(await fx2('rar-set.part02.rar'));
     check(part2.volume.part === 2 && part2.volume.more && part2.entries.every((e) => e.special === 'partly in another part of the set'), 'readRar: the second part of a set');
+    // Sets of parts, joined as the shell does: make_rar_set_fixtures.
+    const partsOf = (x) => Promise.all(x.parts.map(fx2));
+    for (const x of manifest.rars.sets) {
+      const blob = new Blob(await partsOf(x)), bad = [], { password } = x;
+      try {
+        const a = await readRar(blob, { password });
+        if (a.entries.map((e) => e.name).sort().join() !== Object.keys(x.files).sort().join() || a.version !== x.version || a.methods.join(' + ') !== x.methods) bad.push(`list: ${a.entries.map((e) => `${e.name} ${e.special}`)}, ${a.methods}`);
+        if (a.problem || a.missing || a.volume.more || rarParts(a) !== `in ${x.parts.length} parts`) bad.push(`${a.problem}, ${a.missing}, ${a.volume.more}, ${rarParts(a)}`);
+        for (const e of a.entries) if (await md5(openRarEntry(blob, a, e, { password })) !== x.files[e.name]) bad.push(e.name);
+        for await (const { entry, stream } of rarWalk(blob, a, { password })) if (await md5(stream) !== x.files[entry.name]) bad.push(`walk: ${entry.name}`);
+      } catch (e) { bad.push(e.message); }
+      check(!bad.length, `readRar: a set, ${x.parts[0]} and on ${bad.join(', ')}`);
+    }
+    {
+      const [p5, p4] = await Promise.all(manifest.rars.sets.slice(0, 2).map(partsOf));
+      const say = async (...parts) => {
+        try {
+          const a = await readRar(new Blob(parts));
+          return `${rarParts(a)}${a.volume?.more ? ', more' : ''}${a.problem ? `, ${a.problem}` : ''}: ${a.entries.filter((e) => e.data).length} + ${a.entries.filter((e) => e.special).length}`;
+        } catch (e) { return e.message; }
+      };
+      const got = [await say(...p5.slice(0, 3)), await say(...p5.slice(1)), await say(p5[0], p5[2], p5[1]), await say(p5[0], p4[1]),
+        await say(p5[0], p5[1].slice(0, -3000), p5[2], p5[3]), await say(...p4.slice(0, 2)), await say(p4[0].slice(0, 5000), p4[1], p4[2]), await say(await fx2('rar-win5.rar'), p5[0])];
+      const want = ['the first 3 parts of a set, more: 8 + 1', 'parts 2 to 4 of a set: 0 + 1', 'part 1 of a set, more, part 2: not the next part of this set, but part 3 of one: 8 + 1',
+        'part 1 of a set, more, the next part is of another set, version 4: 8 + 1', 'the first 2 parts of a set, more, part 2: corrupt RAR archive: a header fails its checksum: 8 + 1',
+        'the first 2 parts of a set, more: 0 + 1', 'part 1 of a set, more, corrupt RAR archive: no header where one should be: 0 + 1', ', this was the end of it, but another archive follows: 7 + 0'];
+      check(want.join(' | ') === got.join(' | '),
+        `readRar: a set with a part missing, damaged, or out of order (${got.join(' | ')})`);
+    }
     // Damaged data: an error, never a hang, a crash or wrong bytes.
     const kinds = new Set();
     for (const n of ['rar-blake2.rar', 'rar-arm.rar', 'rar-best4.rar', 'rar4-audio.rar', 'rar5-delta.rar']) {
       const clean = await bytes(await fx2(n));
       const a = await readRar(new Blob([clean]));
       const e = a.entries.find((x) => x.data);
-      const { offset, packed } = e.data.file;
+      const { pieces: [{ offset }], packed } = e.data.file;
       for (let i = 0; i < 15; i++) {
         const b = clean.slice();
         b[offset + (i * i * 37) % packed] ^= 1 << (i % 8);
@@ -1257,8 +1286,9 @@ async function run() {
     check(await sniffFile(sb) === 'rar' && await sniffFile(await fx2('rar-solid4.rar')) === 'rar', 'sniffFile: rar');
     const d = [];
     for (const n of ['rar-solid5.rar', 'rar-set.part02.rar', 'rar-win4.rar', 'rar-lockedlist4.rar', 'rar-locked5.rar']) d.push((await describeFile(await fx2(n))).text);
+    d.push((await describeFile(new Blob(await partsOf(manifest.rars.sets[1])))).text);
     check(d.join(' | ') === 'RAR archive, version 5, 7 files, best, solid | RAR archive, version 5, 1 file, best, solid, part 2 of a set | RAR archive, version 4, 3 files, stored'
-      + ' | RAR archive, version 4 (the list of files is encrypted: it needs the password) | RAR archive, version 5, 2 files, stored + normal, encrypted', `describeFile: RAR (${d.join(' | ')})`);
+      + ' | RAR archive, version 4 (the list of files is encrypted: it needs the password) | RAR archive, version 5, 2 files, stored + normal, encrypted | RAR archive, version 4, 1 file, stored, in 3 parts', `describeFile: RAR (${d.join(' | ')})`);
   }
 
   // 6l2. lzip (lib/lzip.js): members built by hand with Python's lzma, and by the lzip tool when it's installed.
@@ -3333,7 +3363,16 @@ async function run() {
     check(set(['d/a.7z.002', 'd/a.7z.001']) === 'd/a.7z: .001 .002' && set(['a.7z.002'], ['a.7z.003', 'a.7z.001', 'b.7z.001', 'd/a.7z.004', 'a.7z.002', 'a.7z']) === 'a.7z: .001 .002 .003',
       `splitSet: the parts in order, with the others on the list (${set(['d/a.7z.002', 'd/a.7z.001'])})`);
     check(set(['a.7z.004', 'a.7z.002']) === 'a.7z: .002 .004 no 1,3' && set(['a.7z.999', 'a.7z.1000']).startsWith('a.7z: .999 1000 no 1,2,'), 'splitSet: the missing parts');
-    check([['a.7z'], ['a.7z.001', 'b.7z.002'], ['a.7z.001', 'notes.txt'], ['a.7z.01'], ['a.7z.000'], ['log.001', 'log.002'], []].every((x) => set(x) === null), 'splitSet: not the parts of one file');
+    check([['a.7z'], ['a.7z.001', 'b.7z.002'], ['a.7z.001', 'notes.txt'], ['a.7z.01'], ['a.7z.000'], ['log.001', 'log.002'], ['a.rar'], ['a.rar', 'b.rar'], ['a.part0.rar'], ['a.part1.rar', 'b.part2.rar'], ['a.rar', 'a.part2.rar'], ['a.z01'], []].every((x) => set(x) === null), 'splitSet: not the parts of one file');
+    const rarSet = (names, all) => {
+      const on = (all || names).map((n) => f(n)), s = splitSet(names.map((n) => on.find((x) => x.path === n)), on);
+      return s && `${s.path}: ${s.parts.map((p) => p.path).join(' ')}${s.missing.length ? ` no ${s.missing.map(s.ext)}` : ''}`;
+    };
+    check(rarSet(['d/a.part02.rar'], ['d/a.part10.rar', 'd/a.part02.rar', 'a.part01.rar', 'd/a.rar', 'd/a.r00']) === 'd/a.rar: d/a.part02.rar d/a.part10.rar no .part01.rar,.part03.rar,.part04.rar,.part05.rar,.part06.rar,.part07.rar,.part08.rar,.part09.rar'
+      && rarSet(['a.b.PART2.RAR', 'a.b.part1.rar']) === 'a.b.rar: a.b.part1.rar a.b.PART2.RAR', `splitSet: a RAR set (${rarSet(['a.b.PART2.RAR', 'a.b.part1.rar'])})`);
+    const r00 = Array.from({ length: 101 }, (_, i) => `a.${i < 100 ? 'r' : 's'}${String(i % 100).padStart(2, '0')}`);
+    check(rarSet(['a.rar'], ['a.r01', 'a.r00', 'a.rar', 'a.part1.rar']) === 'a.rar: a.rar a.r00 a.r01' && rarSet(['a.r01']) === 'a.rar: a.r01 no .rar,.r00'
+      && rarSet([...r00.slice(0, 99), 'a.s00', 'a.rar']).endsWith(' a.r98 a.s00 no .r99') && rarSet([...r00, 'a.rar']).endsWith(' a.r99 a.s00'), `splitSet: a RAR set with its older names (${rarSet(['a.r01'])})`);
     const id = (files, cur) => pickOp(OPS, files, cur)?.id;
     check(id([zipF]) === 'unzip', 'pickOp: one zip -> unzip');
     check(id([zipF, zipF]) === 'zip' && id([jpg]) === 'zip', 'pickOp: other files -> zip');
@@ -5613,6 +5652,35 @@ async function shellTests() {
     await submit();
     await dropFiles(part(1, 'late.7z'));
     check(d.querySelector('#out #op-hash')?.textContent.includes('late.7z.001'), 'shell: a command that takes any file gets the parts as they are');
+    clearFiles();
+    type('clear');
+    await submit();
+    // A RAR set, and one with its older names.
+    const rarParts4 = await Promise.all([1, 2, 3].map((n) => fx2(`rar-set4.part${n}.rar`)));
+    const unrarred = () => d.querySelector('#out #op-unrar')?.textContent || '';
+    const rarPart = (n, name) => new w.File([rarParts4[n]], name);
+    await dropFiles(rarPart(2, 'pics.part3.rar'), rarPart(0, 'pics.part1.rar'));
+    await until(() => out2().includes('add .part2.rar too'));
+    const rarGap = out2().includes('pics.rar is split, and not all of it is here: add .part2.rar too.') && !menu().includes('unrar');
+    await dropFiles(rarPart(1, 'pics.part2.rar'));
+    await until(() => menu()[0] === 'unrar');
+    check(rarGap && menu()[0] === 'unrar' && menu().includes('hash') && out2().startsWith('pics.rar, in 3 parts: RAR archive, version 4, 1 file, stored, in 3 parts'), `shell: a RAR set is joined (${rarGap}, ${menu()} | ${out2().slice(0, 90)})`);
+    [...d.querySelectorAll('#out .help button.cmd')].find((b) => b.textContent === 'unrar').click();
+    await until(() => unrarred().includes('pics.rar: 1 file'));
+    const rarWhole = unrarred();
+    await dropFiles(rarPart(0, 'old.rar'));
+    await until(() => unrarred().includes('the next part is missing'));
+    const rarAlone = unrarred();
+    await dropFiles(rarPart(2, 'old.r01'), rarPart(1, 'old.r00'));
+    await until(() => unrarred().includes('in 3 parts'));
+    check(rarWhole.includes('pics.rar: 1 file') && rarWhole.includes('in 3 parts') && rarAlone.includes('part 1 of a set, the next part is missing: add it too') && unrarred().includes('old.rar: 1 file') && unrarred().includes('in 3 parts'),
+      `shell: unrar opens a RAR set, old names too (${rarWhole.slice(0, 90)} | ${rarAlone.slice(0, 120)} | ${unrarred().slice(0, 90)})`);
+    clearFiles();
+    type('clear');
+    await submit();
+    await dropFiles(new w.File(['not a rar'], 'x.r00'));
+    await until(() => menu().length);
+    check(menu().includes('hash') && !out2().includes('is split'), `shell: a file that only has a part's name isn't taken for one (${out2().slice(0, 60)})`);
     clearFiles();
     type('clear');
     await submit();

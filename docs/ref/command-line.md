@@ -297,11 +297,14 @@ really plain gzip opens in gunzip, and a `.docx` (a zip) opens in unzip.
 **Split files** (`a.7z.001`, `a.7z.002`, …) are joined before an op is picked: `joinSplit` in `app.js`, with
 `splitSet` in `core/files.js`. The op gets one `File` made of the parts (nothing is copied), called `a.7z`, and needs
 no code of its own.
+- A RAR set is joined too, as `a.rar`: `a.part1.rar`, `a.part2.rar`, … or the older `a.rar`, `a.r00`, …, `a.r99`, `a.s00`. Each part
+  is a RAR archive with headers of its own, which `lib/rar.js` knows about (formats.md, "RAR"). `joinSplit` checks that
+  the first and last part really are RAR: other programs use names like `.r00` too.
 - The other parts come from the list, so they can arrive one at a time, in any order, and any part's name opens the whole.
 - A gap in the numbers is named ("add .002 too"). A missing last part can't be seen: the reader says the file is cut off.
 - Ops that take any file (hash, zip) get the parts as they are. So does every op when nothing reads the whole, or
   when the second part has the same type as the whole: `scan.tif.001` and `scan.tif.002` are then two images.
-- `input.split` only makes the file chooser offer the parts (.001 to .099) while that op runs.
+- `input.split` only makes the file chooser offer the parts while that op runs: `numbers` is .001 to .099, `rar` is .r00 to .r99.
 
 Folders and several files aren't sniffed. brotli has no magic number, so a
 `.br` goes to `unbrotli` by name only. Legacy `.lzma` has none either:

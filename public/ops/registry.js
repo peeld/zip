@@ -87,7 +87,7 @@ export const OPS = [
   { id: 'uncpio', group: 'archive', title: 'Open a cpio archive', description: 'View the files in a .cpio, .cpio.gz, .cpio.xz, .cpio.zst, .cpio.bz2, .cpio.lz4, .cpio.lz, .cpio.lzo or .cpio.Z (initramfs), an .rpm package or the Payload of a macOS .pkg and extract them.',
     input: { accept: '.cpio,.cpio.gz,.cpgz,.cpio.xz,.cpio.zst,.cpio.bz2,.cpio.lz4,.cpio.lz,.cpio.lzo,.cpio.z,.rpm,application/x-cpio,application/x-rpm', sniff: ['cpio', 'cpio.gz', 'cpio.xz', 'cpio.zst', 'cpio.bz2', 'cpio.lz4', 'cpio.lz', 'cpio.lzo', 'cpio.Z', 'cpio.pbzx', 'rpm'] } },
   { id: 'un7z', group: 'archive', title: 'Open a 7z archive', description: 'View the files in a .7z archive and extract them.',
-    input: { accept: '.7z,application/x-7z-compressed', sniff: ['7z'], split: true } },
+    input: { accept: '.7z,application/x-7z-compressed', sniff: ['7z'], split: 'numbers' } },
   { id: 'uniso', group: 'archive', title: 'Open an ISO image', description: 'View the files in a CD / DVD image (.iso: ISO 9660, Joliet, Rock Ridge) and extract them.',
     input: { accept: '.iso,application/x-iso9660-image', sniff: ['iso'] } },
   { id: 'unsquashfs', group: 'archive', title: 'Open a squashfs image', description: 'View the files in a squashfs image (.sqfs, a .snap, the inside of an AppImage) and extract them.',
@@ -101,7 +101,7 @@ export const OPS = [
     input: { accept: '.lzh,.lha,application/x-lzh-compressed', sniff: ['lzh'] } },
   // .cbr: a comic book, which is a RAR of pictures. Some are really zips, and go to unzip by content.
   { id: 'unrar', group: 'archive', title: 'Open a RAR archive', description: 'View the files in a .rar (or .cbr) archive and extract them.',
-    input: { accept: '.rar,.cbr,application/vnd.rar,application/x-rar-compressed', sniff: ['rar'] } },
+    input: { accept: '.rar,.cbr,application/vnd.rar,application/x-rar-compressed', sniff: ['rar'], split: 'rar' } },
   { id: 'gunzip', group: 'compress', title: 'Decompress a gzip file', description: 'Decompress a .gz file.',
     input: { accept: '.gz,.tgz,application/gzip,application/x-gzip', sniff: ['gz', 'tar.gz', 'cpio.gz', 'svgz'] } },
   { id: 'unxz', group: 'compress', title: 'Decompress an xz file', description: 'Decompress a .xz or .lzma file.', aliases: { unlzma: '' },

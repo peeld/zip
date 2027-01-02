@@ -9,7 +9,7 @@
 // file is matched by its content first, its name second. While `open` runs,
 // a file goes on to the op that reads it (openersFor), and `open <name>` does
 // the same for a file on the list.
-// The parts of a split file (a.7z.001, a.7z.002, …) go to an op as the one file they make (joinSplit).
+// The parts of a split file (a.7z.001, a.7z.002, … or a.part1.rar, …) go to an op as the one file they make (joinSplit).
 // The URL hash names the running op (#zip, #unzip), so ops can be linked.
 // Source files on the left, results on the right: every file that arrives is
 // listed under the drop zone for the rest of the visit. Ops that take many
@@ -388,7 +388,7 @@ async function sniff(files) {
 }
 
 /**
- * If `files` are parts of one split file (a.7z.001, …), the file they make with the other parts on
+ * If `files` are parts of one split file (a.7z.001, … or a.part1.rar, …), the file they make with the other parts on
  * the list: { file: { path, file }, types, count }. Or { why } if one is missing. Null when they're to be taken
  * as they are: not parts, no op reads what they make, or `op`, the one that gets them, takes any file (hash, zip).
  * A Blob of Blobs only points at them, so nothing is copied.
@@ -399,16 +399,19 @@ async function joinSplit(files, op = null) {
   if (!set) return null;
   const name = set.path.slice(set.path.lastIndexOf('/') + 1);
   const { parts, missing } = set;
+  // Every part of a RAR set is a RAR archive, and one that isn't only looks like a part by its name.
+  const isRar = async (p) => (await sniff([p]))[0] === 'rar';
+  if (set.rar && !(await isRar(parts[0]) && await isRar(parts[parts.length - 1]))) return null;
   if (missing.length) {
     if (!openerFor(OPS, [{ path: set.path, file: new File([], name) }])) return null;
-    const few = missing.slice(0, 5).map((n) => String(n).padStart(3, '0')).join(', .') + (missing.length > 5 ? ', …' : '');
-    return { why: `${set.path} is split, and not all of it is here: add .${few} too.` };
+    const few = missing.slice(0, 5).map(set.ext).join(', ') + (missing.length > 5 ? ', …' : '');
+    return { why: `${set.path} is split, and not all of it is here: add ${few} too.` };
   }
   if (parts.length < 2) return null;
   const file = { path: set.path, file: new File(parts.map((p) => p.file), name, { lastModified: parts[0].file.lastModified }) };
   const types = await sniff([file]);
   // scan.tif.001 and scan.tif.002 may be two whole images: a part has no start of its own.
-  if (types[0] && (await sniff([parts[1]]))[0] === types[0]) return null;
+  if (!set.rar && types[0] && (await sniff([parts[1]]))[0] === types[0]) return null;
   return openerFor(OPS, [file], types) ? { file, types, count: parts.length } : null;
 }
 
@@ -883,7 +886,7 @@ input.addEventListener('keydown', (e) => {
 const pickFiles = async () => {
   const op = OPS.find((o) => o.id === current);
   const { multiple = true, accept = '' } = op?.input || {};
-  openFiles(await chooseFiles(op?.input?.split ? { multiple: true, accept: `${accept},${PART_NAMES}` } : { multiple, accept }));
+  openFiles(await chooseFiles(op?.input?.split ? { multiple: true, accept: `${accept},${PART_NAMES[op.input.split]}` } : { multiple, accept }));
 };
 const pickFolder = async () => openFiles(await chooseFiles({ folder: true }));
 document.getElementById('choose-files').onclick = document.getElementById('welcome-files').onclick = pickFiles;

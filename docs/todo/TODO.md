@@ -13,6 +13,7 @@ A password that isn't ASCII and fails gets a hint about `-O`: see [../done/2027-
 Encrypted xz and zstd entries are decoded as they're decrypted, not gathered first: see [../done/2027-01-01-unzip-stream-xz-zstd.md](../done/2027-01-01-unzip-stream-xz-zstd.md).
 `zip -e` writes encrypted zips (AES-256): see [../done/2027-01-01-zip-encrypt.md](../done/2027-01-01-zip-encrypt.md).
 `unxz`, and everything else that reads LZMA, is about twice as fast: see [../done/2027-01-01-unxz-speed.md](../done/2027-01-01-unxz-speed.md).
+`unrar` opens the parts of a set as one archive: see [../done/2027-01-01-unrar-sets.md](../done/2027-01-01-unrar-sets.md).
 Nothing is picked for next. The small things left for the archive commands are in [new-ops.md](new-ops.md), "Follow-ups".
 
 HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, `audio` and the archive commands up to `unrar` are done: see [../done/](../done/).

@@ -1,8 +1,8 @@
 // Op: open a RAR archive (.rar, .cbr), list its files, view, save one or extract
 // everything (lib/rar.js). In a solid archive, "Extract all" goes through the
-// shared data once. Encrypted files, and lists of files, take the password typed in the panel.
+// shared data once. The parts of a set come as one file (joinSplit in app.js). Encrypted files, and lists of files, take the password typed in the panel.
 import { archiveOp } from '../../core/archive.js';
-import { readRar, openRarEntry, rarWalk } from '../../lib/rar.js';
+import { readRar, openRarEntry, rarWalk, rarParts } from '../../lib/rar.js';
 import { fmtBytes } from '../../core/ui.js';
 
 export const mount = archiveOp({
@@ -16,7 +16,8 @@ export const mount = archiveOp({
       a.methods.join(' + '),
       a.solid ? 'solid' : '',
       a.encrypted ? `${a.encrypted === files.length ? 'all' : a.encrypted} encrypted${a.lockedList ? ', the list of files too' : ''}` : '',
-      a.volume ? `${a.volume.part ? `part ${a.volume.part}` : 'one part'} of a set` : '',
+      rarParts(a),
+      a.volume?.more && !a.problem && !a.missing ? 'the next part is missing: add it too' : '',
       a.missing ? `cut off: ${fmtBytes(a.missing)} missing` : '',
       a.problem ? `the list stops early (${a.problem})` : '',
     ].filter(Boolean).join(', ');

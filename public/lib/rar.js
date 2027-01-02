@@ -11,6 +11,8 @@
 // are little-endian: of a fixed size in 4, mostly vint (7 bits a byte) in 5.
 // In a solid archive a file's matches reach back into the files before it, so
 // each is part of a chain that has to be decoded from its start.
+// The parts of a set (`set.part1.rar`, …) are archives of their own. Here they come joined into
+// one Blob, one after another; a file cut by the end of a part goes on in the next.
 // Unpacking is in lib/unrar.js, and what a password needs in lib/rarcrypt.js.
 import { blobReader, streamReader, toStream } from './source.js';
 import { offload } from './offload.js';
@@ -161,7 +163,7 @@ function file5({ flags, f, extra, offset, packed }) {
   const version = how & 63;
   return {
     name, size, dir: !!(kind & 1), link, copyOf, crypt, offset, packed,
-    split: !!(flags & 0x18),
+    before: !!(flags & 8), after: !!(flags & 16),
     solid: !!(how & 64),
     method: (how >> 7) & 7,
     window: 0x20000 * 2 ** ((how >> 10) & 15),
@@ -171,16 +173,27 @@ function file5({ flags, f, extra, offset, packed }) {
   };
 }
 
+/** The archive's own header: is it one part of a set, and which (0: not known)? */
+function partHeader(a, isPart, part) {
+  const set = a.volume;
+  if (!set) { if (isPart) a.volume = { part, more: true, count: 1 }; return; }
+  if (!isPart || (part && set.part && part !== set.part + set.count)) throw new Error(`not the next part of this set${part ? `, but part ${part} of one` : ''}`);
+  set.count++;
+  set.more = true;
+}
+
+// Both lists give back where the archive ends, and with it maybe the next part starts, or null if there was no end block.
+
 async function list5(src, add, a) {
   for (;;) {
     let b;
     try { b = await block5(src, a); } catch (e) { throw a.unproved ? passwordError(WRONG_LIST, 'wrong') : e; }
     a.unproved = false;
-    if (!b) return false;
+    if (!b) return null;
     if (b.type === 1) {
       const flags = b.f.vint();
-      a.solid = !!(flags & 4);
-      if (flags & 1) a.volume = { part: flags & 2 ? b.f.vint() + 1 : 1, more: true };
+      a.solid ||= !!(flags & 4);
+      partHeader(a, flags & 1, flags & 2 ? b.f.vint() + 1 : 1);
     } else if (b.type === 2) add(file5(b), b.next);
     else if (b.type === 4) {
       const unknown = b.f.vint(), flags = b.f.vint();
@@ -193,9 +206,9 @@ async function list5(src, add, a) {
     }
     else if (b.type === 5) {
       if (a.volume) a.volume.more = !!(b.f.vint() & 1);
-      return true;
+      return b.next;
     }
-    if (b.next > a.size) return false;
+    if (b.next > a.size) return null;
     await src.skip(b.next - src.pos);
   }
 }
@@ -243,13 +256,14 @@ async function list4(from, add, a) {
     let src = from;
     if (locked) { // each header has a salt before it, and fills whole blocks
       const salt = (await from.read(8)).slice();
-      if (!salt.length) return false;
+      if (!salt.length) return null;
       if (salt.length < 8) throw cutOff();
       src = a.sealedHeader(from, await keysFor(a, { salt }, a.password), cutOff);
     }
     const head = (await src.read(7)).slice();
-    if (!head.length) return false;
+    if (!head.length) return null;
     if (head.length < 7) throw cutOff();
+    if (!locked && rarVersion([...head, 0]) === 4) return start; // the next part, after one with no end block
     const h = new Fields(head);
     const want = h.u16(), type = h.u8(), flags = h.u16(), n = h.u16();
     if (type < 0x72 || type > 0x7b || n < 7) throw a.unproved ? passwordError(WRONG_LIST, 'wrong') : corrupt('no header where one should be');
@@ -269,8 +283,8 @@ async function list4(from, add, a) {
     f.p = 7;
     let packed = flags & 0x8000 || type === 0x74 || type === 0x7a ? f.u32() : 0;
     if (type === 0x73) {
-      a.solid = !!(flags & 8);
-      if (flags & 1) a.volume = { part: flags & 0x100 ? 1 : 0, more: true };
+      a.solid ||= !!(flags & 8);
+      partHeader(a, flags & 1, flags & 0x100 ? 1 : 0);
       if (flags & 0x80) {
         if (!a.password) throw passwordError(LOCKED_LIST, 'needed');
         ({ sealedHeader: a.sealedHeader } = await import('./rarcrypt.js'));
@@ -289,7 +303,7 @@ async function list4(from, add, a) {
       const entry = {
         name: (flags & 0x200 ? wideName(raw) : plainName(raw)).replace(/\\/g, '/'),
         size, dir, link: null, copyOf: null, crypt: flags & 4 ? { salt } : null, offset, packed,
-        split: !!(flags & 3),
+        before: !!(flags & 1), after: !!(flags & 2),
         solid: !!(flags & 16),
         method,
         window: 1 << 22, // the header's is what the packer used for this file: a solid archive's chain can need more
@@ -298,7 +312,7 @@ async function list4(from, add, a) {
       };
       // Unix keeps a symbolic link's target as its data.
       if (system === 3 && (mode & 0xf000) === 0xa000) {
-        if (!method && !entry.crypt && !entry.split && packed < 65536 && offset + packed <= a.size) {
+        if (!method && !entry.crypt && !entry.before && !entry.after && packed < 65536 && offset + packed <= a.size) {
           await from.skip(offset - from.pos);
           entry.link = plainName(await from.read(packed)) || '?';
         } else entry.link = '?';
@@ -306,10 +320,10 @@ async function list4(from, add, a) {
       add(entry, offset + packed);
     } else if (type === 0x7b) {
       if (a.volume) a.volume.more = !!(flags & 1);
-      return true;
+      return data + packed;
     }
     const next = data + packed;
-    if (next > a.size) return false;
+    if (next > a.size) return null;
     await from.skip(next - from.pos);
   }
 }
@@ -317,12 +331,12 @@ async function list4(from, add, a) {
 // ---------------------------------------------------------------- the archive
 
 /**
- * List a RAR Blob:
+ * List a RAR Blob, or the parts of a set joined in one:
  *   version  4 or 5
  *   entries  [{ name, size, dir, link, encrypted, special (why it can't be extracted), data }]
  *   methods  the names of the methods used ('stored', 'normal', …)
  *   solid    files lean on the ones before them
- *   volume   { part (0: not known), more } for one part of a set, or null
+ *   volume   for a set: { part (the first one here; 0: not known), count (how many are here), more (the next is missing) }, or null
  *   encrypted    how many of the files need a password
  *   lockedList   the list of files was encrypted too
  *   missing  bytes of the last file past the end of the blob
@@ -342,6 +356,24 @@ export async function readRar(blob, { password = '' } = {}) {
   const methods = new Set(), byName = new Map();
   let chain = null;  // the one a solid file would join: { files, window, total }
   let broken = '';   // why it can't
+  let cut = null;    // the file the last part ended in
+
+  /** A file's header, or for one cut up, one of its headers: they're put together here. */
+  function piece(x, end) {
+    const here = { offset: x.offset, packed: x.packed };
+    const rest = x.before && cut?.name === x.name;
+    if (!rest) flush();
+    // Each part's checksum is of the packed data in it, but the last one's: that's of the file.
+    const f = rest ? { ...cut, packed: cut.packed + x.packed, sum: x.sum, pieces: [...cut.pieces, here] } : { ...x, pieces: [here], split: x.before || x.after };
+    cut = null;
+    if (x.after) cut = { ...f, end };
+    else add(rest ? { ...f, split: f.before } : f, end);
+  }
+  function flush() {
+    const x = cut;
+    cut = null;
+    if (x) add({ ...x, split: true }, x.end);
+  }
 
   function add(x, end) {
     const e = { name: x.name.replace(/^\/+/, '') || 'unnamed', size: x.dir || x.link != null ? 0 : x.size, dir: x.dir, link: x.link, encrypted: false, special: null, data: null };
@@ -364,7 +396,7 @@ export async function readRar(blob, { password = '' } = {}) {
     e.encrypted = !!x.crypt;
     e.special = x.split ? 'partly in another part of the set'
       : x.special ?? (end > blob.size ? 'cut off' : null);
-    const file = { offset: x.offset, packed: x.packed, size: x.size, method: x.method, sum: x.sum, crypt: x.crypt };
+    const file = { pieces: x.pieces, packed: x.packed, size: x.size, method: x.method, sum: x.sum, crypt: x.crypt };
     if (!x.method) {
       if (!e.special && x.packed !== (x.crypt ? Math.ceil(x.size / 16) * 16 : x.size)) e.special = 'damaged: a stored file with two sizes';
       if (!e.special) e.data = { chain: -1, file };
@@ -389,19 +421,58 @@ export async function readRar(blob, { password = '' } = {}) {
     chain.total += x.size;
   }
 
-  const src = blobReader(blob, cutOff);
-  await src.skip(version === 5 ? 8 : 7);
+  let parts = 0;
   try {
-    // A version 4 archive may have no end block, and nothing says if a file was cut off between two blocks.
-    if (!(await (version === 5 ? list5 : list4)(src, add, a)) && version === 5 && !a.missing) a.problem = 'RAR archive is cut off';
+    for (let at = 0; ;) {
+      const src = blobReader(blob, cutOff);
+      await src.skip(at + (version === 5 ? 8 : 7));
+      a.lock = null; // each part of a set has a key of its own
+      a.unproved = false;
+      parts++;
+      const end = await (version === 5 ? list5 : list4)(src, piece, a);
+      // A version 4 archive may have no end block, and nothing says if a file was cut off between two blocks,
+      // or if there's another part, unless a file goes on in it.
+      if (end == null) {
+        if (version === 5 && !a.missing) throw cutOff();
+        if (version === 4 && a.volume && !a.missing) a.volume.more = !!cut;
+        break;
+      }
+      const start = await nextStart(blob, end);
+      const next = rarVersion(new Uint8Array(await blob.slice(start, start + 8).arrayBuffer()));
+      if (!next) break;
+      if (next !== version) throw new Error(`the next part is of another set, version ${next}`);
+      if (!a.volume?.more) throw new Error('this was the end of it, but another archive follows');
+      at = start;
+    }
+    flush();
   } catch (e) {
+    flush();
     if (!a.entries.length) throw e;
-    a.problem = e.message;
+    a.problem = parts > 1 ? `part ${(a.volume?.part || 1) + parts - 1}: ${e.message}` : e.message;
   }
   a.methods = METHODS.filter((m) => methods.has(m));
   a.encrypted = a.entries.filter((e) => e.encrypted && !e.special).length;
   a.lockedList = !!a.sealedHeader;
   return a;
+}
+
+/** Where the next part of a set may start: version 5 fills each part up to its full size with zeros. */
+async function nextStart(blob, from) {
+  const MOST = 1 << 20; // far more than is ever there
+  for (let at = from; at < Math.min(blob.size, from + MOST); at += 1 << 16) {
+    const i = new Uint8Array(await blob.slice(at, at + (1 << 16)).arrayBuffer()).findIndex((x) => x);
+    if (i >= 0) return at + i;
+  }
+  return blob.size;
+}
+
+/** Which parts of a set `a` has: 'in 4 parts', 'part 2 of a set', …; '' if it isn't one. */
+export function rarParts({ volume }) {
+  if (!volume) return '';
+  const { part, count, more } = volume;
+  if (count === 1) return part ? `part ${part} of a set` : 'one part of a set';
+  if (part > 1) return `parts ${part} to ${part + count - 1} of a set`;
+  return more ? `the first ${count} parts of a set` : `in ${count} parts`;
 }
 
 // ---------------------------------------------------------------- data
@@ -415,9 +486,9 @@ export function rarData(blob, { version, files, from, window }) {
   async function* unpack() {
     let unrar = null;
     for (let i = 0; i < files.length; i++) {
-      const { offset, packed, size, method, sum, keys } = files[i];
+      const { pieces, packed, size, method, sum, keys } = files[i];
       const crypt = keys && await import('./rarcrypt.js');
-      let src = blobReader(blob.slice(offset, offset + packed), cutOff);
+      let src = blobReader(new Blob(pieces.map((p) => blob.slice(p.offset, p.offset + p.packed))), cutOff);
       if (keys) src = crypt.decrypted(src, packed, keys, cutOff);
       if (method) unrar ??= new (await import('./unrar.js')).Unrar(version, window, files.reduce((n, f) => n + f.size, 0));
       const data = method ? unrar.file(src, size) : src.chunks(size);

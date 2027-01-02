@@ -99,7 +99,7 @@ and add their content type to the registry `sniff` list (see
 - [x] un7z: passwords ([../done/2027-01-01-un7z-passwords.md](../done/2027-01-01-un7z-passwords.md)).
 - [x] un7z: BCJ2 ([../done/2027-01-01-un7z-bcj2.md](../done/2027-01-01-un7z-bcj2.md)).
 - [x] un7z: PPMd ([../done/2027-01-01-un7z-ppmd.md](../done/2027-01-01-un7z-ppmd.md)).
-- [x] un7z: split archives ([../done/2027-01-01-split-files.md](../done/2027-01-01-split-files.md)). RAR's and zip's own ways to split (.part01.rar, .z01) aren't read.
+- [x] un7z: split archives ([../done/2027-01-01-split-files.md](../done/2027-01-01-split-files.md)). RAR's own way is read too (below); zip's (.z01) isn't.
 - [ ] un7z: CTime / ATime and Windows attributes (hidden, read-only) are
   read past, not shown.
 - [ ] unzstd: dictionaries (`zstd -D`). Rare in files; would need a way to
@@ -125,7 +125,8 @@ and add their content type to the registry `sniff` list (see
 - [ ] uncab: several cabs of a set opened together; the cab inside an .msi (an OLE2 file) or a self-extracting .exe; Quantum.
 - [ ] unlha: self-extracting archives (the headers start somewhere in the program); LArc's lz5 and lzs (small); MacBinary headers taken off; a choice of charset for names.
 - [x] unrar: passwords ([../done/2027-01-01-unrar-passwords.md](../done/2027-01-01-unrar-passwords.md)). RAR 2's and 1.5's own encryption isn't read.
-- [ ] unrar: several parts of a set opened together (`set.part01`, `set.part02`); self-extracting .exe files (the archive starts somewhere in the program); RAR 2's compression.
+- [x] unrar: the parts of a set opened together ([../done/2027-01-01-unrar-sets.md](../done/2027-01-01-unrar-sets.md)).
+- [ ] unrar: self-extracting .exe files (the archive starts somewhere in the program); RAR 2's compression.
 - [ ] unxar: open a .pkg's payload in one step (it's saved and opened with `uncpio` now); show who signed it.
 - [ ] zlib: no level option (`CompressionStream` has none).
 - [ ] unbase64: skip PEM `-----BEGIN …` / `-----END …` lines instead of

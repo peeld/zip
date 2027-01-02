@@ -1509,11 +1509,17 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
     had a bug that is now part of the format, for passwords of 29 letters or more (`rar4Keys`). There's no password check.
   - An error that a password would fix has `password` set ('needed' or 'wrong'). Errors lose it on the way out of a worker,
     so keys are checked on the page first, and `doubted` puts it back where only a checksum can tell.
+- **Sets** (`a.part1.rar`, …) come as one Blob, the parts end to end (`joinSplit`). `readRar` reads one after another: each has its mark, headers,
+  key for an encrypted list, and end block. Version 5 pads a part to its full size with zeros after that. Before RAR 3 there's no end block,
+  so the next part's mark is looked for where a header would be.
+  - A file cut by the end of a part has a header in each. `piece` puts them together: `file.pieces` are the places of its packed data. Only
+    the last header's checksum is of the whole file; the others are of the data in that part. The cipher runs on from part to part.
+  - Version 5 numbers its parts, so a wrong one is noticed. In 4 only the checksums tell.
 - **The same file twice** (`rar -oi`) is a header that names the first, and is extracted from that one's data. Hard and symbolic links are only listed.
 - 40 to 170 MB/s in Node.
 - Tests: `test/rar/` has archives made by RAR (see its README), and the MD5s `unrar` gives for them are in `RAR_FILES`. No
   sample has every filter, so `RarBits` in `run_tests.py` writes data with no matches and one filter; the CRC is of what `unrar` made
-  of it. RAR's own programs aren't there either: `crc_forged` makes some with the same length and CRC.
+  of it. Encrypted sets are built by hand too (`make_rar_set_fixtures`), and checked with `unrar`. RAR's own programs aren't there either: `crc_forged` makes some with the same length and CRC.
 
 ## pbzx (`lib/pbzx.js`)
 - What Apple wraps the cpio in a .pkg's `Payload` or a .xip's `Content` with. No spec: the

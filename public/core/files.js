@@ -45,29 +45,50 @@ export async function filesFromDrop(dt) {
   return out;
 }
 
-const PART = /^(.+\.[^./]+)\.(\d{3,})$/;
-/** What the chooser adds for an op that reads split files (`input.split`): .001 to .099. */
-export const PART_NAMES = Array.from({ length: 99 }, (_, i) => `.${String(i + 1).padStart(3, '0')}`).join();
+const two = (n) => String(n).padStart(2, '0');
+/** What the chooser adds for an op that reads split files, by its `input.split`: .001 to .099, or .r00 to .r99. */
+export const PART_NAMES = {
+  numbers: Array.from({ length: 99 }, (_, i) => `.0${two(i + 1)}`).join(),
+  rar: Array.from({ length: 100 }, (_, i) => `.r${two(i)}`).join(),
+};
 
 /**
- * A file cut into numbered parts (`a.7z.001`, `a.7z.002`, … as 7-Zip does): if `files` are all
- * parts of the same one, { path ('a.7z', with its folder), parts (entries, in order), missing
- * (numbers with no part, up to the last one there is) }, else null. Its other parts are
+ * What a part's name says: { path (of the whole), n (its number, from 1), style, ext (n -> the end of that part's name) }, or null.
+ * Besides a.7z.001: RAR's a.part1.rar (or .part01.rar), and its older a.rar, a.r00, …, a.r99, a.s00.
+ * Any a.rar may be the first of an old set: splitSet looks for the others.
+ */
+function partOf(path) {
+  let m = /^(.+\.[^./]+)\.(\d{3,})$/.exec(path);
+  if (m) return Number(m[2]) ? { path: m[1], n: Number(m[2]), style: 'numbers', ext: (n) => `.${String(n).padStart(3, '0')}` } : null;
+  m = /^(.*[^/])\.part(\d+)\.rar$/i.exec(path);
+  if (m) return Number(m[2]) ? { path: `${m[1]}.rar`, n: Number(m[2]), style: 'rar', ext: (n) => `.part${String(n).padStart(m[2].length, '0')}.rar` } : null;
+  m = /^(.*[^/])\.(?:rar|([r-v])(\d\d))$/i.exec(path);
+  if (!m) return null;
+  const r = 'r'.charCodeAt(0), n = m[2] ? (m[2].toLowerCase().charCodeAt(0) - r) * 100 + Number(m[3]) + 2 : 1;
+  return { path: `${m[1]}.rar`, n, style: 'oldrar', ext: (k) => (k === 1 ? '.rar' : `.${String.fromCharCode(r + Math.floor((k - 2) / 100))}${two((k - 2) % 100)}`) };
+}
+
+/**
+ * A file cut into numbered parts (`a.7z.001`, `a.7z.002`, … as 7-Zip does), or a RAR set (partOf): if `files` are all
+ * parts of the same one, { path ('a.7z', with its folder), parts (entries, in order), rar (a RAR set), missing
+ * (numbers with no part, up to the last one there is), ext (number -> '.002') }, else null. Its other parts are
  * taken from `all`, the whole list. Whether the last one is there, nobody can tell.
  */
 export function splitSet(files, all = files) {
-  const found = files.map((f) => PART.exec(f.path));
-  if (!files.length || found.some((m) => !m || m[1] !== found[0][1] || !Number(m[2]))) return null;
-  const path = found[0][1], byNumber = new Map();
+  const found = files.map((f) => partOf(f.path)), [first] = found;
+  const same = (p) => p?.path === first.path && p.style === first.style;
+  if (!first || !found.every(same)) return null;
+  const byNumber = new Map();
   for (const f of [...all, ...files]) {
-    const m = PART.exec(f.path);
-    if (m?.[1] === path && Number(m[2])) byNumber.set(Number(m[2]), f);
+    const p = partOf(f.path);
+    if (same(p)) byNumber.set(p.n, f);
   }
+  if (first.style === 'oldrar' && byNumber.size === 1 && byNumber.has(1)) return null; // only a .rar
   const numbers = [...byNumber.keys()].sort((a, b) => a - b), missing = [];
   for (let n = 1, i = 0; i < numbers.length && missing.length < 100; n++) {
     if (numbers[i] === n) i++; else missing.push(n);
   }
-  return { path, parts: numbers.map((n) => byNumber.get(n)), missing };
+  return { path: first.path, parts: numbers.map((n) => byNumber.get(n)), rar: first.style !== 'numbers', missing, ext: first.ext };
 }
 
 /** Make an element accept drops. `handler` gets the DataTransfer. */
