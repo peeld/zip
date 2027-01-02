@@ -950,7 +950,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - **OpenEXR (`lib/exr.js`)**, loaded only for one (`76 2F 31 01`). Little-endian.
   A version number with flags (0x200 tiles, 0x800 deep, 0x1000 several parts),
   a header of named attributes a part, then a table of 64-bit block offsets a part, then the blocks.
-  - A block is a few rows (1, 16 for ZIP and PXR24 or 32 for PIZ and B44) or a tile, and starts with its
+  - A block is a few rows (1, 16 for ZIP and PXR24 or 32 for PIZ, B44 and DWAA, or 256 for DWAB) or a tile, and starts with its
     place (and its part, when there are several) and its size. In it, row by row, each channel's
     numbers for that row, channels in name order. An offset of 0 is a block that was never written.
   - RLE and ZIP: the bytes are split into even ones then odd ones, then each is
@@ -974,12 +974,25 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
     - B44A is the same, but 16 equal pixels take 3 bytes: a shift of 13 or more says so. Either is read in both.
     - A channel the header calls perceptually linear (`pLinear`) is kept as e^(v / 8). No other compression minds that flag.
     - A block the size of an uncompressed one is taken for one, as OpenEXR does.
+  - DWAA and DWAB (`lib/dwa.js`) differ only in the rows in a block. A block starts with 11 64-bit numbers (version, and the
+    packed and unpacked sizes of its four pieces), then, from version 2, rules. A rule is the last part of a channel's name, a pixel type, and how
+    it's kept; the last one that fits counts. Versions 0 and 1 have a fixed list (`OLD_RULES`), in any case.
+    - The pieces: plain (Deflate, for a Z or whole numbers), AC, DC and run lengths (RLE, then Deflate: alpha, lowest bytes first).
+      All but AC and DC are exact.
+    - Lossy channels (R, G, B, Y, RY, BY) are 8 × 8s through a cosine transform. DC is each square's first number: all of one
+      channel's, then the next's, packed as ZIP is. AC is the other 63, zigzag, with 0xFFnn for nn zeros (0xFF00: to the end):
+      Huffman as in PIZ for rows, Deflate for tiles, and the header says which. They're plain 16-bit floats: nothing to scale.
+    - R, G and B of one layer go together as brightness and two colours, their squares' AC taking turns.
+    - What comes out isn't linear light: up to 1 it's to the power 1 / 2.2, above that a logarithm. Perceptually linear channels
+      that are alone are left as they are.
+    - OpenEXR works in 32-bit floats, and its results depend on the processor: about 1 number in 500 is a few 16-bit steps from ours.
   - Smaller copies (mipmaps, ripmaps) come after the full-size tiles in the table, so they're never reached.
   - `dataWindow` is the stored area, `displayWindow` the frame; either can be the larger.
   - Channels: the layer is the name up to the last dot. `pictures` groups them.
     Y with RY and BY is brightness and chroma: R = (RY + 1) × Y, B = (BY + 1) × Y.
   - Colours are multiplied by the alpha, in linear light: divided before they're made sRGB.
-  - Before making room for a block, its size is checked against the most Deflate can unpack (1032 times); PIZ stays under 460.
+  - Before making room for a block, its size is checked against the most Deflate can unpack (1032 times); PIZ stays under 460,
+    and DWA can keep 64 pixels as one number first (its own numbers are checked against the channels before it makes room).
     For PXR24 that's the size before the floats' lowest bytes are put back: a flat block of them can shrink 1376 times.
 - **Photoshop (.psd, .psb) is ours (`lib/psd.js`)**, loaded only for one.
   `sniffType` knows `8BPS` (version 1 PSD, 2 PSB). `psdInfo(blob)` reads the

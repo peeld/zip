@@ -1,8 +1,8 @@
-// Saves .exr files again as PIZ, with OpenEXR's own library (3.x): how the
+// Saves .exr files again as PIZ (or DWAA, DWAB), with OpenEXR's own library (3.x): how the
 // files here were made. Parts, tiles (the full size only), windows and
 // channels are kept as they are.
 //
-//   topiz in.exr out.exr [in.exr out.exr …]
+//   topiz [-dwaa | -dwab] in.exr out.exr [in.exr out.exr …]
 #include <OpenEXR/ImfChannelList.h>
 #include <OpenEXR/ImfFrameBuffer.h>
 #include <OpenEXR/ImfHeader.h>
@@ -15,16 +15,18 @@
 #include <OpenEXR/ImfTiledInputPart.h>
 #include <OpenEXR/ImfTiledOutputPart.h>
 #include <list>
+#include <string>
 #include <vector>
 
 using namespace OPENEXR_IMF_NAMESPACE;
 
-static void convert(const char* from, const char* to) {
+static void convert(const char* from, const char* to, Compression how) {
   MultiPartInputFile in(from);
   std::vector<Header> headers;
   for (int p = 0; p < in.parts(); p++) {
     Header h = in.header(p);
-    h.compression() = PIZ_COMPRESSION;
+    h.compression() = how;
+    if (how != PIZ_COMPRESSION) h.dwaCompressionLevel() = 5; // little is lost: it's compared with what went in
     h.erase("chunkCount");
     if (!h.hasType()) h.setType(h.hasTileDescription() ? TILEDIMAGE : SCANLINEIMAGE);
     if (h.hasTileDescription()) {
@@ -64,5 +66,7 @@ static void convert(const char* from, const char* to) {
 }
 
 int main(int n, char** v) {
-  for (int k = 1; k + 1 < n; k += 2) convert(v[k], v[k + 1]);
+  const std::string how = n > 1 ? v[1] : "";
+  const bool dwa = how == "-dwaa" || how == "-dwab";
+  for (int k = dwa ? 2 : 1; k + 1 < n; k += 2) convert(v[k], v[k + 1], !dwa ? PIZ_COMPRESSION : how == "-dwaa" ? DWAA_COMPRESSION : DWAB_COMPRESSION);
 }

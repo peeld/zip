@@ -2496,7 +2496,7 @@ async function run() {
         check(first.stored === stored && first.note === note && got.width === width && got.height === height && off <= 1, `readExr: ${name} (${first.stored}, ${first.note}, off by ${off})`);
       } catch (e) { check(false, `readExr ${name}: ${e.message}`); }
     }
-    check(pdesc(pg['layers.exr']) === "OpenEXR images 40x30: 40x30 RGBA float, 16-bit, ZIP | 40x30 RGB float, 16-bit, ZIP | 40x30 one channel float, 32-bit, ZIP | 20x10 grey float, 16-bit, DWAA [can't decode it: DWAA compression isn't read]"
+    check(pdesc(pg['layers.exr']) === "OpenEXR images 40x30: 40x30 RGBA float, 16-bit, ZIP | 40x30 RGB float, 16-bit, ZIP | 40x30 one channel float, 32-bit, ZIP | 20x10 grey float, 16-bit, HTJ2K [can't decode it: HTJ2K compression isn't read]"
       && pg['layers.exr'].frames.map((f) => f.name).join() === 'main,main.diffuse,main.Z,extra' && pg['layers.exr'].notes.join() === 'linear light made sRGB, clipped to 0-1',
       `readFrames: an OpenEXR file's layers and parts (${pdesc(pg['layers.exr'])}; ${pg['layers.exr']?.frames.map((f) => f.name)}; ${pg['layers.exr']?.notes})`);
     const exrNames = await Promise.all(['named.exr', 'eyes.exr', 'tiles.exr'].map(async (n) => { const a = await readFrames(await exr(n)); return `${a.frames.map((f) => `${f.name}${f.error ? ` [${f.error}]` : ''}`)}: ${a.notes.slice(0, -1)}`; }));
@@ -2515,25 +2515,27 @@ async function run() {
       + ` | exr 20x18 d16 o1 [] ${light}; what it stores outside the frame is left out; ${deep16}; lossless`, `imageInfo: OpenEXR (${exrNotes.join(' | ')})`);
     const exrSaid = await Promise.all([img('layers.exr'), exr('float1.exr')].map(async (f) => (await describeFile(new File([await f], 'a.exr'))).text));
     check(exrSaid.join(' | ') === 'OpenEXR image, 40 × 30, 16-bit, with alpha, RGBA float, ZIP, 4 layers | OpenEXR image, 37 × 35, 32-bit, with alpha, RGBA float, RLE', `describeFile: OpenEXR (${exrSaid.join(' | ')})`);
-    // Damaged: cut off in the last block, in the header, a compression that isn't read, a size nothing could fill, a block out of place, and ZIP, PIZ and PXR24 data spoilt, and B44 data too short.
-    const exrBytes = await bytes(await exr('down.exr')), flatBytes = await bytes(await exr('half0.exr')), zipBytes = await bytes(await exr('half3.exr')), pizBytes = await bytes(await exr('piz.exr')), pxrBytes = await bytes(await exr('float5.exr')), b44Bytes = await bytes(await exr('half6.exr'));
+    // Damaged: cut off in the last block, in the header, a compression that isn't read, a size nothing could fill, a block out of place, and ZIP, PIZ and PXR24 data spoilt, B44 data too short, and DWA data that says it has more numbers than it can.
+    const exrBytes = await bytes(await exr('down.exr')), flatBytes = await bytes(await exr('half0.exr')), zipBytes = await bytes(await exr('half3.exr')), pizBytes = await bytes(await exr('piz.exr')), pxrBytes = await bytes(await exr('float5.exr')), b44Bytes = await bytes(await exr('half6.exr')), dwaBytes = await bytes(await exr('dwaa.exr'));
     const after = (b, name, type) => { const t = new TextEncoder().encode(`${name}\0${type}\0`); for (let i = 8; ; i++) if (t.every((v, k) => b[i + k] === v)) return i + t.length + 4; };
     const spoil = (b, at, ...v) => { const c = b.slice(); c.set(v, at); return new Blob([c]); };
     const cutExr = new Blob([exrBytes.subarray(0, exrBytes.length - 50)]), cutExrInfo = await imageInfo(cutExr), cutExrPixels = (await readExr(cutExr, fits)).pixels;
     check(cutExrInfo.missing > 0.33 && cutExrInfo.missing < 0.34 && cutExrPixels[3] === 0 && cutExrPixels.subarray(16 * 37 * 4).some((v) => v), `.exr: cut off in its last block, its top rows (${cutExrInfo.missing})`);
     const window = after(zipBytes, 'dataWindow', 'box2i');
-    const badExr = await Promise.all([spoil(zipBytes, after(zipBytes, 'compression', 'compression'), 9), new Blob([zipBytes.subarray(0, 100)]), spoil(zipBytes, window + 8, 255, 255, 255, 255), spoil(zipBytes, 4, 3)]
+    const badExr = await Promise.all([spoil(zipBytes, after(zipBytes, 'compression', 'compression'), 10), new Blob([zipBytes.subarray(0, 100)]), spoil(zipBytes, window + 8, 255, 255, 255, 255), spoil(zipBytes, 4, 3)]
       .map((f) => imageInfo(f).then(says, (e) => e.message)));
-    check(badExr.join(' | ') === "OpenEXR, 37 × 35: can't convert it: DWAB compression isn't read | can't decode this image: the file is cut off in its header"
+    check(badExr.join(' | ') === "OpenEXR, 37 × 35: can't convert it: HTJ2K compression isn't read | can't decode this image: the file is cut off in its header"
       + " | OpenEXR, 37 × 35: can't convert it: it says it's 0 × 35 | can't decode this image: OpenEXR version 3 isn't read", `OpenEXR: refused with the reason (${badExr.join(' | ')})`);
     // PIZ has no checksum, so most damage is just wrong pixels. This is the size of its table of values. The first of two offsets points past both.
     const pizView = new DataView(pizBytes.buffer, pizBytes.byteOffset), pizBlock = 16 + pizBytes.findIndex((_, i) => pizView.getUint32(i, true) === i + 16);
     // The last block is 3 rows: 10 packed 4 × 4s for each of 3 channels.
     const b44Last = b44Bytes.length - 10 * 3 * 14 - 4;
-    const spoilt = await Promise.all([spoil(zipBytes, zipBytes.length - 300, 1, 2, 3, 4, 5, 6, 7, 8), spoil(flatBytes, flatBytes.length - 37 * 8 - 8, 7), spoil(zipBytes, window + 8, 255, 255, 255, 127), spoil(pizBytes, pizBlock + 10, 255, 255), spoil(pxrBytes, pxrBytes.length - 100, 1, 2, 3, 4, 5, 6, 7, 8), spoil(b44Bytes, b44Last, 200, 0)]
+    // The first of three offsets points past them, to a block: its row, its size, then 11 64-bit numbers.
+    const dwaView = new DataView(dwaBytes.buffer, dwaBytes.byteOffset), dwaBlock = 24 + dwaBytes.findIndex((_, i) => dwaView.getUint32(i, true) === i + 24);
+    const spoilt = await Promise.all([spoil(zipBytes, zipBytes.length - 300, 1, 2, 3, 4, 5, 6, 7, 8), spoil(flatBytes, flatBytes.length - 37 * 8 - 8, 7), spoil(zipBytes, window + 8, 255, 255, 255, 127), spoil(pizBytes, pizBlock + 10, 255, 255), spoil(pxrBytes, pxrBytes.length - 100, 1, 2, 3, 4, 5, 6, 7, 8), spoil(b44Bytes, b44Last, 200, 0), spoil(dwaBytes, dwaBlock + 8 + 9 * 8 + 3, 100), spoil(dwaBytes, dwaBlock + 8 + 200, 1, 2, 3, 4, 5, 6, 7, 8)]
       .map((f) => readExr(f, fits).then(() => 'read', (e) => e.message)));
     const broken = (w) => `can't decode this image: damaged OpenEXR file (${w})`;
-    check(spoilt.join(' | ') === [broken('a block of its ZIP data'), broken("a block isn't where it says"), broken('a block of the wrong size'), broken('a block of its PIZ data'), broken('a block of its PXR24 data'), broken('a block of its B44 data')].join(' | '), `OpenEXR: damaged blocks (${spoilt.join(' | ')})`);
+    check(spoilt.join(' | ') === [broken('a block of its ZIP data'), broken("a block isn't where it says"), broken('a block of the wrong size'), broken('a block of its PIZ data'), broken('a block of its PXR24 data'), broken('a block of its B44 data'), broken('a block of its DWA data'), broken('a block of its DWA data')].join(' | '), `OpenEXR: damaged blocks (${spoilt.join(' | ')})`);
     // One with nothing to convert, one cut off in the middle of an image, and one that's only a header.
     const icnsBytes = await bytes(await img('icon.icns'));
     const chunkAt = (t) => { for (let at = 8; ; at += new DataView(icnsBytes.buffer).getUint32(at + 4)) if (String.fromCharCode(...icnsBytes.subarray(at, at + 4)) === t) return at; };

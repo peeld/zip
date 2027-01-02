@@ -3,25 +3,17 @@
 // it's lossy, and always the same size; B44A puts 16 equal pixels in 3.
 // See docs/ref/formats.md, "OpenEXR".
 
+import { halfTable, toHalf } from './half.js';
+
 const damaged = () => new Error("can't decode this image: damaged OpenEXR file (a block of its B44 data)");
 
 let logs = null; // for every 16-bit float, 8 × its logarithm, as one
 function logTable() {
   if (logs) return logs;
   logs = new Uint16Array(65536); // below 0, infinite or not a number: 0
-  const f = new Float32Array(1), bits = new Uint32Array(f.buffer);
-  logs[0] = logs[0x8000] = 0xfc00; // 0 and -0: minus infinity
-  for (let v = 1; v < 0x7c00; v++) {
-    const e = v >> 10, m = v & 1023;
-    f[0] = 8 * Math.log(e ? (1 + m / 1024) * 2 ** (e - 15) : m * 2 ** -24);
-    // From 32 bits to 16. The results are all 0 or from 2^-8 to 134, so never too small or too big for it.
-    const a = bits[0] & 0x7fffffff;
-    if (!a) continue;
-    let h = (a - 0x38000000) >> 13;
-    const rest = a & 0x1fff;
-    if (rest > 0x1000 || (rest === 0x1000 && h & 1)) h++;
-    logs[v] = ((bits[0] >>> 16) & 0x8000) | h;
-  }
+  const halves = halfTable();
+  for (let v = 0; v < 0x7c00; v++) logs[v] = toHalf(8 * Math.log(halves[v]));
+  logs[0x8000] = logs[0]; // 0 and -0: minus infinity
   return logs;
 }
 

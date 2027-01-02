@@ -183,7 +183,8 @@ are 'pages' ([../done/2027-01-01-cr3.md](../done/2027-01-01-cr3.md)). A DDS text
 or slices are `kind` 'images' ([../done/2026-12-30-dds.md](../done/2026-12-30-dds.md)), and so are an OpenEXR file's layers
 ([../done/2027-01-01-exr.md](../done/2027-01-01-exr.md), PIZ in [../done/2027-01-01-exr-piz.md](../done/2027-01-01-exr-piz.md),
 PXR24 in [../done/2027-01-01-exr-pxr24.md](../done/2027-01-01-exr-pxr24.md),
-B44 in [../done/2027-01-01-exr-b44.md](../done/2027-01-01-exr-b44.md)). The rest of the list
+B44 in [../done/2027-01-01-exr-b44.md](../done/2027-01-01-exr-b44.md),
+DWA in [../done/2027-01-01-exr-dwa.md](../done/2027-01-01-exr-dwa.md)). The rest of the list
 (multi-image PNM, KRA layers, XCF) is still to do.
 
 `lib/frames.js` (name open), loaded only when needed:

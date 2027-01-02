@@ -1,10 +1,8 @@
 # TODO
 
 ## Next up
-In this order, as a suggestion. None has a plan beyond what's here.
-1. **DWA in `.exr`** (DWAA and DWAB): refused now. PIZ, PXR24 and B44 are done: see [../done/2027-01-01-exr-piz.md](../done/2027-01-01-exr-piz.md),
-   [../done/2027-01-01-exr-pxr24.md](../done/2027-01-01-exr-pxr24.md) and [../done/2027-01-01-exr-b44.md](../done/2027-01-01-exr-b44.md).
-2. **Passwords in `un7z`**: `lib/rarcrypt.js` has the AES-CBC it needs, and the panel can ask before the list. See [new-ops.md](new-ops.md), "Follow-ups".
+Every compression in `.exr` but HTJ2K is read now: see [../done/2027-01-01-exr-dwa.md](../done/2027-01-01-exr-dwa.md).
+1. **Passwords in `un7z`**: `lib/rarcrypt.js` has the AES-CBC it needs, and the panel can ask before the list. See [new-ops.md](new-ops.md), "Follow-ups".
 
 HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, `audio` and the archive commands up to `unrar` are done: see [../done/](../done/).
 
@@ -25,7 +23,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
   `unlha` was compared with lhasa on 233 of them ([../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)),
   and `unrar` with the `unrar` tool on libarchive's and rarfile's. Small ones can go in `test/` (`test/rar/`, `test/audio/`), with a README saying whose they are.
 - Pillow isn't always right (BC6H, one kind of `.icns`): when it disagrees, find a second opinion before changing our code.
-- Still to try by hand: a .cr3 taken with the camera turned (or from another camera than an EOS 250D), a real block-compressed (BC1 to BC7) .dds, a real .exr with tiles, parts or chroma, or in PIZ, PXR24 or B44 from another program, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a large encrypted .rar made by RAR 4 and 5, a real macOS .xip and a .pkg with a pbzx payload, and the
+- Still to try by hand: a .cr3 taken with the camera turned (or from another camera than an EOS 250D), a real block-compressed (BC1 to BC7) .dds, a real .exr with tiles, parts or chroma, or in PIZ, PXR24, B44 or DWA from another program, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a large encrypted .rar made by RAR 4 and 5, a real macOS .xip and a .pkg with a pbzx payload, and the
   commands the README's browser table marks "untested" in Chrome and Safari.
 
 ## Home page

@@ -9,8 +9,10 @@
 // An image here is a group of channels that make a picture: a layer's R, G, B
 // and A, its X, Y and Z, or one channel alone, as grey. The likeliest to be *the* picture is first.
 //
-// Read: no compression, RLE, ZIP (1 or 16 rows at a time), PXR24, PIZ (lib/piz.js)
-// and B44 and B44A (lib/b44.js). The rest (DWA, HTJ2K) are refused by name.
+// Read: no compression, RLE, ZIP (1 or 16 rows at a time), PXR24, PIZ (lib/piz.js),
+// B44 and B44A (lib/b44.js), and DWAA and DWAB (lib/dwa.js). HTJ2K is refused by name.
+
+import { halfTable } from './half.js';
 
 const le32 = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
 
@@ -19,8 +21,8 @@ const MAX_IMAGES = 10000;
 const MAX_HEADER = 64 << 20;
 
 const COMPRESSIONS = ['uncompressed', 'RLE', 'ZIP (single rows)', 'ZIP', 'PIZ', 'PXR24', 'B44', 'B44A', 'DWAA', 'DWAB', 'HTJ2K', 'HTJ2K'];
-const ROWS = [1, 1, 1, 16, 32, 16, 32, 32]; // rows in a block, for the ones read
-const RLE = 1, PIZ = 4, PXR24 = 5, B44 = 6; // and B44A, 7
+const ROWS = [1, 1, 1, 16, 32, 16, 32, 32, 32, 256]; // rows in a block, for the ones read
+const RLE = 1, PIZ = 4, PXR24 = 5, B44 = 6, B44A = 7, DWAA = 8; // and DWAB, 9
 const UINT = 0, HALF = 1, FLOAT = 2; // pixel types
 
 const damaged = (what) => new Error(`can't decode this image: damaged OpenEXR file (${what})`);
@@ -78,7 +80,7 @@ async function readHeaders(blob) {
   }
 }
 
-/** A chlist: [{ name, type, bytes, xs, ys, linear }], in the order they're stored. `linear` only matters to B44: see lib/b44.js. */
+/** A chlist: [{ name, type, bytes, xs, ys, linear }], in the order they're stored. `linear` only matters to B44 and DWA: see lib/b44.js. */
 function channelList(b, { at, size }) {
   const out = [], end = at + size;
   for (let i = at; i < end && b[i];) {
@@ -268,7 +270,7 @@ function reader(blob) {
 }
 
 /** Runs of bytes: a count under 128 repeats the next byte that many + 1 times; any other is 256 - it bytes as they are. */
-function unrle(b, size) {
+export function unrle(b, size) {
   const out = new Uint8Array(size);
   let o = 0;
   for (let i = 0; i < b.length;) {
@@ -288,7 +290,7 @@ function unrle(b, size) {
   return out;
 }
 
-async function inflate(b, size, kind = 'ZIP') {
+export async function inflate(b, size, kind = 'ZIP') {
   const out = new Uint8Array(size);
   const r = new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
   let o = 0;
@@ -309,7 +311,7 @@ async function inflate(b, size, kind = 'ZIP') {
 }
 
 /** RLE and ZIP data is the differences between bytes, with the even bytes first and then the odd ones: put back. */
-function unmix(b) {
+export function unmix(b) {
   for (let i = 1; i < b.length; i++) b[i] = b[i - 1] + b[i] - 128;
   const out = new Uint8Array(b.length), half = (b.length + 1) >> 1;
   for (let i = 0, e = 0; e < half; e++, i += 2) out[i] = b[e];
@@ -344,15 +346,6 @@ function unpxr24(b, size, planes, y0, h) {
 const samples = (from, n, step) => Math.floor((from + n - 1) / step) - Math.ceil(from / step) + 1;
 
 // ------------------------------------------------------------------ numbers to pixels
-
-let halves = null; // every 16-bit float
-function halfTable() {
-  return (halves ??= Float32Array.from({ length: 65536 }, (_, v) => {
-    const e = (v >> 10) & 31, m = v & 1023;
-    const n = e === 31 ? (m ? NaN : Infinity) : e ? (1 + m / 1024) * 2 ** (e - 15) : m * 2 ** -24;
-    return v & 0x8000 ? -n : n;
-  }));
-}
 
 // Linear light to an sRGB byte, without a power for each pixel: EDGE[k] is
 // where byte k starts, GUESS a byte at or just under the right one.
@@ -404,7 +397,8 @@ export async function readExr(blob, check, k = 0) {
   const used = [...im.colour, im.a];
   const lines = used.map(() => null);
   const unpiz = compression === PIZ && (await import('./piz.js')).unpiz;
-  const unb44 = compression >= B44 && (await import('./b44.js')).unb44;
+  const unb44 = (compression === B44 || compression === B44A) && (await import('./b44.js')).unb44;
+  const undwa = compression >= DWAA && (await import('./dwa.js')).undwa;
 
   for (let n = 0; n < at.length; n++) {
     const tx = n % across, ty = Math.floor(n / across);
@@ -420,16 +414,18 @@ export async function readExr(blob, check, k = 0) {
     if ((multi && le32(b, 0) !== im.index) || (tile ? le32(b, q) !== tx || le32(b, q + 4) !== ty : (le32(b, q) | 0) !== y0)) {
       throw damaged("a block isn't where it says");
     }
-    const planes = channels.map((c) => ({ nx: samples(x0, w, c.xs), ny: samples(y0, h, c.ys), words: c.bytes / 2, ys: c.ys, bytes: c.bytes, half: c.type === HALF, linear: c.linear, kept: compression === PXR24 && c.type === FLOAT ? 3 : c.bytes }));
+    const planes = channels.map((c) => ({ name: c.name, type: c.type, xs: c.xs, nx: samples(x0, w, c.xs), ny: samples(y0, h, c.ys), words: c.bytes / 2, ys: c.ys, bytes: c.bytes, half: c.type === HALF, linear: c.linear, kept: compression === PXR24 && c.type === FLOAT ? 3 : c.bytes }));
     const want = planes.reduce((n, c) => n + c.nx * c.ny * c.bytes, 0);
     const packed = planes.reduce((n, c) => n + c.nx * c.ny * c.kept, 0); // what Deflate gives: less than `want` for PXR24's floats
     // Deflate can't shrink more than 1032 times, and PIZ about 450: don't make room for what can't be there.
-    if (size > want || packed > size * 1100 || (!compression && size !== want)) throw damaged('a block of the wrong size');
+    // DWA can also keep 8 × 8 pixels as one number.
+    if (size > want || packed > size * 1100 * (undwa ? 128 : 1) || (!compression && size !== want)) throw damaged('a block of the wrong size');
     let raw = await read(at[n] + head, size);
     if (raw.length < size) continue;
     if (size < want) {
       if (unpiz) raw = unpiz(raw, want, planes, y0, h);
       else if (unb44) raw = unb44(raw, want, planes, y0, h);
+      else if (undwa) raw = await undwa(raw, want, planes, y0, h);
       else if (compression === PXR24) raw = unpxr24(await inflate(raw, packed, 'PXR24'), want, planes, y0, h);
       else raw = unmix(compression === RLE ? unrle(raw, want) : await inflate(raw, want));
     }

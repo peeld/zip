@@ -18,8 +18,8 @@ const byLength = new Int32Array(SYMBOLS);
 const fast = new Int32Array(1 << FAST);
 const values = new Uint16Array(65536);
 
-/** `total` 16-bit numbers, from the Huffman data `b`. */
-function unhuffman(b, total) {
+/** `total` 16-bit numbers, from the Huffman data `b`. lib/dwa.js uses it too. */
+export function unhuffman(b, total) {
   if (b.length < 20) throw damaged();
   const from = le32(b, 0), repeat = le32(b, 4), bits = le32(b, 12);
   if (from >= SYMBOLS || repeat >= SYMBOLS || from > repeat) throw damaged();

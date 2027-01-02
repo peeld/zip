@@ -4089,7 +4089,7 @@ def layered_exr() -> bytes:
     diffuse = {n: c for n, c in exr_channels(pattern(w, h), "diffuse.").items() if n != "diffuse.A"}
     return exr_file([
         {"name": "main", "size": (w, h), "how": 3, "channels": {**diffuse, **exr_channels(alpha_pattern(w, h)), "Z": ("f", lambda x, y: x / 39)}},
-        {"name": "extra", "size": (20, 10), "how": 8, "channels": {"Y": ("e", lambda x, y: 0)}}])
+        {"name": "extra", "size": (20, 10), "how": 10, "channels": {"Y": ("e", lambda x, y: 0)}}])
 
 
 def piz_files() -> dict:
@@ -4117,6 +4117,46 @@ def piz_files() -> dict:
         "piz-parts": ([{"name": "ids", "size": (40, 34), "channels": {"id": ("I", lambda x, y: x // 8)}},
                        {"name": "blank", "size": (40, 34), "channels": {c: ("e", lambda x, y: 0) for c in "RGB"}}], "RGB float, 16-bit, PIZ", lambda x, y: (0, 0, 0, 255)),
     }
+
+
+def dwa_files() -> dict:
+    """What's in test/exr/dwa*.exr, as piz_files. Smooth, since DWA is lossy, and alpha and Z are exact."""
+    red, green, blue = (lambda x, y: 0.2 + x / 200), (lambda x, y: 0.2 + y / 200), (lambda x, y: 0.7 - (x + y) / 400)
+    rgb = lambda x, y: tuple(linear_srgb(c(x, y)) for c in (red, green, blue))
+    luma, ry, by = (lambda x, y: 0.3 + x / 300), (lambda x, y: 0.2 + (x // 2) / 300), (lambda x, y: -0.2 - (y // 2) / 300)
+    def chroma(x, y):
+        x, y = x + 4, y + 2
+        v = luma(x, y)
+        r, b = (ry(x, y) + 1) * v, (by(x, y) + 1) * v
+        return linear_srgb(r), linear_srgb((v - 0.2126 * r - 0.0722 * b) / 0.7152), linear_srgb(b), 255
+    half = {"R": ("e", red), "G": ("e", green), "B": ("e", blue)}
+    return {
+        "dwaa": ([{"size": (75, 70), "channels": {**half, "Z": ("f", lambda x, y: x / 75)}}], "RGB float, 16-bit, DWAA", lambda x, y: rgb(x, y) + (255,)),
+        # Tiles use Deflate where rows use Huffman. 32-bit colours, and whole numbers.
+        "dwaa-tiles": ([{"size": (75, 70), "tile": (40, 36), "channels": {**{n: ("f", v) for n, (_, v) in half.items()}, "A": ("f", lambda x, y: 1), "id": ("I", lambda x, y: x // 8)}}],
+            "RGBA float, 32-bit, DWAA", lambda x, y: rgb(x, y) + (255,)),
+        "dwab": ([{"size": (40, 300), "channels": {"Y": ("e", luma), "A": ("e", lambda x, y: 1 if y < 290 else 0)}}], "grey and alpha float, 16-bit, DWAB",
+            lambda x, y: (linear_srgb(luma(x, y)),) * 3 + (255,) if y < 290 else (0, 0, 0, 0)),
+        "dwab-chroma": ([{"size": (72, 64), "at": (4, 2), "step": {"RY": 2, "BY": 2}, "channels": {"Y": ("e", luma), "RY": ("e", ry), "BY": ("e", by)}}],
+            "luma and chroma float, 16-bit, DWAB", chroma),
+    }
+
+
+def old_dwa(b: bytes) -> bytes:
+    """A DWA file (one part, in rows) as OpenEXR before 2.2 wrote it: version 1 blocks, without the rules for their channels."""
+    first = 8
+    while b[first]: # a name, a type and a size for each thing in the header
+        size = b.index(b"\0", b.index(b"\0", first) + 1) + 1
+        first = size + 4 + struct.unpack_from("<I", b, size)[0]
+    first += 1
+    at = struct.unpack_from("<Q", b, first)[0]
+    blocks = []
+    for (k,) in struct.iter_unpack("<Q", b[first:at]):
+        y, size = struct.unpack_from("<iI", b, k)
+        data = b[k + 8:k + 8 + size]
+        data = struct.pack("<Q", 1) + data[8:88] + data[88 + struct.unpack_from("<H", data, 88)[0]:]
+        blocks.append(struct.pack("<iI", y, len(data)) + data)
+    return b[:first] + struct.pack(f"<{len(blocks)}Q", *itertools.accumulate(map(len, blocks[:-1]), initial=at)) + b"".join(blocks)
 
 
 def make_exr_fixtures(d: Path):
@@ -4191,9 +4231,13 @@ def make_exr_fixtures(d: Path):
             {"size": (40, 40), "at": (-5, -5), "view": (3, 3, 22, 20), "how": 3, "tile": tile, "channels": ramp}, size=(20, 18), note="stored area 40 × 40 at -8,-8")
     # A render that was stopped: rows 16 to 31 were never written.
     add("stopped", "RGB float, 16-bit, ZIP", lambda x, y: (0, 0, 0, 255) if 16 <= y < 32 else shown(x, y), {"size": (10, 40), "how": 3, "channels": ramp}, unwritten=[1], note="cut off")
-    for name, (parts, stored, want) in piz_files().items():
+    made = {**piz_files(), **dwa_files()}
+    for name, (parts, stored, want) in made.items():
         add(name, stored, want, *parts)
         shutil.copy(ROOT / "test" / "exr" / f"{name}.exr", d)
+    parts, stored, want = made["dwaa"]
+    add("dwaa-old", stored, want, *parts)
+    (d / "dwaa-old.exr").write_bytes(old_dwa((d / "dwaa.exr").read_bytes()))
     (d / "list.json").write_text(json.dumps(listed))
 
     # Names: what Blender calls its layers, one named twice, and one that isn't a file name.
