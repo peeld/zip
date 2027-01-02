@@ -304,6 +304,10 @@ no code of its own.
   is named. Places in it are counted from the start of a part, so the `File` has the parts' sizes as `partSizes` (formats.md, "Split zips").
   A whole `.zip` beside a stray `.z01` is left alone.
 - The first part of a RAR set can be a self-extracting `a.part1.exe`.
+- The cabs of a set can have any names (`setup1.cab`, `DISK2.CAB`), so `splitSet` can't see them. `joinCabs` in `app.js` asks `cabSet`
+  (`lib/cab.js`), which reads the headers: of the files that came, and of every `.cab` on the list. The cabs can be in different folders
+  (`DISK1/setup1.cab`, `DISK2/setup2.cab`). The `File` is called after the first, and has `partSizes`.
+  Those at hand open even if the set has more, as a cab can be read without the others. The status line names the ones to add.
 - The other parts come from the list, so they can arrive one at a time, in any order, and any part's name opens the whole.
 - A gap in the numbers is named ("add .002 too"). A missing last part can't be seen, except in a zip set: the reader says the file is cut off.
 - Ops that take any file (hash, zip) get the parts as they are. So does every op when nothing reads the whole, or

@@ -15,6 +15,7 @@ Encrypted xz and zstd entries are decoded as they're decrypted, not gathered fir
 `unxz`, and everything else that reads LZMA, is about twice as fast: see [../done/2027-01-01-unxz-speed.md](../done/2027-01-01-unxz-speed.md).
 `unrar` opens the parts of a set as one archive: see [../done/2027-01-01-unrar-sets.md](../done/2027-01-01-unrar-sets.md).
 `unzip` opens split zips (`.z01`, …, `.zip`): see [../done/2027-01-01-unzip-split.md](../done/2027-01-01-unzip-split.md).
+`uncab` opens the cabs of a set together: see [../done/2027-01-01-uncab-sets.md](../done/2027-01-01-uncab-sets.md).
 Self-extracting `.exe` files open in the command for the archive in them: see [../done/2027-01-01-self-extracting.md](../done/2027-01-01-self-extracting.md).
 Nothing is picked for next. The small things left for the archive commands are in [new-ops.md](new-ops.md), "Follow-ups".
 

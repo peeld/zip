@@ -1470,8 +1470,14 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   targets (E8) are made relative again on the way out. ~60 MB/s in Node. WIM and CHM use variants, which aren't read.
 - **Checksums:** XORed 32-bit words; 0 means none. 7-Zip counts a block's reserved bytes
   and cabextract doesn't, which only matters when they aren't zero. Either is accepted.
-- **Sets:** folder numbers `FFFD` to `FFFF` say a file starts or goes on in another cab. Those are listed
-  with `special`, and so is anything else in a folder that started in the cab before.
+- **Sets:** folder numbers `FFFD` to `FFFF` say a file starts or goes on in another cab, and with it the folder. `readCab` takes several cabs
+  end to end, with their sizes as `blob.partSizes`, and joins such folders: each has `pieces`, one for each cab it's in.
+  - A cut file is listed in every cab it's in, with the same name, size and place. Folders are only joined if one matches.
+  - A block can be cut too. Its first part has an unpacked size of 0, and the next cab's first block has the rest and the size. Each part has its own checksum.
+  - A file that's partly in a cab that isn't there is listed with `special`, and so is anything else in a folder that started there.
+  - `cabSet` finds a set's cabs: the same id, the next number, and a name that matches (the next cab's, or the one before's). The id alone
+    isn't enough, as it's often 0. The name of the cab before can be that of one further back, when a file is in three or more.
+  - cabextract drops a file that starts in a folder from the cab before. 7-Zip and we read it.
 - **Names** are Windows-1252 unless the file's UTF-8 flag (`0x80`) is set.
 - A worker transfers each chunk to the page, so a decoder must copy any output it needs again.
 - Tests: `cab_file` and `LzxPacker` (a small LZX compressor) in `run_tests.py`, read back by 7-Zip and

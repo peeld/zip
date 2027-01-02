@@ -36,7 +36,7 @@ public/
     lz4.js                        lz4, unlz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block, unlz4Block (.lz4 frames and the legacy format, both directions)
     squashfs.js                   readSquashfs, squashfsFile, unpackBlock, appImageOffset, isSquashfs, isAppImage (squashfs 4, decode only)
     xar.js                        readXar, xarFile, isXar (.xar, macOS .pkg and .xip, decode only)
-    cab.js                        readCab, openCabEntry, cabWalk, cabFolder, isCab (.cab, decode only)
+    cab.js                        readCab, openCabEntry, cabWalk, cabFolder, cabSet, cabParts, isCab (.cab, decode only)
     lzx.js                        LzxDecoder (LZX as cabs use it)
     lha.js                        readLha, openLhaEntry, lhaData, isLha (.lzh / .lha, decode only)
     rar.js                        readRar, openRarEntry, rarWalk, rarData, rarVersion (.rar 4 and 5, decode only)

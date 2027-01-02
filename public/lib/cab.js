@@ -1,7 +1,8 @@
 // Windows cabinet (.cab) reader, decode only. No DOM. After Microsoft's
 // "Cabinet File Format" (MS-CAB), checked against libmspack and 7-Zip.
 //
-//   readCab(blob)             -> { entries, folders, methods, problem, prev, next, part, missing }
+//   readCab(blob)             -> { entries, folders, methods, problem, prev, next, part, count, missing }
+//   cabSet(files, all)        -> the cabs of one set, in order, for the shell to join
 //   openCabEntry(blob, cab, entry), cabWalk(blob, cab)
 //   cabFolder(blob, folder)   -> ReadableStream of one folder's whole output (lib/tasks.js runs it)
 //
@@ -13,8 +14,9 @@
 // Methods: stored; MSZIP (each block "CK" and Deflate data, which can
 // refer back into the block before); LZX (lib/lzx.js). Quantum isn't read.
 //
-// A set of cabs can share a folder: its data, and even one file, carries on in the
-// next cab. Such files are listed with `special`, as one cab doesn't have all of them.
+// A set of cabs can share a folder: its data, and even one file or one block, carries on in
+// the next cab. readCab takes several cabs end to end, with their sizes as `blob.partSizes`.
+// A file that's partly in a cab that isn't there is listed with `special`.
 import { blobReader, streamReader, toStream } from './source.js';
 import { offload } from './offload.js';
 
@@ -29,31 +31,21 @@ const corrupt = (what) => new Error(`corrupt cab file: ${what}`);
 export const isCab = (b) => b.length >= 4 && b[0] === 0x4d && b[1] === 0x53 && b[2] === 0x43 && b[3] === 0x46;
 
 const view = (b) => new DataView(b.buffer, b.byteOffset, b.length);
+const decodeName = (b, utf) => new TextDecoder(utf ? 'utf-8' : 'windows-1252').decode(b);
 
-/**
- * List a .cab Blob:
- *   entries  [{ name, size, dir, folder, offset (in the folder's output), special }]
- *   folders  [{ method, window (LZX's, in bits), start, blocks, reserve }], for cabFolder
- *   methods  the names of the methods used
- *   problem  why some files can't be extracted (a method that isn't read), or null
- *   prev, next  the names of the cabs before and after this one in its set, or null
- *   part     its number in the set, from 1
- *   missing  bytes the header says there are, past the end of the blob
- */
-export async function readCab(blob) {
-  const at = async (pos, n) => new Uint8Array(await blob.slice(pos, pos + n).arrayBuffer());
-  const h = await at(0, 36);
+/** A cab's header, and the bytes after it (`rest`: the folders are at `at` in it). */
+async function readHeader(blob) {
+  const bytes = async (pos, n) => new Uint8Array(await blob.slice(pos, pos + n).arrayBuffer());
+  const h = await bytes(0, 36);
   if (!isCab(h)) throw new Error('not a cab file');
   if (h.length < 36) throw cutOff();
   const v = view(h);
   const u16 = (i) => v.getUint16(i, true);
   if (h[25] !== 1) throw new Error(`cab version ${h[25]}.${h[24]} isn't supported (only version 1 is)`);
-  const filesAt = v.getUint32(16, true);
-  const folderCount = u16(26), fileCount = u16(28), flags = u16(30);
-  const decode = (b, utf) => new TextDecoder(utf ? 'utf-8' : 'windows-1252').decode(b);
+  const folderCount = u16(26), flags = u16(30);
 
   // The optional fields: reserved space (a signature's place), and the names of the cabs around this one.
-  const rest = await at(36, 4 + 0xffff + 4 * 256 + folderCount * (8 + 255));
+  const rest = await bytes(36, 4 + 0xffff + 4 * 256 + folderCount * (8 + 255));
   let p = 0, folderReserve = 0, blockReserve = 0;
   if (flags & RESERVE) {
     if (rest.length < 4) throw cutOff();
@@ -64,54 +56,167 @@ export async function readCab(blob) {
   const string = () => {
     const end = rest.indexOf(0, p);
     if (end < 0) throw cutOff();
-    const s = decode(rest.subarray(p, end));
+    const s = decodeName(rest.subarray(p, end));
     p = end + 1;
     return s;
   };
   let prev = null, next = null;
   if (flags & PREV) { prev = string(); string(); } // and the disk's label
   if (flags & NEXT) { next = string(); string(); }
+  return {
+    size: v.getUint32(8, true), filesAt: v.getUint32(16, true), folderCount, fileCount: u16(28),
+    setId: u16(32), part: u16(34) + 1, prev, next, folderReserve, blockReserve, rest, at: p,
+  };
+}
 
+/** One cab, `from` bytes into the whole: its header, `folders`, and `files` with fromPrev and toNext, if they're cut. */
+async function readOne(blob, from) {
+  const h = await readHeader(blob);
+  const { rest, folderCount, fileCount, folderReserve, blockReserve } = h;
+  let p = h.at;
   const folders = [];
   if (p + folderCount * (8 + folderReserve) > rest.length) throw cutOff();
   for (const r = view(rest); folders.length < folderCount; p += 8 + folderReserve) {
-    const type = r.getUint16(p + 6, true);
-    folders.push({ method: METHODS[type & 15] || `method ${type & 15}`, window: (type >> 8) & 31,
-      start: r.getUint32(p, true), blocks: r.getUint16(p + 4, true), reserve: blockReserve });
+    const type = r.getUint16(p + 6, true), blocks = r.getUint16(p + 4, true);
+    folders.push({ method: METHODS[type & 15] || `method ${type & 15}`, window: (type >> 8) & 31, blocks,
+      pieces: [{ start: from + r.getUint32(p, true), end: from + blob.size, blocks, reserve: blockReserve }] });
   }
 
-  const list = await at(filesAt, fileCount * (16 + 257));
+  const list = new Uint8Array(await blob.slice(h.filesAt, h.filesAt + fileCount * (16 + 257)).arrayBuffer());
   const l = view(list);
-  const entries = [];
+  const files = [];
   p = 0;
-  let sharedFirst = false;
-  while (entries.length < fileCount) {
+  while (files.length < fileCount) {
     const end = p + 16 <= list.length ? list.indexOf(0, p + 16) : -1;
     if (end < 0) throw cutOff();
     let folder = l.getUint16(p + 8, true);
-    const inPrev = folder === FROM_PREV || folder === FROM_PREV_TO_NEXT;
-    const inNext = folder === TO_NEXT || folder === FROM_PREV_TO_NEXT;
-    if (inPrev) { folder = 0; sharedFirst = true; }
-    else if (inNext) folder = folderCount - 1;
+    const fromPrev = folder === FROM_PREV || folder === FROM_PREV_TO_NEXT;
+    const toNext = folder === TO_NEXT || folder === FROM_PREV_TO_NEXT;
+    if (fromPrev) folder = 0;
+    else if (toNext) folder = folderCount - 1;
     if (folder < 0 || folder >= folderCount) throw corrupt("a file in a folder that isn't there");
-    entries.push({
-      name: decode(list.subarray(p + 16, end), l.getUint16(p + 14, true) & 0x80).replace(/\\/g, '/').replace(/^\/+/, ''),
-      size: l.getUint32(p, true), dir: false, folder, offset: l.getUint32(p + 4, true),
-      special: inPrev ? 'starts in another cab' : inNext ? 'continues in another cab' : null,
+    files.push({
+      name: decodeName(list.subarray(p + 16, end), l.getUint16(p + 14, true) & 0x80).replace(/\\/g, '/').replace(/^\/+/, ''),
+      size: l.getUint32(p, true), folder, offset: l.getUint32(p + 4, true), fromPrev, toNext,
     });
     p = end + 1;
   }
-  // The rest of a folder that began in another cab can't be decoded without its start.
-  if (sharedFirst) for (const e of entries) if (e.folder === 0) e.special ??= 'needs the cab before';
+  return { ...h, folders, files, missing: Math.max(0, h.size - blob.size) };
+}
+
+/**
+ * List a .cab Blob, or several of a set end to end (their sizes in `blob.partSizes`):
+ *   entries  [{ name, size, dir, folder, offset (in the folder's output), special }]
+ *   folders  [{ method, window (LZX's, in bits), blocks, pieces (one for each cab it's in) }], for cabFolder
+ *   methods  the names of the methods used
+ *   problem  why some files can't be extracted (a method that isn't read), or null
+ *   prev, next  the names of the cabs before and after these in the set, or null
+ *   part, count  the number of the first in the set, from 1, and how many are here
+ *   missing  bytes the headers say there are, past the end
+ */
+export async function readCab(blob) {
+  const sizes = blob.partSizes || [blob.size];
+  const folders = [], files = [];
+  const key = (f) => `${f.size} ${f.offset} ${f.name}`;
+  let first = null, last = null, from = 0, missing = 0;
+  for (const size of sizes) {
+    const c = await readOne(blob.slice(from, from + size), from);
+    if (last && (c.setId !== last.setId || c.part !== last.part + 1)) {
+      throw new Error(`these cabs aren't one set: part ${last.part} is followed by part ${c.part}${c.setId === last.setId ? '' : ' of another'}`);
+    }
+    // A file that's cut is listed in each cab it's in. Its folder goes on in this cab's first one.
+    const cut = new Map(last ? last.files.filter((f) => f.toNext).map((f) => [key(f), f]) : []);
+    const tail = folders[folders.length - 1], [head] = c.folders;
+    const goesOn = c.files.some((f) => f.fromPrev);
+    const joined = goesOn && tail && tail.method === head.method && tail.window === head.window
+      && c.files.some((f) => f.fromPrev && cut.has(key(f)));
+    if (joined) {
+      tail.pieces.push(...head.pieces);
+      tail.blocks += head.blocks;
+    } else if (goesOn) head.headless = true;
+    const base = folders.length - (joined ? 1 : 0);
+    folders.push(...c.folders.slice(joined ? 1 : 0));
+    c.files = c.files.map((f) => {
+      const known = joined && f.fromPrev && cut.get(key(f));
+      if (known) {
+        known.toNext = f.toNext;
+        return known;
+      }
+      f.folder += base;
+      files.push(f);
+      return f;
+    });
+    first ??= c;
+    last = c;
+    from += size;
+    missing += c.missing;
+  }
 
   const bad = folders.find((f) => !['stored', 'MSZIP', 'LZX'].includes(f.method));
   return {
-    entries, folders, prev, next,
+    entries: files.map(({ name, size, folder, offset, fromPrev, toNext }) => {
+      const { headless } = folders[folder]; // it began in a cab that isn't here, so none of it can be decoded
+      return { name, size, dir: false, folder, offset,
+        special: headless && fromPrev ? 'starts in another cab' : toNext ? 'continues in another cab' : headless ? 'needs the cab before' : null };
+    }),
+    folders, prev: first.prev, next: last.next,
     methods: [...new Set(folders.map((f) => f.method))],
     problem: bad ? `${bad.method} compression isn't supported` : null,
-    part: u16(34) + 1,
-    missing: Math.max(0, v.getUint32(8, true) - blob.size),
+    part: first.part, count: sizes.length, missing,
   };
+}
+
+/** Which cabs of a set these are, in words: '' (not a set), 'in 3 parts' (all of it), 'part 2 of a set', 'parts 2 to 3 of a set'. */
+export function cabParts({ part, count, prev, next }) {
+  if (!prev && !next) return count > 1 ? `in ${count} parts` : '';
+  return count > 1 ? `parts ${part} to ${part + count - 1} of a set` : `part ${part} of a set`;
+}
+
+// ---------------------------------------------------------------- sets
+
+const baseName = (path) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+const folderOf = (path) => path.slice(0, path.lastIndexOf('/') + 1);
+const sameName = (a, b) => !!a && baseName(a).toLowerCase() === baseName(b).toLowerCase();
+
+const headers = new WeakMap(); // File -> its header, or null: the shell asks again each time files come
+async function headerOf(file) {
+  if (!headers.has(file)) {
+    const h = await readHeader(file).catch(() => null);
+    headers.set(file, h && { setId: h.setId, part: h.part, prev: h.prev, next: h.next });
+  }
+  return headers.get(file);
+}
+
+/**
+ * If `files` ({ path, file }) are all cabs of one set: { parts (those that follow on from each other, in order, the others taken
+ * from `all`) }, or { missing } with the name of a cab that's needed between them. Else null. The names of cabs say nothing, but
+ * each has the name of the next one in it, a number, and an id that its set shares. Ids are often 0, so a name must match too:
+ * the next one's, or the one before's (which may be further back, if a file is in three cabs or more).
+ */
+export async function cabSet(files, all = files) {
+  const cabs = [];
+  for (const f of files) {
+    const h = await headerOf(f.file);
+    if (!h || !(h.prev || h.next) || (cabs[0] && h.setId !== cabs[0].setId)) return null;
+    cabs.push({ f, ...h });
+  }
+  if (!cabs.length || new Set(cabs.map((c) => c.part)).size < cabs.length) return null;
+  const lowest = cabs.reduce((a, b) => (b.part < a.part ? b : a));
+  for (const f of all) {
+    if (files.includes(f) || !/\.cab$/i.test(f.path)) continue;
+    const h = await headerOf(f.file);
+    if (h?.setId === lowest.setId) cabs.push({ f, ...h });
+  }
+  const follows = (a, b) => b.part === a.part + 1 && (sameName(a.next, b.f.path) || sameName(b.prev, a.f.path));
+  // Two copies of a set can be on the list, in two folders.
+  const nearest = (to, found) => found.find((c) => folderOf(c.f.path) === folderOf(to.f.path)) || found[0];
+  const run = [lowest];
+  for (let c; (c = nearest(run[0], cabs.filter((x) => follows(x, run[0]))));) run.unshift(c);
+  for (let c, end = lowest; (c = nearest(end, cabs.filter((x) => follows(end, x)))); end = c) run.push(c);
+  const parts = run.map((c) => c.f);
+  if (files.every((f) => parts.includes(f))) return { parts };
+  const { next } = run[run.length - 1];
+  return next ? { missing: baseName(next) } : null;
 }
 
 // ---------------------------------------------------------------- one folder
@@ -172,27 +277,45 @@ async function decoder({ method, window }) {
 export function cabFolder(blob, folder) {
   async function* all() {
     const decode = await decoder(folder);
-    if (folder.start > blob.size) throw cutOff();
-    const src = blobReader(blob.slice(folder.start), cutOff);
-    for (let i = 0; i < folder.blocks; i++) {
-      const h = await src.read(8 + folder.reserve);
-      if (h.length < 8 + folder.reserve) throw cutOff();
-      const v = view(h);
-      const want = v.getUint32(0, true), packed = v.getUint16(4, true), size = v.getUint16(6, true);
-      const head = h.slice(4); // the next read may move the window h points into
-      const b = await src.read(packed);
-      if (b.length < packed) throw cutOff();
-      // 0: none was stored. Writers disagree on whether the reserved bytes count.
-      if (want) {
-        const sum = checksum(b);
-        if (checksum(head, sum) !== want && checksum(head.subarray(0, 4), sum) !== want) {
-          throw new Error(`cab checksum failed in block ${i + 1} of ${folder.blocks}: the data is corrupt`);
+    let n = 0;
+    let held = null; // the start of a block that goes on in the next cab
+    for (const { start, end, blocks, reserve } of folder.pieces) {
+      if (start > end) throw cutOff();
+      const src = blobReader(blob.slice(start, end), cutOff);
+      for (let i = 1; i <= blocks; i++) {
+        n++;
+        const h = await src.read(8 + reserve);
+        if (h.length < 8 + reserve) throw cutOff();
+        const v = view(h);
+        const want = v.getUint32(0, true), packed = v.getUint16(4, true), size = v.getUint16(6, true);
+        const head = h.slice(4); // the next read may move the window h points into
+        let b = await src.read(packed);
+        if (b.length < packed) throw cutOff();
+        // 0: none was stored. Writers disagree on whether the reserved bytes count.
+        if (want) {
+          const sum = checksum(b);
+          if (checksum(head, sum) !== want && checksum(head.subarray(0, 4), sum) !== want) {
+            throw new Error(`cab checksum failed in block ${n} of ${folder.blocks}: the data is corrupt`);
+          }
         }
+        if (held) {
+          const both = new Uint8Array(held.length + b.length);
+          both.set(held);
+          both.set(b, held.length);
+          if (both.length > 0xffff) throw corrupt('a block over 64 KB, packed');
+          b = both;
+          held = null;
+        }
+        if (!size) { // the last in this cab, and only its start: the next cab's first block has the rest, and the size
+          if (i < blocks) throw corrupt('a block that stops before the end of its cab');
+          held = b.slice();
+          continue;
+        }
+        if (size > MAX_BLOCK) throw corrupt('a block over 32 KB');
+        yield await decode(b, size);
       }
-      if (!size) throw new Error('the rest of this data is in the next cab');
-      if (size > MAX_BLOCK) throw corrupt('a block over 32 KB');
-      yield await decode(b, size);
     }
+    if (held) throw new Error('the rest of this data is in the next cab');
   }
   return toStream(all());
 }

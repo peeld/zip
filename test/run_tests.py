@@ -1792,9 +1792,38 @@ def cab_file(folders: list, reserve=None, prev=None, next=None, part=0, sums=Tru
             + head + table + names + body)
 
 
-def make_cab_fixtures(work: Path, src: Path) -> list:
+def cab_set(folders: list, names: list, limits: list, reserve=None) -> list:
+    """`folders` (as cab_file takes them) over several cabs called `names`: each is cut inside a block once it has as many bytes
+    of data as its number in `limits` (the last takes the rest). A cut block has size 0 in the first cab, and its size in the next."""
+    cabs, room = [[]], limits[0]  # a cab: [(folder number, type, blocks, start and end of its output)]
+    for k, (kind, blocks, _) in enumerate(folders):
+        mine, at, start = [], 0, 0
+        for packed, size in blocks:
+            while len(cabs) < len(names) and len(packed) > room > 0:
+                cabs[-1].append((k, kind, mine + [(packed[:room], 0)], start, at + size))
+                packed, mine, start = packed[room:], [], at
+                cabs.append([])
+                room = limits[len(cabs) - 1] if len(cabs) < len(names) else 0
+            mine.append((packed, size))
+            room -= len(packed)
+            at += size
+        cabs[-1].append((k, kind, mine, start, at + 1))
+    assert len(cabs) == len(names)
+    def has(i, k, f):
+        return 0 <= i < len(cabs) and any(n == k and (f[2] < end and f[2] + f[1] > start or start <= f[2] < end and not f[1]) for n, _, _, start, end in cabs[i])
+    out = []
+    for i, cab in enumerate(cabs):
+        made = []
+        for k, kind, blocks, *_ in cab:
+            number = {(0, 0): None, (1, 0): 0xFFFD, (0, 1): 0xFFFE, (1, 1): 0xFFFF}
+            made.append((kind, blocks, [(*f[:4], number[has(i - 1, k, f), has(i + 1, k, f)]) for f in folders[k][2] if has(i, k, f)]))
+        out.append(cab_file(made, reserve=reserve, prev=names[i - 1] if i else None, next=names[i + 1] if i + 1 < len(names) else None, part=i))
+    return out
+
+
+def make_cab_fixtures(work: Path, src: Path) -> dict:
     """.cab files by hand: stored, MSZIP and LZX (every window, every kind of block), read back by 7-Zip and cabextract when they're
-    installed. Each entry: { file, files: { name: fixture with its content }, methods }."""
+    installed. Returns { files, sets }, each of files: { file, files: { name: fixture with its content }, methods }."""
     out = []
     text = (work / "bgzf-like.txt").read_bytes()[:150_000] if (work / "bgzf-like.txt").exists() else SOURCES["hello.txt"] * 10
     rng = random.Random(6)
@@ -1846,6 +1875,29 @@ def make_cab_fixtures(work: Path, src: Path) -> list:
     add("lzx-15.cab", [(["text.txt", "code.bin"], lzx(15, [(1, 70_000), (3, 32_769), (2, 60_000)]))], "LZX")
     add("lzx-21.cab", [(["text.txt", "random.bin", "hello.txt"], lzx(21, [(2, 100_000), (1, 33_000)]))], "LZX")
 
+    # Sets, read back from their first cab. Each entry: { parts, files, methods }.
+    def add_set(name, folders, methods, limits, tools=(find_7z(),), **kw):
+        names = [f"{name}{i + 1}.cab" for i in range(len(limits) + 1)]
+        for n, b in zip(names, cab_set([folder(n, how) for n, how in folders], names, limits, **kw)):
+            (work / n).write_bytes(b)
+        files = {n: where[n] for group, _ in folders for n in group}
+        for tool in filter(None, tools):
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                first = str(work / names[0])
+                r = subprocess.run([tool, "-q", "-d", tmp, first] if "cabextract" in tool else [tool, "x", "-tcab", f"-o{tmp}", first], capture_output=True)
+                assert r.returncode == 0, f"{tool}: {name}: {r.stdout[-300:]} {r.stderr[-300:]}"
+                for n, f in files.items():
+                    if n.isascii():
+                        assert (Path(tmp) / n).read_bytes() == (work / f).read_bytes(), f"{tool}: {name}: {n}"
+        sets.append({"parts": names, "files": files, "methods": methods})
+    # cabextract drops a file that starts in a folder from the cab before, so it only checks the set without one.
+    sets = []
+    # One folder over every cab; code.bin is in three of them. Then folders of each method, and a block in three cabs.
+    add_set("set-mszip", [(every, pack["MSZIP"])], "MSZIP", [5000, 20_000, 30_000])
+    add_set("set-lzx", [(["text.txt", "code.bin", "hello.txt"], lzx(16, mixed))], "LZX", [9000, 40_000])
+    add_set("set-mixed", [(["hello.txt", "text.txt"], pack["MSZIP"]), (["code.bin"], pack["stored"]), (["random.bin"], pack["stored"]), (["empty.txt", "dir/sub/nested.csv"], pack["MSZIP"])],
+            "MSZIP,stored", [3000, 40_000, 1000, 30_000], tools=(find_7z(), shutil.which("cabextract")), reserve=(20, 4, 3))
+
     # Damaged, part of a set, or packed in a way we don't read.
     hello = SOURCES["hello.txt"]
     one = lambda how, **kw: cab_file([folder(["hello.txt"], how)], **kw)
@@ -1866,7 +1918,7 @@ def make_cab_fixtures(work: Path, src: Path) -> list:
         (0, [(b"whole.", 6)], [(b"whole.txt", 6, 0, 32, None)]),
         (0, [(b"first" + b"half", 9), (b"mor", 0)], [(b"first.txt", 5, 0, 32, None), (b"goes-on.txt", 500, 5, 32, 0xFFFE)]),
     ], prev="ONE.CAB", next="THREE.CAB", part=1))
-    return out
+    return {"files": out, "sets": sets}
 
 
 class LhaPacker:

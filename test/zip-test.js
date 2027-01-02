@@ -28,7 +28,7 @@ import { unlz4, lz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block } from '../publi
 import { uncompress, uncompressName, compressBits } from '../public/lib/compress.js';
 import { unlzop, lzopInfo, unlzopName } from '../public/lib/lzop.js';
 import { readXar, xarFile } from '../public/lib/xar.js';
-import { readCab, openCabEntry, cabWalk } from '../public/lib/cab.js';
+import { readCab, openCabEntry, cabWalk, cabParts, cabSet } from '../public/lib/cab.js';
 import { readLha, openLhaEntry } from '../public/lib/lha.js';
 import { archiveInside } from '../public/lib/sfx.js';
 import { readRar, openRarEntry, rarWalk, rarParts } from '../public/lib/rar.js';
@@ -1049,7 +1049,7 @@ async function run() {
   if (wants('cab')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
-    for (const x of manifest.cabs) {
+    for (const x of manifest.cabs.files) {
       const blob = await fx2(x.file);
       const bad = [];
       let c = null;
@@ -1077,6 +1077,58 @@ async function run() {
     check(part.part === 2 && part.prev === 'ONE.CAB' && part.next === 'THREE.CAB'
       && got.join() === 'before.txt=starts in another cab,after-it.txt=needs the cab before,whole.txt=whole.,first.txt=first,goes-on.txt=continues in another cab',
       `readCab: one of a set (${got.join()})`);
+    // Sets, joined as the shell does: the cabs end to end, with their sizes.
+    const join = (blobs) => Object.assign(new Blob(blobs), { partSizes: blobs.map((b) => b.size) });
+    const sets = await Promise.all(manifest.cabs.sets.map((x) => Promise.all(x.parts.map(fx2))));
+    for (const [i, x] of manifest.cabs.sets.entries()) {
+      const blob = join(sets[i]), bad = [], n = x.parts.length;
+      let c = null;
+      try {
+        c = await readCab(blob);
+        if (c.entries.map((e) => e.name).sort().join('|') !== Object.keys(x.files).sort().join('|')) bad.push(`names: ${c.entries.map((e) => e.name)}`);
+        if (c.entries.some((e) => e.special) || c.missing || c.problem || cabParts(c) !== `in ${n} parts`) bad.push(cabParts(c));
+        for await (const { entry, stream } of cabWalk(blob, c)) if (!same(await read(stream), await bytes(await fx2(x.files[entry.name])))) bad.push(`walk: ${entry.name}`);
+        for (const e of c.entries) if (!same(await read(openCabEntry(blob, c, e)), await bytes(await fx2(x.files[e.name])))) bad.push(e.name);
+      } catch (e) { bad.push(e.message); }
+      check(!bad.length && c.methods.join() === x.methods, `readCab: a set, ${x.parts[0]} and on ${bad.join(', ')}`);
+    }
+    {
+      // Without one of its cabs: what's whole is right, and the rest says why not.
+      const [mszip, lzx, mixed] = sets, { files } = manifest.cabs.sets[2];
+      const say = async (...blobs) => {
+        const blob = join(blobs), seen = [];
+        try {
+          const c = await readCab(blob);
+          for await (const { entry, stream } of cabWalk(blob, c)) seen.push(!stream ? entry.special.split(' ')[0] : same(await read(stream), await bytes(await fx2(files[entry.name]))) ? 'ok' : 'wrong');
+          return `${cabParts(c)}: ${seen.join(' ')}`;
+        } catch (e) { return e.message; }
+      };
+      const got = [await say(...mixed.slice(0, 2)), await say(...mixed.slice(1)), await say(...mixed.slice(2, 4)), await say(mixed[0], mixed[2]), await say(mixed[1], mixed[0]), await say(mixed[0], mixed[1].slice(0, -900), ...mixed.slice(2))];
+      const want = ['parts 1 to 2 of a set: ok continues', 'parts 2 to 5 of a set: starts starts ok ok ok ok', 'parts 3 to 4 of a set: starts continues',
+        "these cabs aren't one set: part 1 is followed by part 3", "these cabs aren't one set: part 2 is followed by part 1", 'cab file is cut off'];
+      check(want.join(' | ') === got.join(' | '), `readCab: a set with a part missing, cut off, or out of order (${got.join(' | ')})`);
+      const other = await bytes(mszip[1]);
+      other[32] ^= 1; // the set's id
+      check(await say(mszip[0], new Blob([other])) === "these cabs aren't one set: part 1 is followed by part 2 of another", 'readCab: a cab of another set');
+      // The same cab numbers, but another set's data: nothing is joined, so nothing is mixed up.
+      const mixedUp = await readCab(join([mszip[0], lzx[1]]));
+      check(mixedUp.entries.some((e) => e.special === 'continues in another cab') && mixedUp.entries.some((e) => e.special === 'starts in another cab') && mixedUp.folders.length === 2, 'readCab: cabs that only have the numbers of one set');
+      const broken = await bytes(mixed[1]);
+      broken[broken.length - 1] ^= 1;
+      check((await say(mixed[0], new Blob([broken]), ...mixed.slice(2))).startsWith('cab checksum failed in block '), 'readCab: a set with a damaged cab');
+
+      // Which cabs on the list are one set: by what their headers say.
+      const f = (path, blob) => ({ path, file: new File([blob], path.slice(path.lastIndexOf('/') + 1)) });
+      const on = (dir, blobs, name) => blobs.map((b, i) => f(`${dir}${name}${i + 1}.cab`, b));
+      const list = on('a/', mszip, 'set-mszip'), twin = on('b/', mszip, 'set-mszip'), disks = mixed.map((b, i) => f(`disk${i + 1}/SET-MIXED${i + 1}.CAB`, b));
+      const set = async (files, all) => { const s = await cabSet(files, all); return s && (s.missing ? `no ${s.missing}` : s.parts.map((p) => p.path.replace(/[^/\d]*(\d)\.cab$/i, '$1')).join(' ')); };
+      const renamed = [list[0], f('a/set-mszip2 (1).cab', mszip[1]), ...list.slice(2)];
+      const ran = [await set([list[2]], [...twin, ...list]), await set([list[3], list[0]], [...list].reverse()), await set([disks[4]], [...list, ...disks]),
+        await set([list[0], list[3]], [list[0], list[3], list[2]]), await set([list[3]], [list[3], list[0]]), (await cabSet([renamed[3]], renamed))?.parts.length];
+      check(ran.join(' | ') === 'a/1 a/2 a/3 a/4 | a/1 a/2 a/3 a/4 | disk1/1 disk2/2 disk3/3 disk4/4 disk5/5 | no set-mszip2.cab | a/4 | 4', `cabSet: the cabs of one set (${ran.join(' | ')})`);
+      const none = [await set([f('lzx.cab', lz)]), await set([list[0], f('a.txt', new Blob(['hello']))]), await set([list[0], twin[0]]), await set([])];
+      check(none.every((x) => x === null), `cabSet: not cabs of one set (${none.join(' | ')})`);
+    }
     const readAll = async (n) => { const b = await fx2(n); const c = await readCab(b); return read(openCabEntry(b, c, c.entries[0])); };
     const wrong = {
       'badsum.cab': 'cab checksum failed in block 1 of 1: the data is corrupt', 'cut.cab': 'cab file is cut off', 'cuthead.cab': 'cab file is cut off',
@@ -1106,7 +1158,8 @@ async function run() {
     check(await sniffFile(lz) === 'cab', 'sniffFile: cab');
     const d = [];
     for (const n of ['lzx.cab', 'part.cab', 'cuthead.cab']) d.push((await describeFile(await fx2(n))).text);
-    check(d.join(' | ') === `Microsoft Cabinet archive (.cab), ${lc.entries.length} files, LZX | Microsoft Cabinet archive (.cab), 5 files, stored, part 2 of a set | Microsoft Cabinet archive (.cab)`,
+    d.push((await describeFile(join(sets[1]))).text);
+    check(d.join(' | ') === `Microsoft Cabinet archive (.cab), ${lc.entries.length} files, LZX | Microsoft Cabinet archive (.cab), 5 files, stored, part 2 of a set | Microsoft Cabinet archive (.cab) | Microsoft Cabinet archive (.cab), 3 files, LZX, in 3 parts`,
       `describeFile: cab (${d.join(' | ')})`);
   }
 
@@ -3994,7 +4047,7 @@ async function run() {
         check(root.querySelectorAll('tbody tr').length >= manifest.sources.length && root.textContent.includes('. LZX'), 'uncab op: lists a cab');
         await api.addFiles([{ path: 'part.cab', file: new File([await fx2('part.cab')], 'part.cab') }]);
         for (let i = 0; i < 50 && !root.textContent.includes('of a set'); i++) await sleep(100);
-        check(root.textContent.includes('2 files, 11 B uncompressed, 3 more partly in other cabs (not extracted). stored, part 2 of a set (ONE.CAB before it, THREE.CAB after it)'),
+        check(root.textContent.includes('2 files, 11 B uncompressed, 3 more partly in other cabs (not extracted). stored, part 2 of a set (ONE.CAB before it, THREE.CAB after it: add them too)'),
           `uncab op: one cab of a set (${root.textContent.slice(0, 200)})`);
       }
       if (op.id === 'unlha') {
@@ -5814,6 +5867,35 @@ async function shellTests() {
     await dropFiles(new w.File([notSplit], 'x.zip'), new w.File([zipParts4[0]], 'x.z01'));
     await until(() => menu().length);
     check(out2().startsWith('2 files') && !out2().includes('is split'), `shell: a whole zip beside a stray .z01 isn't joined (${out2().slice(0, 60)})`);
+    clearFiles();
+    type('clear');
+    await submit();
+    // The cabs of a set, which their headers name. Those that are here open, and a gap is named.
+    const cabs = (await (await fetch('/fixtures/manifest.json')).json()).cabs.sets[0].parts;
+    const cabBlobs = await Promise.all(cabs.map(fx2));
+    const cab = (n) => new w.File([cabBlobs[n]], cabs[n]);
+    const uncabbed = () => d.querySelector('#out #op-uncab')?.textContent || '';
+    await dropFiles(cab(3), cab(0));
+    await until(() => out2().includes('not all of it is here'));
+    const cabGap = out2().includes(`these are of one set, and not all of it is here: add ${cabs[1]} too.`) && !menu().includes('uncab');
+    await dropFiles(cab(2), cab(1));
+    await until(() => menu()[0] === 'uncab');
+    check(cabGap && menu()[0] === 'uncab' && menu().includes('hash') && out2().startsWith(`${cabs[0]}, in 4 parts: Microsoft Cabinet archive (.cab), `), `shell: a set of cabs is joined (${cabGap}, ${menu()} | ${out2().slice(0, 90)})`);
+    [...d.querySelectorAll('#out .help button.cmd')].find((b) => b.textContent === 'uncab').click();
+    await until(() => uncabbed().includes('in 4 parts'));
+    const cabWhole = uncabbed();
+    clearFiles();
+    await dropFiles(cab(1));
+    await until(() => uncabbed().includes('part 2 of a set'));
+    const cabAlone = uncabbed();
+    await dropFiles(cab(0));
+    await until(() => uncabbed().includes('parts 1 to 2'));
+    const cabTwo = uncabbed();
+    await dropFiles(cab(3), cab(2));
+    await until(() => uncabbed().includes('in 4 parts'));
+    check(cabWhole.includes('MSZIP, in 4 parts') && cabAlone.includes(`part 2 of a set (${cabs[0]} before it, ${cabs[2]} after it: add them too)`)
+      && cabTwo.includes(`parts 1 to 2 of a set (${cabs[2]} after it: add it too)`) && uncabbed().includes('MSZIP, in 4 parts'),
+      `shell: uncab opens a set of cabs, as they come (${cabWhole.slice(0, 90)} | ${cabAlone.slice(0, 160)} | ${cabTwo.slice(0, 160)} | ${uncabbed().slice(0, 90)})`);
     clearFiles();
     type('clear');
     await submit();

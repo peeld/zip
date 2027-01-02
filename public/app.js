@@ -9,7 +9,7 @@
 // file is matched by its content first, its name second. While `open` runs,
 // a file goes on to the op that reads it (openersFor), and `open <name>` does
 // the same for a file on the list.
-// The parts of a split file (a.7z.001, a.7z.002, … or a.part1.rar, …) go to an op as the one file they make (joinSplit).
+// The parts of a split file (a.7z.001, a.7z.002, … or a.part1.rar, …), and the cabs of a set, go to an op as the one file they make (joinSplit).
 // The URL hash names the running op (#zip, #unzip), so ops can be linked.
 // Source files on the left, results on the right: every file that arrives is
 // listed under the drop zone for the rest of the visit. Ops that take many
@@ -388,7 +388,7 @@ async function sniff(files) {
 }
 
 /**
- * If `files` are parts of one split file (a.7z.001, …, a.part1.rar, … or a.z01, …, a.zip), the file they make with the other parts on
+ * If `files` are parts of one split file (a.7z.001, …, a.part1.rar, … or a.z01, …, a.zip), or cabs of one set, the file they make with the other parts on
  * the list: { file: { path, file }, types, count }. Or { why } if one is missing. Null when they're to be taken
  * as they are: not parts, no op reads what they make, or `op`, the one that gets them, takes any file (hash, zip).
  * A Blob of Blobs only points at them, so nothing is copied.
@@ -396,7 +396,7 @@ async function sniff(files) {
 async function joinSplit(files, op = null) {
   if (op && op.id !== 'open' && takesAnything(op.input)) return null;
   const set = splitSet(files, uploaded);
-  if (!set) return null;
+  if (!set) return joinCabs(files);
   const name = set.path.slice(set.path.lastIndexOf('/') + 1);
   let { parts, missing } = set;
   const type = async (p) => (await sniff([p]))[0];
@@ -427,6 +427,23 @@ async function joinSplit(files, op = null) {
   // scan.tif.001 and scan.tif.002 may be two whole images: a part has no start of its own.
   if (set.style === 'numbers' && types[0] && (await sniff([parts[1]]))[0] === types[0]) return null;
   return openerFor(OPS, [file], types) ? { file, types, count: parts.length } : null;
+}
+
+/**
+ * joinSplit for the cabs of a set. Each says in its header which comes next, so it's their contents that are looked at, not
+ * their names. Those at hand are joined even if the set has more: a cab can be read without the others, but for the files cut at its ends.
+ */
+async function joinCabs(files) {
+  if (!files.length || (await sniff([files[0]]))[0] !== 'cab') return null;
+  const set = await (await import('./lib/cab.js')).cabSet(files, uploaded);
+  if (!set) return null;
+  if (set.missing) return { why: `${files.map((f) => f.path).join(', ')}: these are of one set, and not all of it is here: add ${set.missing} too.` };
+  const { parts } = set;
+  if (parts.length < 2) return null;
+  const [{ path, file: first }] = parts;
+  const file = new File(parts.map((p) => p.file), first.name, { lastModified: first.lastModified });
+  file.partSizes = parts.map((p) => p.file.size); // for lib/cab.js
+  return { file: { path, file }, types: ['cab'], count: parts.length };
 }
 
 // ---------------------------------------------------------------- uploaded files

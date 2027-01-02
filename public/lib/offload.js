@@ -149,7 +149,7 @@ export function offload(task, blob, args = null, { onBytes = () => {}, size = bl
     },
     async cancel(why) {
       if (!src) return;
-      try { (await src).cancel(why); } catch { /* it never started */ }
+      try { await (await src).cancel(why); } catch { /* it never started, or had read ahead into an error */ }
     },
   }, { highWaterMark: 0 });
 }

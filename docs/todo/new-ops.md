@@ -122,7 +122,8 @@ and add their content type to the registry `sniff` list (see
   header (what `git cat-file -p` shows), or a tree object listed.
 - [ ] unsquashfs: squashfs 3 (big-endian, old firmware) and xattrs aren't read; "Extract all" decodes on the page (so a big xz image makes it stutter). A `.lzo` (lzop) op could reuse `lib/lzo.js`.
 - [ ] unlzip: lzip's own recovery tricks (`lziprecover`) aren't done; a damaged member is an error.
-- [ ] uncab: several cabs of a set opened together; the cab inside an .msi (an OLE2 file); Quantum.
+- [x] uncab: the cabs of a set opened together ([../done/2027-01-01-uncab-sets.md](../done/2027-01-01-uncab-sets.md)).
+- [ ] uncab: a set that starts inside a self-extracting .exe; the cab inside an .msi (an OLE2 file); Quantum.
 - [ ] unlha: LArc's lz5 and lzs (small); MacBinary headers taken off; a choice of charset for names.
 - [x] unrar: passwords ([../done/2027-01-01-unrar-passwords.md](../done/2027-01-01-unrar-passwords.md)). RAR 2's and 1.5's own encryption isn't read.
 - [x] unrar: the parts of a set opened together ([../done/2027-01-01-unrar-sets.md](../done/2027-01-01-unrar-sets.md)).

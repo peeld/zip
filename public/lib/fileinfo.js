@@ -97,8 +97,9 @@ async function byType(file, b, type, found) {
     case 'rpm': return rpm(file);
     case 'deb': return 'Debian binary package';
     case 'cab': {
-      const c = await (await import('./cab.js')).readCab(file);
-      return [`${NAMES.cab}, ${c.entries.length} file${c.entries.length === 1 ? '' : 's'}`, c.methods.join(' + '), (c.prev || c.next) && `part ${c.part} of a set`].filter(Boolean).join(', ');
+      const { readCab, cabParts } = await import('./cab.js');
+      const c = await readCab(file);
+      return [`${NAMES.cab}, ${c.entries.length} file${c.entries.length === 1 ? '' : 's'}`, c.methods.join(' + '), cabParts(c)].filter(Boolean).join(', ');
     }
     case 'lzh': {
       const a = await (await import('./lha.js')).readLha(file);
