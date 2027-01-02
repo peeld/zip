@@ -6,8 +6,9 @@
 // folder once, for "extract all".
 //
 // Methods: LZMA, LZMA2, Deflate (native), Deflate64, BZip2, Copy, zstd (the 7-Zip-zstd
-// fork), with the x86 BCJ and Delta filters in front. Others (BCJ2, ARM64 and
-// the other BCJ filters, PPMd, AES encryption) are refused by name.
+// fork), with the x86 BCJ and Delta filters in front, and AES encryption behind
+// (keys in lib/7zcrypt.js). Others (BCJ2, ARM64 and the other BCJ filters, PPMd)
+// are refused by name.
 // Checked: the start header's, the header's and every file's CRC32.
 
 import { blobReader, streamReader, toStream } from './source.js';
@@ -34,6 +35,11 @@ const METHODS = { '00': 'Copy', '03': 'Delta', '03030103': 'BCJ', '0303011b': 'B
   '030101': 'LZMA', '21': 'LZMA2', '030401': 'PPMd', '040108': 'Deflate', '040109': 'Deflate64',
   '040202': 'BZip2', '06f10701': 'AES', '04f71101': 'zstd', '04f71102': 'Brotli', '04f71104': 'LZ4' };
 const methodName = (id) => METHODS[id] || `method ${id}`;
+const AES = '06f10701';
+const isLocked = (f) => f.coders.some((c) => c.id === AES);
+
+/** An error that a password would fix: `password` is 'needed' or 'wrong'. */
+const passwordError = (message, password) => Object.assign(new Error(message), { password });
 
 const crc32Of = (b) => crc32Final(crc32Update(CRC_INIT, b));
 const le32 = (b, p) => (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0;
@@ -296,7 +302,7 @@ async function* filtered(input, filter) {
 
 /**
  * One coder's output, as an async iterator of chunks. `input` is
- * { blob } (a packed stream in the file) or { it } (another coder's output).
+ * { blob } (a packed stream in the file) or { it } (another coder's output), with its `size`.
  */
 function decodeCoder(coder, input, size) {
   const name = methodName(coder.id);
@@ -316,27 +322,32 @@ function decodeCoder(coder, input, size) {
     }
     case '040109':
       return (async function* () { yield* (await import('./inflate.js')).inflateChunks(src(), { deflate64: true, cutOff }); })();
-    case '04f71101':
-      if (!input.blob) break;
-      return (async function* () { yield* chunksOf((await import('./zstd.js')).unzstd(input.blob)); })();
+    case '04f71101': // unzstd takes a Blob: decrypted data is gathered into one first
+      return (async function* () {
+        const blob = input.blob ?? await new Response(toStream(input.it)).blob();
+        yield* chunksOf((await import('./zstd.js')).unzstd(blob));
+      })();
     case '040202':
       return (async function* () { yield* (await import('./bzip2.js')).bunzip2Chunks(src(), { cutOff }); })();
     case '03030103': return filtered(chunks(), x86Filter(0));
     case '03':
       if (coder.props.length < 1) throw corrupt('Delta properties');
       return filtered(chunks(), deltaFilter(coder.props[0] + 1));
-    case '06f10701': throw new Error("this 7z is encrypted (it needs a password), which isn't supported");
+    case AES:
+      return (async function* () {
+        const plain = (await import('./rarcrypt.js')).decrypted(src(), input.size, coder, cutOff);
+        try { yield* plain.chunks(size); } finally { plain.close(); } // `size` leaves out what fills the last block
+      })();
     default: break;
   }
   throw new Error(`the 7z ${name} method isn't supported yet`);
 }
 
-const SUPPORTED = new Set(['00', '21', '030101', '040108', '040109', '040202', '04f71101', '03030103', '03']);
+const SUPPORTED = new Set(['00', '21', '030101', '040108', '040109', '040202', '04f71101', '03030103', '03', AES]);
 
 /** Why a folder can't be decoded (an error message), or null. */
 function folderProblem(f) {
   for (const c of f.coders) {
-    if (c.id === '06f10701') return "this 7z is encrypted (it needs a password), which isn't supported";
     if (c.ins !== 1 || c.outs !== 1 || !SUPPORTED.has(c.id)) return `the 7z ${methodName(c.id)} method isn't supported yet`;
   }
   return null;
@@ -350,10 +361,10 @@ async function* decodeFolder(blob, f) {
   const out = (o) => decodeCoder(f.coders[o], input(o), f.sizes[o]);
   const input = (i) => {
     const bp = f.bindPairs.find((b) => b.in === i);
-    if (bp) return { it: out(bp.out) };
+    if (bp) return { it: out(bp.out), size: f.sizes[bp.out] };
     const p = f.packs[f.packed.indexOf(i)];
     if (p.start + p.size > blob.size) throw cutOff();
-    return { blob: blob.slice(p.start, p.start + p.size) };
+    return { blob: blob.slice(p.start, p.start + p.size), size: p.size };
   };
   let total = 0, crc = CRC_INIT;
   for await (const c of out(f.mainOut)) {
@@ -394,18 +405,89 @@ async function* fileChunks(src, size, crc, name) {
   if (crc !== null && crc32Final(c) !== crc) throw new Error(`7z CRC check failed for ${name}: the data is corrupt`);
 }
 
+// ---------------------------------------------------------------- passwords
+
+const LOCKED_LIST = 'the list of files is encrypted: it needs the password';
+const WRONG_LIST = 'the list of files is encrypted: wrong password, or the archive is corrupt';
+
+/** The folder with its key and IV filled in, ready to decode. `keys` keeps the keys made so far: each takes a tenth of a second. */
+async function unlock(f, password, keys) {
+  const { aesProps, sevenZipKey } = await import('./7zcrypt.js');
+  const coders = await Promise.all(f.coders.map(async (c) => {
+    if (c.id !== AES) return c;
+    const p = aesProps(c.props);
+    if (!p) throw corrupt('AES properties');
+    const id = `${p.rounds} ${p.salt.join()} ${password}`;
+    if (!keys.has(id)) keys.set(id, sevenZipKey(password, p.salt, p.rounds));
+    return { ...c, key: await keys.get(id), iv: p.iv };
+  }));
+  return { ...f, coders };
+}
+
+const PROOF_BUDGET = 1 << 22; // decode at most this much to test a password
+const PROOF_TRIES = 3;        // folders: a damaged file must not make the right password look wrong
+
+/**
+ * Nothing in a .7z says if a password is right, so try it on a small file with a CRC. Resolves to
+ * false if there is none (then only an error later can tell). Throws if the password is wrong.
+ */
+function prove(blob, a, password) {
+  if (!a.proofs.has(password)) {
+    const proof = (async () => {
+      // A CRC match on a file of a byte or two could be luck.
+      const small = a.entries.filter((e) => e.encrypted && e.crc !== null && e.size >= 4 && e.offset + e.size <= PROOF_BUDGET)
+        .sort((x, y) => x.offset + x.size - y.offset - y.size);
+      const tries = small.filter((e, i) => small.findIndex((x) => x.folder === e.folder) === i).slice(0, PROOF_TRIES);
+      for (const e of tries) {
+        const f = await unlock(a.folders[e.folder], password, a.keys);
+        const src = streamReader(folderOutput(blob, f), cutOff);
+        try {
+          await src.skip(e.offset);
+          for await (const _ of fileChunks(src, e.size, e.crc, e.name));
+          return true;
+        } catch { /* wrong, or this file is damaged: try another */ } finally { src.close(); }
+      }
+      if (tries.length) throw passwordError('wrong password, or the archive is corrupt', 'wrong');
+      return false;
+    })();
+    a.proofs.set(password, proof);
+    proof.catch(() => a.proofs.delete(password));
+  }
+  return a.proofs.get(password);
+}
+
+/** The output of an entry's folder: { src, sure }. Not `sure`: an error in it may mean a wrong password. */
+async function openFolder(blob, a, entry, password) {
+  let f = a.folders[entry.folder], sure = true;
+  if (entry.encrypted) {
+    if (!password) throw passwordError(`${entry.name} is encrypted: it needs the password`, 'needed');
+    sure = await prove(blob, a, password);
+    f = await unlock(f, password, a.keys);
+  }
+  return { src: streamReader(folderOutput(blob, f), cutOff), sure };
+}
+
+/** The same chunks: if they fail, the password may be why. */
+async function* doubted(it, name) {
+  try { yield* it; }
+  catch { throw passwordError(`${name}: wrong password, or the archive is corrupt`, 'wrong'); }
+}
+
 // ---------------------------------------------------------------- the archive
 
 const S_IFMT = 0o170000, S_IFLNK = 0o120000;
 
 /**
  * List a .7z Blob. Resolves to { entries, folders, methods (names), solid,
- * problem (why some files can't be extracted, e.g. an unsupported method; or null) }. Entries:
+ * problem (why some files can't be extracted, e.g. an unsupported method; or null),
+ * encrypted (how many files need the password), lockedList }. Entries:
  * { name, size, dir, link, mtime, folder (index or -1), offset (in the
- * folder's output), crc }. A symlink's target is its data: `link` is filled in
+ * folder's output), crc, encrypted }. A symlink's target is its data: `link` is filled in
  * when it's cheap to read (see readLinks), otherwise it's '?'.
+ * When the list is encrypted and `password` is missing or wrong, the error has
+ * `password`: 'needed' or 'wrong'.
  */
-export async function read7z(blob) {
+export async function read7z(blob, { password = '' } = {}) {
   const at = async (pos, n) => new Uint8Array(await blob.slice(pos, pos + n).arrayBuffer());
   const start = await at(0, 32);
   if (!is7z(start)) throw new Error('not a 7z archive');
@@ -413,21 +495,33 @@ export async function read7z(blob) {
   if (start[6] !== 0) throw new Error(`unsupported 7z version ${start[6]}.${start[7]}`);
   if (le32(start, 8) !== crc32Of(start.subarray(12, 32))) throw corrupt('start header CRC');
   const offset = le64(start, 12), size = le64(start, 20), crc = le32(start, 28);
-  let arch = { folders: [], files: [] };
+  let arch = { folders: [], files: [] }, lockedList = false;
+  let unproved = false; // the header was decrypted, but had no CRC to show that the password is right
+  const keys = new Map();
   if (size) {
     if (32 + offset + size > blob.size) throw new Error('7z file is cut off (or is one part of a split .7z.001 archive)');
     let b = await at(32 + offset, size);
     if (crc32Of(b) !== crc) throw corrupt('header CRC');
     for (let rounds = 0; ; rounds++) {
-      const r = new Reader(b);
-      const id = r.byte();
-      if (id === K.Header) { arch = header(r); break; }
-      if (id !== K.EncodedHeader || rounds > 4) throw corrupt('header');
-      // The header itself is compressed: decode it (it's one small folder).
-      const { folders } = streamsInfo(r);
-      if (folders.length !== 1) throw corrupt('encoded header');
-      try { b = await folderBytes(blob, folders[0]); }
-      catch (e) { throw /encrypted/.test(e.message) ? new Error("this 7z has encrypted file names (it needs a password), which isn't supported") : e; }
+      let folders;
+      try {
+        const r = new Reader(b);
+        const id = r.byte();
+        if (id === K.Header) { arch = header(r); break; }
+        if (id !== K.EncodedHeader || rounds > 4) throw corrupt('header');
+        // The header itself is compressed: decode it (it's one small folder).
+        ({ folders } = streamsInfo(r));
+        if (folders.length !== 1) throw corrupt('encoded header');
+      } catch (e) { throw unproved ? passwordError(WRONG_LIST, 'wrong') : e; }
+      let [f] = folders;
+      const locked = isLocked(f) && !folderProblem(f);
+      if (locked) {
+        if (!password) throw passwordError(LOCKED_LIST, 'needed');
+        lockedList = true;
+        unproved = f.crc === null;
+        f = await unlock(f, password, keys);
+      }
+      try { b = await folderBytes(blob, f); } catch (e) { throw locked ? passwordError(WRONG_LIST, 'wrong') : e; }
     }
   }
   const { folders, files } = arch;
@@ -438,14 +532,14 @@ export async function read7z(blob) {
     if (f.anti) continue; // a deletion marker in an update archive
     const unix = f.attrib !== null && f.attrib & 0x8000 ? f.attrib >>> 16 : 0;
     const name = f.name.replace(/\\/g, '/'); // Windows-made archives
-    const e = { name, size: 0, dir: false, link: null, mtime: f.mtime, folder: -1, offset: 0, crc: null };
+    const e = { name, size: 0, dir: false, link: null, mtime: f.mtime, folder: -1, offset: 0, crc: null, encrypted: false };
     if (f.emptyStream) {
       e.dir = !f.emptyFile; // no data: a folder, unless marked as an empty file
     } else {
       while (fi < folders.length && si >= folders[fi].streams.length) { fi++; si = 0; offsetIn = 0; }
       if (fi >= folders.length) throw corrupt('more files than streams');
       const s = folders[fi].streams[si++];
-      Object.assign(e, { size: s.size, folder: fi, offset: offsetIn, crc: s.crc });
+      Object.assign(e, { size: s.size, folder: fi, offset: offsetIn, crc: s.crc, encrypted: isLocked(folders[fi]) && !folderProblem(folders[fi]) });
       offsetIn += s.size;
       if ((unix & S_IFMT) === S_IFLNK) e.link = '?';
     }
@@ -454,20 +548,23 @@ export async function read7z(blob) {
   const methods = [...new Set(folders.flatMap((f) => f.coders.map((c) => methodName(c.id))))];
   const solid = folders.some((f) => f.streams.length > 1);
   const problem = folders.map(folderProblem).find(Boolean) || null;
-  const archive = { entries, folders, methods, solid, problem };
+  const encrypted = entries.filter((e) => e.encrypted && !e.link).length;
+  // The list has opened with this password: that's the proof.
+  const proofs = new Map(lockedList ? [[password, Promise.resolve(true)]] : []);
+  const archive = { entries, folders, methods, solid, problem, encrypted, lockedList, password, keys, proofs };
   await readLinks(blob, archive);
   return archive;
 }
 
-/** One file entry (from read7z) as a stream: decodes its folder up to it. */
-export function open7zEntry(blob, archive, entry) {
+/** One file entry (from read7z) as a stream: decodes its folder up to it. Throws if the password is missing or wrong. */
+export async function open7zEntry(blob, archive, entry, { password = archive.password } = {}) {
   if (entry.folder < 0) return toStream((async function* () {})());
-  const src = streamReader(folderOutput(blob, archive.folders[entry.folder]), cutOff);
+  const { src, sure } = await openFolder(blob, archive, entry, password);
   async function* one() {
     await src.skip(entry.offset);
     yield* fileChunks(src, entry.size, entry.crc, entry.name);
   }
-  return toStream(one(), () => src.close());
+  return toStream(sure ? one() : doubted(one(), entry.name), () => src.close());
 }
 
 /**
@@ -475,20 +572,21 @@ export function open7zEntry(blob, archive, entry) {
  * A file's stream must be read (or cancelled) before the next entry; entries
  * without data get stream null.
  */
-export async function* sevenZipWalk(blob, archive) {
-  let cur = -1, src = null;
+export async function* sevenZipWalk(blob, archive, { password = archive.password } = {}) {
+  let cur = -1, src = null, sure = true;
   try {
     for (const entry of archive.entries) {
       if (entry.folder < 0) { yield { entry, stream: entry.dir ? null : toStream((async function* () {})()) }; continue; }
       if (entry.folder !== cur) {
         src?.close();
         cur = entry.folder;
-        src = streamReader(folderOutput(blob, archive.folders[cur]), cutOff);
+        ({ src, sure } = await openFolder(blob, archive, entry, password));
       }
       // Files come in folder order, so this only skips what a cancelled stream left unread.
       if (src.pos > entry.offset) throw corrupt('files out of order');
       await src.skip(entry.offset - src.pos);
-      yield { entry, stream: toStream(fileChunks(src, entry.size, entry.crc, entry.name)) };
+      const chunks = fileChunks(src, entry.size, entry.crc, entry.name);
+      yield { entry, stream: toStream(sure ? chunks : doubted(chunks, entry.name)) };
     }
   } finally {
     src?.close();
@@ -500,11 +598,13 @@ const MAX_LINKS = 200;
 
 /** Fill in symlink targets that are near the start of their folder (or alone in one, as in a non-solid archive). */
 async function readLinks(blob, archive) {
-  const links = archive.entries.filter((e) => e.link === '?' && e.offset + e.size <= LINK_BUDGET && e.size < 4096).slice(0, MAX_LINKS);
+  const wanted = archive.entries.filter((e) => e.link === '?');
+  const open = wanted.some((e) => e.encrypted) && archive.password && await prove(blob, archive, archive.password).catch(() => false);
+  const links = wanted.filter((e) => (open || !e.encrypted) && e.offset + e.size <= LINK_BUDGET && e.size < 4096).slice(0, MAX_LINKS);
   const decoder = new TextDecoder();
   for (const e of links) {
     try {
-      const reader = open7zEntry(blob, archive, e).getReader();
+      const reader = (await open7zEntry(blob, archive, e)).getReader();
       const parts = [];
       for (;;) { const { value, done } = await reader.read(); if (done) break; parts.push(value); }
       const b = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));

@@ -378,7 +378,10 @@ export async function* lzmaRaw(src, { props, dictSize, size, cutOff, onEnd = () 
       if (dec.code !== 0) throw corrupt();
       return onEnd(bufStart + dec.ipos);
     }
-    if (dec.total === limit && !dec.pending) return onEnd(bufStart + dec.ipos);
+    if (dec.total === limit) {
+      if (dec.pending) throw corrupt(); // a match runs past the end
+      return onEnd(bufStart + dec.ipos);
+    }
     if (dec.ipos > buf.length - MARGIN && !eof) {
       const more = await src.read(WINDOW);
       eof = more.length < WINDOW;

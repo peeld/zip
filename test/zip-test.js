@@ -34,7 +34,7 @@ import { readRar, openRarEntry, rarWalk } from '../public/lib/rar.js';
 import { unpbzx } from '../public/lib/pbzx.js';
 import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/lib/lzip.js';
 import { compression } from '../public/lib/decompress.js';
-import { read7z, open7zEntry, sevenZipWalk, is7z } from '../public/lib/7z.js';
+import { read7z, open7zEntry, sevenZipWalk, folderStream, is7z } from '../public/lib/7z.js';
 import { readIso, openIsoEntry, isIso } from '../public/lib/iso.js';
 import { readSquashfs, squashfsFile, appImageOffset, isSquashfs, unpackBlock } from '../public/lib/squashfs.js';
 import { lzo1xDecode } from '../public/lib/lzo.js';
@@ -1276,20 +1276,32 @@ async function run() {
       const blob = await fx2(x.file);
       const t = performance.now();
       let a;
-      try { a = await read7z(blob); } catch (e) { check(false, `read7z: ${x.file}: ${e.message}`); continue; }
+      if (x.locked) {
+        const why = [];
+        for (const password of ['', 'nope']) { try { await read7z(blob, { password }); } catch (e) { why.push(`${e.password}: ${e.message}`); } }
+        check(why.join(' / ') === 'needed: the list of files is encrypted: it needs the password / wrong: the list of files is encrypted: wrong password, or the archive is corrupt',
+          `read7z: ${x.file}: an encrypted list asks for the password (${why.join(' / ')})`);
+      } else if (x.password) {
+        const b = await read7z(blob), e = b.entries.find((y) => y.name === 'hello.txt'), why = [];
+        for (const password of ['', 'nope']) { try { await open7zEntry(blob, b, e, { password }); } catch (y) { why.push(`${y.password}: ${y.message}`); } }
+        check(b.encrypted === Object.keys(x.files).filter((n) => n !== 'empty.txt').length - (x.open || 0)
+          && why.join(' / ') === 'needed: hello.txt is encrypted: it needs the password / wrong: wrong password, or the archive is corrupt',
+          `un7z: ${x.file}: no password, and a wrong one (${b.encrypted} encrypted; ${why.join(' / ')})`);
+      }
+      try { a = await read7z(blob, { password: x.password || '' }); } catch (e) { check(false, `read7z: ${x.file}: ${e.message}`); continue; }
       const byName = new Map(a.entries.map((e) => [e.name, e]));
       const listed = Object.keys(x.files).every((n) => byName.get(n) && !byName.get(n).dir)
         && x.dirs.every((n) => byName.get(n)?.dir) && Object.entries(x.links).every(([n, to]) => byName.get(n)?.link === to);
       check(listed, `read7z: ${x.file} lists files, folders and links (${a.methods.join(', ')}${a.solid ? ', solid' : ''})`);
       if (x.problem) {
-        const m = await err(async () => read(open7zEntry(blob, a, byName.get('hello.txt'))));
+        const m = await err(async () => read(await open7zEntry(blob, a, byName.get('hello.txt'))));
         check(a.problem?.startsWith(x.problem) && m.startsWith(x.problem), `read7z: ${x.file} says what isn't supported (${a.problem})`);
         continue;
       }
       let ok = 0;
       for (const [n, fx] of Object.entries(x.files)) {
         const e = byName.get(n);
-        if (e && same(await read(open7zEntry(blob, a, e)), await bytes(await fx2(fx)))) ok++;
+        if (e && same(await read(await open7zEntry(blob, a, e)), await bytes(await fx2(fx)))) ok++;
       }
       let walked = 0;
       for await (const { entry, stream } of sevenZipWalk(blob, a)) {
@@ -1302,16 +1314,29 @@ async function run() {
     }
     const m = {};
     for (const n of ['badcrc.7z', 'badheader.7z', 'cut.7z', 'aes.7z', 'ppmd.7z']) {
-      m[n] = await err(async () => { const b = await fx2(n); const a = await read7z(b); await read(open7zEntry(b, a, a.entries[0])); });
+      m[n] = await err(async () => { const b = await fx2(n); const a = await read7z(b); await read(await open7zEntry(b, a, a.entries[0])); });
     }
     check(m['badcrc.7z'] === '7z CRC check failed for hello.txt: the data is corrupt', `un7z: a flipped byte is caught (${m['badcrc.7z']})`);
     check(m['badheader.7z'] === 'corrupt 7z file: header CRC', `read7z: header CRC (${m['badheader.7z']})`);
     check(m['cut.7z'].startsWith('7z file is cut off'), `read7z: cut off (${m['cut.7z']})`);
-    check(m['aes.7z'].startsWith('this 7z is encrypted') && m['ppmd.7z'] === "the 7z PPMd method isn't supported yet",
+    check(m['aes.7z'] === 'hello.txt is encrypted: it needs the password' && m['ppmd.7z'] === "the 7z PPMd method isn't supported yet",
       `un7z: encryption and PPMd named (${m['aes.7z']} / ${m['ppmd.7z']})`);
-    if (manifest.sevenzips.some((x) => x.file === 'cli.7z')) {
-      const names = await err(async () => read7z(await fx2('cli-aes-names.7z')));
-      check(names.startsWith('this 7z has encrypted file names'), `read7z: encrypted header named (${names})`);
+    const over = await err(async () => { const b = await fx2('overrun.7z'); await read(folderStream(b, (await read7z(b)).folders[0])); });
+    check(over === 'corrupt LZMA data', `un7z: a match past the end is an error (${over})`);
+    const hard = manifest.sevenzips.find((x) => x.file === 'aes-hand.7z');
+    if (!hard) skip('7z: encrypted fixtures by hand need openssl');
+    else {
+      const open = async (file, i, password) => {
+        const b = await fx2(file), a = await read7z(b);
+        try { return new TextDecoder().decode(await read(await open7zEntry(b, a, a.entries[i], { password }))); } catch (e) { return `${e.password}: ${e.message}`; }
+      };
+      const tiny = [await open('aes-tiny.7z', 0, hard.password), await open('aes-tiny.7z', 0, 'nope')];
+      check(tiny.join(' / ') === 'hi / wrong: hi.txt: wrong password, or the archive is corrupt', `un7z: a file too small to test the password on (${tiny.join(' / ')})`);
+      const rounds = await open('aes-rounds.7z', 0, hard.password);
+      check(rounds === 'undefined: this 7z asks for 2^30 rounds of hashing to make its key: 2^24 is the most 7-Zip allows', `un7z: a key that would take too long (${rounds})`);
+      const two = [await open('aes-damaged.7z', 0, hard.password), await open('aes-damaged.7z', 1, hard.password)];
+      check(two[0] === 'undefined: 7z CRC check failed for bad.txt: the data is corrupt' && two[1] === new TextDecoder().decode(await bytes(await fx2('src/hello.txt'))),
+        `un7z: a damaged file doesn't make the password look wrong (${two[0]})`);
     }
     const empty = await read7z(await fx2('empty.7z'));
     const notSz = await err(async () => read7z(await fx2('src/random.bin')));
@@ -3691,6 +3716,28 @@ async function run() {
         await api.addFiles([{ path: p.name, file: p }]);
         for (let i = 0; i < 50 && !root.textContent.includes('PPMd'); i++) await sleep(100);
         check(root.textContent.includes("PPMd method isn't supported yet: the files can be listed"), 'un7z op: says what it can\'t extract');
+        const hard = manifest.sevenzips.find((x) => x.file === 'aes-list.7z');
+        if (hard) {
+          const field = root.querySelector('input[type=password]'), pwRow = field.closest('p');
+          const until = async (fn) => { for (let i = 0; i < 50 && !fn(); i++) await sleep(100); return fn(); };
+          const type = (s) => { field.value = s; field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); };
+          const n = Object.keys(hard.files).length;
+          await api.addFiles([{ path: 'l.7z', file: new File([await fx2('aes-list.7z')], 'l.7z') }]);
+          check(await until(() => root.textContent.includes('l.7z: the list of files is encrypted: it needs the password')) && !pwRow.hidden, 'un7z op: an encrypted list asks for the password');
+          type('nope');
+          check(await until(() => root.textContent.includes('wrong password')) && !pwRow.hidden, 'un7z op: a wrong one');
+          type(hard.password);
+          check(await until(() => root.querySelectorAll('tbody tr').length === n) && root.textContent.includes(`${n - 1} encrypted, the list of files too`) && !pwRow.hidden,
+            `un7z op: Enter opens it again (${root.querySelector('.status')?.textContent ?? ''})`);
+          field.value = '';
+          await api.addFiles([{ path: 'h.7z', file: new File([await fx2('aes-hand.7z')], 'h.7z') }]);
+          await until(() => root.querySelectorAll('tbody tr').length === n);
+          btnIn(root, 'view').click();
+          check(await until(() => root.textContent.includes('hello.txt is encrypted: it needs the password')), 'un7z op: view asks for the password');
+          type(hard.password);
+          check(await until(() => root.querySelector('.viewer pre')?.textContent), 'un7z op: Enter shows the file');
+          check(!JSON.stringify(api.getOptions()).includes('password'), "un7z op: the password isn't one of the options (they go in the URL)");
+        }
       }
       if (op.id === 'unzlib') {
         const g = manifest.zlibs.find((x) => x.git && !x.file.startsWith('git-real'));

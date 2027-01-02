@@ -40,7 +40,7 @@ public/
     lha.js                        readLha, openLhaEntry, lhaData, isLha (.lzh / .lha, decode only)
     rar.js                        readRar, openRarEntry, rarWalk, rarData, rarVersion (.rar 4 and 5, decode only)
     unrar.js                      Unrar: RAR's decompression (2.9 and 5), for rar.js
-    rarcrypt.js                   keys and AES-CBC decryption for encrypted RAR archives
+    rarcrypt.js                   keys and AES-CBC decryption for encrypted RAR archives (the decryption for .7z too)
     ppmd.js                       Ppmd: PPMd variant H with RAR's range coder, decode only
     blake2sp.js                   blake2sp (RAR 5's other checksum)
     lzo.js                        lzo1xDecode (one LZO1X block, for squashfs and lzop)
@@ -50,6 +50,7 @@ public/
     pbzx.js                       unpbzx (the xz chunks around the cpio in a macOS .pkg or .xip, decode only)
     bzip2.js                      bunzip2, bunzip2Chunks, bunzip2Name, isBzip2 (.bz2, decode only)
     7z.js                         read7z, open7zEntry, sevenZipWalk, is7z (.7z, decode only)
+    7zcrypt.js                    the key for an encrypted .7z (the decryption is in rarcrypt.js)
     filters.js                    deltaFilter, x86Filter (decode filters shared by xz and 7z)
     brotli.js                     brotli, unbrotli, canBrotli, canUnbrotli (the browser's native codec)
     zlib.js                       zlib, unzlib, zlibInfo, isZlib, adler32, gitObject (native, with lib/inflate.js when that fails)

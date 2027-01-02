@@ -2557,6 +2557,34 @@ def hand7z(folders: list, empties=(), header_crc_ok=True) -> bytes:
     return b"7z\xbc\xaf\x27\x1c\x00\x04" + zlib.crc32(tail).to_bytes(4, "little") + tail + packs + bytes(h)
 
 
+def key7z(password: str, salt: bytes, rounds: int) -> bytes:
+    """The AES key for a .7z. rounds 63: no hashing, the salt and the password as they are."""
+    pw = password.encode("utf-16-le")
+    if rounds == 63:
+        return (salt + pw)[:32].ljust(32, b"\0")
+    return hashlib.sha256(b"".join(salt + pw + i.to_bytes(8, "little") for i in range(1 << rounds))).digest()
+
+
+def lock7z(data: bytes, password: str, salt=b"", iv=b"", rounds=10) -> tuple:
+    """(the AES coder for hand7z, the encrypted data)"""
+    props = bytes([rounds | (0x80 if salt else 0) | (0x40 if iv else 0)])
+    if salt or iv:
+        props += bytes([(max(len(salt) - 1, 0) << 4) | max(len(iv) - 1, 0)]) + salt + iv
+    return (b"\x06\xf1\x07\x01", props), aes_cbc(key7z(password, salt, rounds), iv.ljust(16, b"\0"), data)
+
+
+def lock7z_list(data: bytes, password: str, crc=True) -> bytes:
+    """A hand7z archive with its header encrypted too (7z -mhe), with or without a CRC of it."""
+    at = 32 + int.from_bytes(data[12:20], "little")
+    packs, head = data[32:at], data[at:]
+    (cid, props), sealed = lock7z(head, password, iv=b"headers!")
+    h = b"\x17\x06" + n7(len(packs)) + n7(1) + b"\x09" + n7(len(sealed)) + b"\x00\x07\x0b\x01\x00\x01"
+    h += bytes([len(cid) | 0x20]) + cid + n7(len(props)) + props + b"\x0c" + n7(len(head))
+    h += (b"\x0a\x01" + zlib.crc32(head).to_bytes(4, "little") if crc else b"") + b"\x00\x00"
+    tail = (len(packs) + len(sealed)).to_bytes(8, "little") + len(h).to_bytes(8, "little") + zlib.crc32(h).to_bytes(4, "little")
+    return data[:8] + zlib.crc32(tail).to_bytes(4, "little") + tail + packs + sealed + h
+
+
 def libarchive_7z(path: Path, items: list, compression: str) -> bool:
     """Write a .7z with libarchive (through ctypes; it's often installed without bsdtar). items: [(name, bytes |
     None for a folder | ('link', target))]. False if libarchive isn't there."""
@@ -2618,7 +2646,7 @@ def find_7z():
 def make_7z_fixtures(work: Path, src: Path) -> list:
     """.7z files from libarchive, from hand7z (coder chains), and from the 7-Zip command line if installed.
     Each entry: { file, files: { name: fixture with its content }, links: { name: target }, dirs: [names],
-    problem (start of the message for an unsupported method, or null) }."""
+    problem (start of the message for an unsupported method, or null), password, locked (the list needs it too) }."""
     out = []
     names = list(SOURCES)
     files = {n: f"src/{n}" for n in names}
@@ -2658,14 +2686,42 @@ def make_7z_fixtures(work: Path, src: Path) -> list:
     (work / "badheader.7z").write_bytes(hand7z(plain, header_crc_ok=False))
     (work / "cut.7z").write_bytes(good[:-10])
     (work / "aes.7z").write_bytes(hand7z([dict(plain[0], coders=[(b"\x06\xf1\x07\x01", b"\x00")])]))
+    # A match that runs past the size the header gives (this once never ended).
+    runs = lzma.compress(b"a" * 1000, format=lzma.FORMAT_RAW, filters=[lz1])
+    (work / "overrun.7z").write_bytes(hand7z([{"coders": [(b"\x03\x01\x01", lzma_props)], "sizes": [500], "pack": runs, "files": [("a", b"a" * 500)]}]))
+    if shutil.which("openssl"):
+        # Encrypted, by hand: a salt and an IV, two files in a folder; no hashing of the password, stored; zstd; and one file left open.
+        pw = "s\u00e9cret \u2713"
+        aes, sealed = lock7z(two, pw, salt=b"saltsalt", iv=b"12345678")
+        locked = [{"coders": [folders[2]["coders"][0], aes], "sizes": [len(hello) + len(nested), len(two)], "pack": sealed, "files": folders[2]["files"]}]
+        aes, sealed = lock7z(code, pw, iv=b"0123456789abcdef", rounds=63)
+        locked.append({"coders": [(b"\x00", b""), aes], "sizes": [len(code), len(code)], "pack": sealed, "files": [("bin/code.bin", code)]})
+        if shutil.which("zstd"):
+            z = subprocess.run(["zstd", "-qc"], input=samples, capture_output=True, check=True).stdout
+            aes, sealed = lock7z(z, pw)
+            locked.append({"coders": [(b"\x04\xf7\x11\x01", b""), aes], "sizes": [len(samples), len(z)], "pack": sealed, "files": [("samples.bin", samples)]})
+        listed = {"hello.txt": "src/hello.txt", "dir/sub/nested.csv": "src/dir/sub/nested.csv", "bin/code.bin": "code.bin", "open.txt": "src/hello.txt"}
+        if shutil.which("zstd"):
+            listed["samples.bin"] = "samples.bin"
+        mixed = hand7z([*locked, dict(plain[0], files=[("open.txt", hello)])])
+        for name, data, lock in (("aes-hand.7z", mixed, False), ("aes-list.7z", lock7z_list(mixed, pw), True), ("aes-list-nocrc.7z", lock7z_list(mixed, pw, crc=False), True)):
+            (work / name).write_bytes(data)
+            out.append({"file": name, "files": listed, "links": {}, "dirs": [], "problem": None, "password": pw, "locked": lock, "open": 1})
+        # Too small to test a password on; one damaged file of two; too many rounds.
+        aes, sealed = lock7z(b"hi", pw)
+        (work / "aes-tiny.7z").write_bytes(hand7z([{"coders": [aes], "sizes": [2], "pack": sealed, "files": [("hi.txt", b"hi")]}]))
+        aes, sealed = lock7z(hello, pw)
+        one = {"coders": [aes], "sizes": [len(hello)], "pack": sealed, "files": [("bad.txt", hello)]}
+        (work / "aes-damaged.7z").write_bytes(hand7z([dict(one, pack=bytes([sealed[0] ^ 1]) + sealed[1:]), dict(one, files=[("good.txt", hello)])]))
+        (work / "aes-rounds.7z").write_bytes(hand7z([dict(one, coders=[(aes[0], bytes([30]))])]))
     (work / "ppmd.7z").write_bytes(hand7z([dict(plain[0], coders=[(b"\x03\x04\x01", b"\x06\x00\x00\x10\x00")])]))
     (work / "empty.7z").write_bytes(b"7z\xbc\xaf\x27\x1c\x00\x04" + zlib.crc32(bytes(20)).to_bytes(4, "little") + bytes(20))
     # The 7-Zip command line (CI installs p7zip-full): its defaults and the methods and filters people use.
     tool = find_7z()
     if tool:
-        def sz(name, *args, problem=None, password=False):
+        def sz(name, *args, problem=None, password=None, locked=False):
             subprocess.run([tool, "a", "-t7z", "-bd", "-y", *args, str(work / name), "."], cwd=src, check=True, capture_output=True)
-            out.append({"file": name, "files": files, "links": {}, "dirs": ["dir", "dir/sub"], "problem": problem})
+            out.append({"file": name, "files": files, "links": {}, "dirs": ["dir", "dir/sub"], "problem": problem, "password": password, "locked": locked})
         sz("cli.7z")  # LZMA2, solid, compressed header
         sz("cli-mx9.7z", "-mx=9")
         sz("cli-nonsolid.7z", "-ms=off", "-mhc=off")  # a folder per file, plain header
@@ -2677,9 +2733,9 @@ def make_7z_fixtures(work: Path, src: Path) -> list:
         sz("cli-bzip2.7z", "-m0=BZip2")
         sz("cli-deflate64.7z", "-m0=Deflate64")
         sz("cli-ppmd.7z", "-m0=PPMd", problem="the 7z PPMd method")
-        sz("cli-aes.7z", "-psecret", problem="this 7z is encrypted")
-        subprocess.run([tool, "a", "-t7z", "-bd", "-y", "-psecret", "-mhe=on", str(work / "cli-aes-names.7z"), "."],
-                       cwd=src, check=True, capture_output=True)
+        sz("cli-aes.7z", "-psecret", password="secret")
+        sz("cli-aes-copy.7z", "-psecret", "-m0=Copy", "-ms=off", password="secret")
+        sz("cli-aes-names.7z", "-psecret", "-mhe=on", password="secret", locked=True)
     return out
 
 

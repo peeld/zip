@@ -2,7 +2,8 @@
 
 ## Next up
 Every compression in `.exr` but HTJ2K is read now: see [../done/2027-01-01-exr-dwa.md](../done/2027-01-01-exr-dwa.md).
-1. **Passwords in `un7z`**: `lib/rarcrypt.js` has the AES-CBC it needs, and the panel can ask before the list. See [new-ops.md](new-ops.md), "Follow-ups".
+`un7z` opens encrypted archives: see [../done/2027-01-01-un7z-passwords.md](../done/2027-01-01-un7z-passwords.md).
+1. **BCJ2 in `un7z`**: 7-Zip picks it for some .exe and .dll files, and those are only listed now. See [new-ops.md](new-ops.md), "Follow-ups".
 
 HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, `audio` and the archive commands up to `unrar` are done: see [../done/](../done/).
 

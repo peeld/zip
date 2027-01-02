@@ -506,7 +506,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   byte, cut off, block CRC, stream CRC, junk after the end, the randomised
   bit.
 
-## 7z (`lib/7z.js`, `lib/filters.js`)
+## 7z (`lib/7z.js`, `lib/7zcrypt.js`, `lib/filters.js`)
 - Our own reader, from 7-Zip's `7zFormat.txt`, on `lib/lzma.js`. The
   32-byte start header gives the place of the header at the end; listing
   reads only that. The header is usually itself compressed (an "encoded
@@ -520,8 +520,20 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   `deflate-raw`), Deflate64 (`inflateChunks`), BZip2 (`bunzip2Chunks`), Copy, zstd (the 7-Zip-zstd fork), behind the x86 BCJ
   and Delta filters, which moved from `lib/xz.js` to `lib/filters.js`.
 - **Refused by name** (the archive still lists; the status line says which
-  method): AES ("encrypted (it needs a password)"; encrypted names fail at
-  listing), BCJ2, PPMd, the non-x86 BCJ filters.
+  method): BCJ2, PPMd, the non-x86 BCJ filters.
+- **Encryption** is one more coder, AES-256-CBC, next to the packed data. Its
+  properties hold the number of rounds, a salt (7-Zip writes none) and an IV.
+  - The key (`lib/7zcrypt.js`) is one SHA-256 over the salt, the UTF-16 password
+    and a counter, 2^19 times over: about 0.1 s. Over 2^24 is refused, as 7-Zip
+    does; 63 means no hashing. Keys are kept for each salt and password.
+  - `decrypted` in `lib/rarcrypt.js` does the rest, in the folder's worker. The
+    data is filled up to 16 bytes, so the coder's output is cut at its stored size.
+  - **Nothing says if a password is right.** So `prove` decodes a small file (in the
+    first 4 MB of its folder) and checks its CRC before anything is shown or written. It tries
+    up to three folders, so one damaged file doesn't make the right password look wrong. With
+    no file to try, an error later says "wrong password, or the archive is corrupt".
+  - With `-mhe` the header is encrypted too: `read7z` throws an error with
+    `password` set, and the panel asks before the list. Opening it is the proof.
 - **Entries:** names are UTF-16; `\` becomes `/` (Windows-made archives).
   Empty-stream entries are folders unless marked as empty files; anti items
   (deletion markers) are left out. A symlink (p7zip / libarchive store the
@@ -536,6 +548,10 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   coders, and an empty archive. With the 7-Zip command line installed (CI:
   p7zip-full) also its defaults, -mx=9, non-solid with a plain header,
   LZMA, BCJ, Delta, Deflate, Copy, BZip2, PPMd and AES (data, and names with -mhe).
+  By hand (`lock7z`, with `openssl`): a salt and an IV, no hashing, zstd, an encrypted
+  list with and without a CRC, a file too small to test the password on, a damaged one.
+- `lzmaRaw` stops with an error when a match runs past the stated size. Until
+  2027-01-01 it looped for ever on such a (damaged) file.
 
 ## base64 (`lib/base64.js`)
 - Encoder: standard alphabet, 76-column lines plus a final newline, byte for

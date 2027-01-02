@@ -100,12 +100,7 @@ and add their content type to the registry `sniff` list (see
 - [ ] unzstd: speed (~35 MB/s in Firefox). Most time is the sequence loop;
   the literal / match copies are byte loops below 16 / 32 bytes. It runs in
   a Web Worker now.
-- [ ] un7z: AES (`-p`): AES-256-CBC with a SHA-256 key from the password
-  (2^19 rounds; `crypto.subtle` has both). The password field is there now:
-  set the reader's `encrypted` and `archiveOp` shows it and passes
-  `{ password }` to open / peek (as unzip does). Encrypted names (`-mhe`) need it
-  before the listing: throw an error with `password` from `open`, as `unrar` does.
-  AES-CBC decryption is in `lib/rarcrypt.js` (`aesCbc`).
+- [x] un7z: passwords ([../done/2027-01-01-un7z-passwords.md](../done/2027-01-01-un7z-passwords.md)).
 - [ ] un7z: BCJ2 (7-Zip's default for .exe / .dll with -mx>=5; four input
   streams, so the folder graph needs more than a chain), the ARM64 / ARM /
   PPC / SPARC / IA-64 / RISC-V filters (shared with the unxz item), PPMd
