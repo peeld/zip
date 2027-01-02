@@ -1,10 +1,11 @@
 # Video
 
-What the app could do with video files, in order. Step 1 is done; step 2 is next.
+What the app could do with video files, in order. Steps 1 and 2 are done; step 3 is next.
 
 ## Now
-- `file` names the container (MP4, QuickTime, 3GPP, WebM, Matroska, AVI, Ogg Theora), from the first 4 KB.
-  It doesn't say the codec, size or length.
+- `file` names the container (MP4, QuickTime, 3GPP, WebM, Matroska, AVI, Ogg Theora), by content.
+  For those but AVI and Ogg, the codec, size and length too.
+- `video` plays one and sums it up.
 - `audio` takes .mp4, .m4v and .mov: it plays and converts their sound, and says "the video is left out".
 - `zip` stores videos without deflating them again.
 - The viewer plays a video, and gives its size and length.
@@ -23,18 +24,9 @@ What the app could do with video files, in order. Step 1 is done; step 2 is next
 See [../done/2027-01-01-video-preview.md](../done/2027-01-01-video-preview.md). Left over:
 - [ ] A stored video in a zip (ours stores them) could be played from a slice of the zip, with no 64 MB limit.
 
-### 2. `video`: a summary
-```
-> video
-MP4, H.264, 1920 × 1080, 29.97 fps, 1 min 12 s, 8.1 Mb/s
-Sound: AAC, stereo, 48000 Hz
-```
-- [ ] `lib/video.js`, `videoInfo(file)`: headers only, no DOM. Container, codec, size, rotation, frame rate
-  (or "varies"), length, bitrate, and each sound and subtitle track.
-- [ ] MP4 / MOV first. Move the box walker out of `lib/audio.js` into a file both use (`lib/cr3.js` has its own; see if it fits too).
-  Cases to handle: `moov` at the end, 64-bit sizes, a fragmented file (`moof`), no `moov` (cut short: say so).
-- [ ] Then WebM / MKV: a small EBML reader. It also gives `audio` the .webm and .mka it can't read now.
-- [ ] `file` uses it for the codec and size, when the index is within reach.
+### 2. `video`, a summary: done
+See [../done/2027-01-01-video.md](../done/2027-01-01-video.md). Left over:
+- [ ] `audio` could read the sound of a .webm or .mka: `lib/mkv.js` has the headers.
 - [ ] AVI: summary only, if at all. Browsers don't play it.
 
 ### 3. Stills
@@ -69,7 +61,6 @@ Resize, a smaller file, MP4 to WebM, GIF to MP4. WebCodecs (`VideoDecoder` / `Vi
 ## Questions
 - One `video` command with options, or `video` for the summary and `still` / `trim` for the rest? Suggested: one, with
   aliases, as `audio` has `tomp3`.
-- Should `video` be offered for a dropped .mp4, where `audio` is now? Suggested: both, `video` first.
 
 ## Not planned
 An editor (timeline, titles, filters), HEVC or AV1 decoders of our own, DRM-protected files, streaming playlists (.m3u8).

@@ -7,6 +7,7 @@ import { describeFile } from '../public/lib/fileinfo.js';
 import { OPS, GROUPS } from '../public/ops/registry.js';
 import { gzip, gunzip, parseHeader, gunzipName, isGzip } from '../public/lib/gzip.js';
 import { base64Encode, base64Decode, parseDataUrl, unbase64Name } from '../public/lib/base64.js';
+import { videoInfo, videoText, trackTexts } from '../public/lib/video.js';
 import { sniffType, extForMime, sniffFile, decodedName } from '../public/lib/magic.js';
 import { uuEncode, readUu, openUuEntry } from '../public/lib/uu.js';
 import { hexEncode, hexDecode, hexFormat } from '../public/lib/hex.js';
@@ -2778,7 +2779,41 @@ async function run() {
   if (wants('video')) {
     const clip = async (n) => (await fetch(`/test/video/${n}`)).blob();
     const head = async (b) => new Uint8Array(await b.slice(0, 1000).arrayBuffer());
-    for (const [n, ext, text] of [['vp9.webm', 'webm', 'WebM video'], ['vp9.mkv', 'mkv', 'Matroska video (.mkv)'], ['h264.mp4', 'mp4', 'MP4 video (isom)'], ['turned.mov', 'mov', 'QuickTime video']]) {
+    // Each of these agrees with ffprobe.
+    for (const [n, text] of [
+      ['h264.mp4', 'MP4, H.264, 160 × 120, 10 fps, 1.00 s, 62 kb/s | Sound: AAC, mono, 48000 Hz, 25 kb/s'],
+      ['fragmented.mp4', 'MP4, H.264, 160 × 120, 10 fps, 1.20 s, 53 kb/s | Sound: AAC, mono, 48000 Hz, 21 kb/s'],
+      ['hdr.mp4', 'MP4, HEVC, 10-bit, HDR, 160 × 120, 10 fps, 1.00 s, 39 kb/s'],
+      ['uneven.mp4', 'MP4, VP9, 160 × 120 (shown as 213 × 120), about 7 fps (it varies), 1.00 s, 49 kb/s'],
+      ['mpeg4.mp4', 'MP4, MPEG-4 Part 2, 160 × 120, 10 fps, 1.00 s, 70 kb/s | Sound: Opus, mono, 48000 Hz, 30 kb/s'],
+      ['turned.mov', 'QuickTime, H.264, 120 × 160, 10 fps, 1.00 s, 62 kb/s | Sound: AAC, mono, 48000 Hz, 25 kb/s'],
+      ['vp9.webm', 'WebM, VP9, 160 × 120, 10 fps, 1.01 s, 80 kb/s | Sound: Opus, mono, 48000 Hz'],
+      ['tracks.mkv', 'Matroska, VP9, 160 × 120, 10 fps, 1.03 s, 121 kb/s | Sound: Opus, mono, 48000 Hz, English | Sound: Opus, stereo, 48000 Hz, French, “Commentary” | Subtitles: SRT, German'],
+    ]) {
+      const info = await videoInfo(await clip(n));
+      const got = [videoText(info), ...trackTexts(info)].join(' | ');
+      check(got === text && !info.notes.length, `videoInfo: ${n}: ${got} ${info.notes}`);
+    }
+    const why = async (blob) => { try { return (await videoInfo(blob)).notes.join(); } catch (e) { return e.message; } };
+    const whole = await clip('h264.mp4'), frag = await clip('fragmented.mp4'), web = await clip('vp9.webm');
+    const cuts = [await why(whole.slice(0, 5000)), await why(frag.slice(0, 5000)), await why(web.slice(0, 5000)), await why(new Blob(['hello, not a video']))];
+    check(cuts.join(' | ') === 'an MP4 with no index (moov): it was cut short, or never finished | cut short: the end is missing | cut short: the end is missing'
+      + ' | not a video this can read: it takes MP4, QuickTime, WebM and Matroska', `videoInfo: cut-off files (${cuts.join(' | ')})`);
+    {
+      // Damaged bytes anywhere give a plain message or some answer, and never hang.
+      const odd = [];
+      for (const n of ['h264.mp4', 'fragmented.mp4', 'hdr.mp4', 'tracks.mkv']) {
+        const good = new Uint8Array(await (await clip(n)).arrayBuffer());
+        for (let i = 0; i < 150; i++) {
+          const bad = good.slice();
+          for (let k = 0; k < 8; k++) bad[(i * 7919 + k * 104729) % bad.length] = (i * 31 + k * 97) & 255;
+          const said = await why(new Blob([bad]));
+          if (/undefined|null|not a function|bounds|NaN|Invalid|out of/i.test(said)) odd.push(`${n} ${i}: ${said}`);
+        }
+      }
+      check(!odd.length, `videoInfo: 600 damaged files (${odd.slice(0, 3).join(' | ')})`);
+    }
+    for (const [n, ext, text] of [['vp9.webm', 'webm', 'WebM video, VP9, 160 × 120, 10 fps'], ['vp9.mkv', 'mkv', 'Matroska video (.mkv), VP9'], ['h264.mp4', 'mp4', 'MP4 video (isom), H.264, 160 × 120'], ['turned.mov', 'mov', 'QuickTime video, H.264, 120 × 160']]) {
       const file = new File([await clip(n)], 'x');
       const d = await describeFile(file);
       check(sniffType(await head(file))?.ext === ext && d.text.startsWith(text), `video: ${n} is known by its content (${sniffType(await head(file))?.ext}, ${d.text})`);
@@ -2791,21 +2826,21 @@ async function run() {
     const p = v.sound;
     const note = () => v.el.querySelector('.row').textContent;
     await show('vp9.webm', await clip('vp9.webm'));
-    check(!p.el.hidden && !p.video.hidden && p.audio.hidden && p.video.paused && p.video.src.startsWith('blob:') && note().includes('WebM, 160 × 120, 1.0'),
+    check(!p.el.hidden && !p.video.hidden && p.audio.hidden && p.video.paused && p.video.src.startsWith('blob:') && note().includes('WebM, VP9, 160 × 120, 10 fps, 1.0'),
       `viewer: a WebM plays, when asked (${note()}, ${p.message})`);
     check(v.mode === 'hex' && v.content.startsWith('00000000  1a 45 df a3'), 'viewer: a video\'s bytes are under it');
     const first = p.video.src;
     await show('silent.mp4', await clip('silent.mp4'));
-    check(!p.video.hidden && p.video.src !== first && note().includes('MP4, 160 × 120, 1.0') && !p.message, `viewer: an MP4 with no sound (${note()})`);
+    check(!p.video.hidden && p.video.src !== first && note().includes('MP4, VP9, 160 × 120') && !p.message, `viewer: an MP4 with no sound (${note()})`);
     await show('vp9.mkv', await clip('vp9.mkv'));
     check(note().includes('Matroska') && (p.video.videoWidth === 160 || p.message.startsWith("can't play it")), `viewer: a Matroska file plays, or says it can't (${note()}, ${p.message})`);
     await show('mpeg4.mp4', await clip('mpeg4.mp4'));
-    check(p.video.hidden && !p.audio.hidden && p.message.startsWith('only sound') && !note().includes('×'), `viewer: a picture with no decoder leaves the sound, and says so (${note()}, ${p.message})`);
+    check(p.video.hidden && !p.audio.hidden && p.message === 'only sound: this browser has no decoder for the picture (MPEG-4 Part 2)' && note().includes('MPEG-4 Part 2, 160 × 120'), `viewer: a picture with no decoder leaves the sound, and says so (${note()}, ${p.message})`);
     await show('h264.mp4', await clip('h264.mp4'));
     if (p.video.videoWidth) {
-      check(note().includes('MP4, 160 × 120'), `viewer: H.264 (${note()})`);
+      check(note().includes('MP4, H.264, 160 × 120'), `viewer: H.264 (${note()})`);
       await show('turned.mov', await clip('turned.mov'));
-      check(note().includes('QuickTime, 120 × 160'), `viewer: a turned .mov (${note()})`);
+      check(note().includes('QuickTime, H.264, 120 × 160') && p.video.videoWidth === 120, `viewer: a turned .mov (${note()})`);
     } else skip('video: this system has no H.264 decoder');
     await show('cut.webm', (await clip('vp9.webm')).slice(0, 60));
     check(p.video.hidden && p.message.startsWith("can't play it") && !note().includes('×'), `viewer: a broken video says so (${p.message})`);
@@ -2829,6 +2864,13 @@ async function run() {
     await v.show('x.heic', heic, heic.length, { blob: new Blob([heic]) });
     check(p.el.hidden, 'viewer: a HEIC gets no player');
     v.el.remove();
+
+    const file = (name) => ({ path: name, file: new File(['x'], name) });
+    const opens = (name, type) => openerFor(OPS, [file(name)], [type])?.id;
+    check(opens('a.mp4', 'mp4') === 'video' && opens('x', 'webm') === 'video' && opens('old.mov', null) === 'video' && opens('a.m4a', 'm4a') === 'audio'
+      && opens('a.m4a', 'mp4') === 'audio' && opens('a.mp3', 'mp3') === 'audio', 'open: a video goes to video, an .m4a to audio, whatever it says it is');
+    const offered = opsFor(OPS, [file('a.mp4')], ['mp4']).map((o) => o.id);
+    check(offered.includes('audio') && offered.indexOf('video') === offered.indexOf('audio') - 1, `opsFor: an .mp4 has video, then audio (${offered})`);
   }
 
   if (wants('viewer') && manifest.images) {
@@ -3207,6 +3249,19 @@ async function run() {
         await api.addFiles([{ path: 'a.txt', file: new File(['plain text\n'], 'a.txt') }]);
         check(root.textContent.includes('a.txt: ASCII text') && root.textContent.includes('No command here opens it'),
           'open op: a file no command reads is described');
+      }
+      if (op.id === 'video') {
+        const give = async (n) => api.addFiles([{ path: n, file: new File([await fx2(`../test/video/${n}`)], n) }]);
+        document.body.append(root);
+        await give('tracks.mkv');
+        const shown = root.querySelector('video');
+        check(root.textContent.includes('tracks.mkv: Matroska, VP9, 160 × 120') && root.textContent.includes('Subtitles: SRT, German') && shown.paused,
+          `video op: says what a file is (${root.textContent})`);
+        await give('silent.mp4');
+        check(root.textContent.includes('No sound.') && !root.textContent.includes('German') && !shown.hidden && shown.videoWidth === 160, `video op: plays the next one (${root.textContent})`);
+        await api.addFiles([{ path: 'x.mp4', file: new File(['not a video'], 'x.mp4') }]);
+        check(root.querySelector('.error')?.textContent.includes('not a video this can read') && !shown.hasAttribute('src'), 'video op: a file it can\'t read');
+        root.remove();
       }
       if (op.id === 'gunzip') {
         const file = new File([await fx2('named.txt.gz')], 'named.txt.gz');

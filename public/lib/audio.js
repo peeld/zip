@@ -10,13 +10,14 @@
 // decode (MP3, AAC, Ogg, …): see core/decode-audio.js.
 // Nothing but headers is read, so a file of any size is quick.
 
+import { boxes, inside, readMoov, view, SOUND_CODECS } from './boxes.js';
+
 const ascii = (b, p, n) => String.fromCharCode(...b.subarray(p, p + n));
-const view = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength);
 const read = async (file, at, n) => new Uint8Array(await file.slice(at, at + n).arrayBuffer());
 const syncsafe = (b, p) => (b[p] << 21) | (b[p + 1] << 14) | (b[p + 2] << 7) | b[p + 3];
 
 const HEAD = 64 << 10;
-const MAX_META = 32 << 20; // tags with pictures in them, an MP4's moov
+const MAX_META = 32 << 20; // tags with pictures in them
 
 /** The text tags kept from one format to the next: [our name, Vorbis comment, ID3v2, WAVE INFO, MP4]. */
 export const TAGS = [
@@ -445,36 +446,9 @@ function id3(b, info) {
 
 // ---------------------------------------------------------------- MP4 / M4A
 
-function* boxes(b, p = 0, end = b.length) {
-  while (p + 8 <= end) {
-    let size = view(b).getUint32(p), head = 8;
-    if (size === 1 && p + 16 <= end) { size = Number(view(b).getBigUint64(p + 8)); head = 16; }
-    if (size === 0) size = end - p;
-    if (size < head || p + size > end) return;
-    yield { type: ascii(b, p + 4, 4), at: p + head, end: p + size };
-    p += size;
-  }
-}
-const inside = (b, box, ...path) => path.reduce((x, type) => x && [...boxes(b, x.at + (x.type === 'meta' ? 4 : 0), x.end)].find((y) => y.type === type), box);
-
 async function mp4(file, info) {
   Object.assign(info, { format: 'm4a', label: 'MP4 / M4A' });
-  let moov = null;
-  for (let at = 0; at + 8 <= file.size;) {
-    const h = await read(file, at, 16);
-    let size = view(h).getUint32(0);
-    if (size === 1 && h.length === 16) size = Number(view(h).getBigUint64(8));
-    if (size === 0) size = file.size - at;
-    if (size < 8) break;
-    if (ascii(h, 4, 4) === 'moov') {
-      if (size > MAX_META) throw new Error('an MP4 whose index is too big to read');
-      moov = await read(file, at, size);
-      break;
-    }
-    at += size;
-  }
-  if (!moov) throw new Error('an MP4 with no index (moov): it was cut short, or never finished');
-  const [root] = boxes(moov);
+  const { b: moov, root } = await readMoov(file);
   const tracks = [...boxes(moov, root.at, root.end)].filter((x) => x.type === 'trak').map((t) => {
     const hdlr = inside(moov, t, 'mdia', 'hdlr');
     return { t, kind: hdlr && ascii(moov, hdlr.at + 8, 4) };
@@ -488,7 +462,7 @@ async function mp4(file, info) {
   const stsd = inside(moov, t, 'mdia', 'minf', 'stbl', 'stsd');
   const [entry] = stsd ? boxes(moov, stsd.at + 8, stsd.end) : [];
   if (!entry) throw new Error('a damaged MP4: its sound track has no description');
-  info.codec = { mp4a: 'AAC', alac: 'ALAC', Opus: 'Opus', fLaC: 'FLAC', 'ac-3': 'AC-3', 'ec-3': 'E-AC-3', '.mp3': 'MP3' }[entry.type] || entry.type.trim();
+  info.codec = SOUND_CODECS[entry.type] || entry.type.trim();
   info.lossless = info.codec === 'ALAC' || info.codec === 'FLAC';
   info.channels = v.getUint16(entry.at + 16);
   info.rate = v.getUint32(entry.at + 24) >>> 16;
@@ -497,7 +471,7 @@ async function mp4(file, info) {
   if (mdhd) {
     const wide = moov[mdhd.at] === 1;
     const scale = v.getUint32(mdhd.at + (wide ? 20 : 12));
-    if (scale) info.seconds = (wide ? Number(v.getBigUint64(mdhd.at + 24)) : v.getUint32(mdhd.at + 16)) / scale;
+    if (scale) info.seconds = (wide ? Number(v.getBigUint64(mdhd.at + 24)) : v.getUint32(mdhd.at + 16)) / scale || null; // 0 in a fragmented file
     info.rate ||= scale; // over 65535 Hz it doesn't fit in the description
   }
   const stsz = inside(moov, t, 'mdia', 'minf', 'stbl', 'stsz');

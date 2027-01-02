@@ -59,7 +59,7 @@ const PICTURE = [
 
 // `group` is the heading the op is listed under in `help` (GROUPS gives the
 // heading order); `help <group>` lists just that group.
-export const GROUPS = { general: 'any file', archive: 'archives', compress: 'compression', encode: 'encoding', image: 'images', audio: 'sound', check: 'checksums' };
+export const GROUPS = { general: 'any file', archive: 'archives', compress: 'compression', encode: 'encoding', image: 'images', audio: 'sound and video', check: 'checksums' };
 
 export const OPS = [
   { id: 'unzip', group: 'archive', title: 'Open a zip', description: 'View the files in a zip archive and extract them.',
@@ -237,10 +237,13 @@ export const OPS = [
       { name: 'quality', short: 'q', type: 'int', min: 1, max: 100, placeholder: 'lossless', remember: false, help: "make a smaller file: images as JPEGs of this quality, where that's smaller (transparent ones stay lossless)" },
     ],
     aliases: { img2pdf: '', topdf: '' } },
+  // Before audio, which takes an .mp4 too: `open` runs the first. `except`: an .m4a that only says it's an MP4.
+  { id: 'video', group: 'audio', title: 'Play and inspect video', description: 'Play a video file (MP4, QuickTime, WebM, Matroska) and see its codec, size, frame rate and length, and its sound and subtitle tracks.',
+    input: { accept: '.mp4,.m4v,.mov,.qt,.3gp,.3g2,.webm,.mkv,video/*', except: '.m4a,.m4b', sniff: ['mp4', 'mov', 'webm', 'mkv'] } },
   // Like convert, takes sound only while it's the running command: a dropped song still goes to zip.
   { id: 'audio', group: 'audio', title: 'Play, inspect and convert sound', description: 'Play a sound file, see what each channel holds, and write it as WAV, FLAC, MP3 or AIFF: merged to mono, split into channels, or without the empty ones.',
     input: { accept: '.wav,.wave,.bwf,.rf64,.aif,.aiff,.aifc,.au,.snd,.flac,.mp3,.mp2,.aac,.m4a,.m4b,.mp4,.m4v,.mov,.ogg,.oga,.opus,audio/*',
-      sniff: ['wav', 'aiff', 'au', 'flac', 'mp3', 'ogg', 'mp4', 'mov'] },
+      sniff: ['wav', 'aiff', 'au', 'flac', 'mp3', 'ogg', 'm4a', 'mp4', 'mov'] },
     options: [
       { name: 'to', positional: true, type: 'choice', default: 'wav', help: 'the format to write', values: [['wav', 'WAV'], ['flac', 'FLAC'], ['mp3', 'MP3'], ['aiff', 'AIFF']], aliases: { aif: 'aiff', wave: 'wav' } },
       { name: 'channels', short: 'c', type: 'choice', default: 'keep', remember: false, help: 'keep: as they are; mono: merged into one; split: a mono file for each',

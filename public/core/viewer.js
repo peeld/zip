@@ -14,7 +14,7 @@ import { player } from './player.js';
 export const PREVIEW_BYTES = 64 << 20;
 export const PREVIEW_SVG_BYTES = 8 << 20; // SVG is rasterised on the page: a heavy one can stall the tab
 export const PREVIEW_PIXELS = 100e6;
-const SOUNDS = ['wav', 'aiff', 'au', 'flac', 'mp3', 'ogg'];
+const SOUNDS = ['m4a', 'wav', 'aiff', 'au', 'flac', 'mp3', 'ogg'];
 const SOUND_NAME = /\.(wav|wave|aiff?|aifc|au|flac|mp3|mp2|aac|m4a|m4b|ogg|oga|opus)$/i;
 // The browser is told one of two types: Firefox and Chrome turn down others for files they can play.
 const VIDEOS = { mp4: ['MP4', 'video/mp4'], mov: ['QuickTime', 'video/mp4'], webm: ['WebM', 'video/webm'], mkv: ['Matroska', 'video/webm'] };
@@ -153,9 +153,8 @@ export function viewer() {
   async function listen(id, name, total, source) {
     const { sniffType } = await import('../lib/magic.js');
     const type = sniffType(bytes)?.ext;
-    const m4a = type === 'mp4' && /^M4[AB] $/.test(String.fromCharCode(...bytes.subarray(8, 12)));
-    if (VIDEOS[type] && !m4a && !SOUND_NAME.test(name)) return watch(id, VIDEOS[type], total, source);
-    if (type && type !== 'mp4' ? !SOUNDS.includes(type) : !m4a && !SOUND_NAME.test(name)) return;
+    if (VIDEOS[type] && !SOUND_NAME.test(name)) return watch(id, VIDEOS[type], total, source);
+    if (type && type !== 'mp4' ? !SOUNDS.includes(type) : !SOUND_NAME.test(name)) return;
     const say = (msg) => { if (id === shown) note.textContent = ` · ${msg}`; };
     if (total != null && total > PREVIEW_BYTES) return say(`too big to play here (over ${fmtBytes(PREVIEW_BYTES)})`);
     try {
@@ -182,8 +181,11 @@ export function viewer() {
       const blob = unpack ? await source() : source;
       if (id !== shown) return;
       say(label);
-      const [v, { timeText }] = await Promise.all([sound.watch(blob, mime), import('../lib/audio.js')]);
-      if (v) say([label, v.width && `${v.width} × ${v.height}`, v.seconds != null && timeText(v.seconds)].filter(Boolean).join(', '));
+      const { videoInfo, videoText } = await import('../lib/video.js');
+      const info = await videoInfo(blob).catch(() => null); // the browser may still play it
+      if (id !== shown) return;
+      if (info) say([videoText(info), ...info.notes].join(' · '));
+      await sound.watch(blob, mime, info ? info.video?.codec ?? null : undefined);
     } catch (e) {
       say(`can't play it: ${e.message}`);
     }

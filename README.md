@@ -1,6 +1,6 @@
 # ZipMedia
 
-File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, unxar, uncab, unlha, unrar, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, unlzop, uncompress, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet, pdf, audio). Files are never uploaded: all the
+File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, unxar, uncab, unlha, unrar, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, unlzop, uncompress, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet, pdf, video, audio). Files are never uploaded: all the
 work happens in the user's tab. The site is plain static files with no build
 step. Third-party code is allowed only when it's light and earns its place,
 and it's vendored under `public/vendor/` (see
@@ -32,7 +32,8 @@ packs the images on the list into one GIF, WebP or APNG, in name order
 frames, pages or layers of a single file (`sheet jpeg -c 6`), with a preview first. `pdf` puts them in a PDF, a page
 each, JPEGs without recompressing them (`pdf a4 -m 10`; `-q 80` for a smaller file). PDFs are only written, not read. `crop` cuts an image, or
 every frame of an animation, down to a box you drag on its preview (`crop 16:9` keeps the shape).
-`audio` plays a sound file (WAV, AIFF, AU, FLAC, MP3, AAC / M4A, Ogg, Opus), says what each channel holds, and
+`video` plays a video file (MP4, QuickTime, WebM, Matroska) and says its codec, size, frame rate and length, and what sound and
+subtitles it has. `audio` plays a sound file (WAV, AIFF, AU, FLAC, MP3, AAC / M4A, Ogg, Opus), says what each channel holds, and
 writes it as WAV, FLAC, MP3 or AIFF: merged to mono (`audio mp3 -c mono`), a file a channel (`-c split`), or
 without the empty channels (`-k active`). Run it first, as with `convert`, or use `open`.
 `frames` (or `layers`) lists the layers of an OpenRaster or Photoshop file,
@@ -64,7 +65,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, about, wasm, player, sound, decode-audio)
-  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, cr3.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
+  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, cr3.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, boxes.js, video.js, mkv.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (lame: MP3 writing)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -157,7 +158,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | pdf (images to PDF) | untested | yes | untested |
 | crop | untested | yes | untested |
 | audio | untested | yes | untested |
-| play a video in the viewer | untested | yes | untested |
+| video, and playing one in the viewer | untested | yes | untested |
 | open / file | untested | yes | untested |
 | unxz / unzstd / bunzip2 / unlz4 / lz4 / unlzip / unlzop / uncompress | untested | yes | untested |
 | un7z / uniso / unsquashfs / unxar / uncab / unlha / unrar | untested | yes | untested |

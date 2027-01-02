@@ -54,7 +54,7 @@ const NAMES = {
   '7z': '7-Zip archive', rar: 'RAR archive', zst: 'Zstandard compressed data', lz4: 'LZ4 compressed data', lz: 'lzip compressed data', lzo: 'lzop compressed data', Z: 'Unix compress data (.Z)', pbzx: 'pbzx compressed data (xz chunks, from a macOS package)', xar: 'xar archive', cab: 'Microsoft Cabinet archive (.cab)', lzh: 'LHA archive (.lzh)',
   tar: 'tar archive', rpm: 'RPM package', deb: 'Debian package', a: 'ar archive', cpio: 'cpio archive',
   wasm: 'WebAssembly module', mp3: 'MP3 audio', ogg: 'Ogg data', flac: 'FLAC audio', wav: 'WAVE audio', aiff: 'AIFF audio', au: 'Sun / NeXT .au audio',
-  mp4: 'ISO media (MP4)', mov: 'QuickTime video', webm: 'WebM video', mkv: 'Matroska video (.mkv)', heic: 'HEIC image', heif: 'HEIF image', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
+  mp4: 'ISO media (MP4)', m4a: 'MPEG-4 audio', mov: 'QuickTime video', webm: 'WebM video', mkv: 'Matroska video (.mkv)', heic: 'HEIC image', heif: 'HEIF image', pdf: 'PDF document', iso: 'ISO 9660 CD / DVD image', lzma: 'LZMA compressed data (.lzma)',
   zlib: 'zlib compressed data', squashfs: 'squashfs filesystem', appimage: 'AppImage', uu: 'uuencoded text', hex: 'hex dump', svg: 'SVG image', svgz: 'SVG image, gzip-compressed',
   ora: 'OpenRaster image', kra: 'Krita image', psd: 'Photoshop image', exr: 'OpenEXR image', cr3: 'Canon raw image (CR3)',
 };
@@ -119,9 +119,9 @@ async function byType(file, b, type, found) {
     case 'wasm': return `WebAssembly module, version ${le32(b, 4)}`;
     case 'ogg': return ogg(b);
     case 'wav': return riff(b);
-    case 'mp4': case 'mov': case 'heic': case 'heif': return isoMedia(b);
-    case 'webm': return 'WebM video';
-    case 'mkv': return 'Matroska video (.mkv)';
+    case 'm4a': case 'heic': case 'heif': return isoMedia(b);
+    case 'mp4': case 'mov': return video(file, isoMedia(b));
+    case 'webm': case 'mkv': return video(file, NAMES[type]);
     case 'mp3': return 'MP3 audio (ID3 tag)';
     case 'flac': return flac(b);
     case 'aiff': case 'au': {
@@ -287,6 +287,13 @@ function riff(b) {
   const codec = { 1: 'PCM', 3: 'float', 6: 'A-law', 7: 'µ-law', 0x55: 'MP3', 0xfffe: 'PCM' }[le16(b, 20)] || `format ${le16(b, 20)}`;
   const ch = le16(b, 22);
   return `WAVE audio, ${codec}, ${ch === 1 ? 'mono' : ch === 2 ? 'stereo' : `${ch} channels`}, ${le32(b, 24)} Hz, ${le16(b, 34)}-bit`;
+}
+
+/** `name`, with the codec, size and length, if its index can be read. */
+async function video(file, name) {
+  const { videoInfo, videoDetails } = await import('./video.js');
+  const info = await videoInfo(file).catch(() => null);
+  return [info && !info.video && info.tracks.length ? name.replace('video', 'audio') : name, info && videoDetails(info)].filter(Boolean).join(', ');
 }
 
 /** ISO base media (ftyp): MP4, QuickTime, M4A, HEIF, 3GP, by the major brand. */

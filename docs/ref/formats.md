@@ -1255,6 +1255,18 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   layer compression, PSB 16-bit and 32-bit float) are compared the same way,
   placed on the canvas by Pillow and as stored.
 
+## Video (`lib/video.js`, `lib/mkv.js`, `lib/boxes.js`)
+`videoInfo(file)` reads headers only; `videoText(info)` and `trackTexts(info)` put it in words. The browser does the playing (`core/player.js` `watch`).
+
+- **MP4 / QuickTime.** `moov` is the index, at the start or the end. The size is from the sample description, turned by `tkhd`'s
+  matrix, and widened by `pasp`. The frame rate is the frames over the time they take (`stts`); it "varies" when over 1 in 100
+  lasts a tenth longer or shorter than the average, which lets rounding to milliseconds through (33, 33, 34).
+- **Fragmented** files (`mvex`) have an empty index and their frames' times in each `moof`: all are read, up to 20,000.
+- **Bits and HDR** come from the codec's own header (`avcC`, `hvcC`, `av1C`, `vpcC`) and `colr`: transfer 16 (PQ) or 18 (HLG) is HDR.
+- **AAC channels** come from the header inside `esds`. The sample description often says 2 whatever there are.
+- **WebM / Matroska.** EBML: an id, a length, then data. Only Info and Tracks are read. A live recording gives its parts no
+  length, and often no duration. A track with no language is meant to be English, by the spec; we leave it unsaid.
+
 ## Sound (`lib/audio.js`, `lib/pcm.js`, `lib/flac.js`, `lib/mp3.js`)
 `audioInfo(file)` reads headers only. `core/sound.js` `openSound(file)` puts the rest together for the op and the viewer.
 - **Who decodes.** WAV (RF64 too), AIFF / AIFF-C, AU: ours, PCM of 8 to 32 bits, float, µ-law, A-law. FLAC:
@@ -1466,7 +1478,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
 webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), cr3 (`ftypcrx `, before mp4), icns, dds, exr, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, lzh (an LHA method such as `-lh5-` at byte 2, and a header level up to 3), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
-ogg, flac, wav, aiff, au, heic and heif (by brand), mov (`ftypqt  `), mp4 (any other `ftyp`, .m4a too), webm and mkv (EBML, and whether it says `webm`)); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
+ogg, flac, wav, aiff, au, heic and heif (by brand), mov (`ftypqt  `), m4a (`ftypM4A ` / `ftypM4B `), mp4 (any other `ftyp`, some .m4a files too), webm and mkv (EBML, and whether it says `webm`)); give it 262+ bytes for tar. `extForMime(mime)` maps a mime type to an
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`, `.pbzx`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress, pbzx) whose first decompressed
 bytes are a tar / cpio header, `lzma` for a legacy .lzma header (see xz above), `uu`

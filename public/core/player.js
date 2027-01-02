@@ -76,8 +76,9 @@ export function player() {
    * Show a video. Resolves to { width, height, seconds } once its header is read (width 0: only its
    * sound can be played; seconds null: not known), or null if it can't be played or another file came.
    * `mime`: what to call it, since browsers turn down some names for files they can play.
+   * `codec`: the picture's, to name it in the message (null: it has no picture; undefined: not known).
    */
-  function watch(blob, mime) {
+  function watch(blob, mime, codec) {
     stop();
     const id = turn;
     return new Promise((resolve) => {
@@ -86,7 +87,7 @@ export function player() {
         if (id !== turn) return;
         const damaged = media.error?.code === MediaError.MEDIA_ERR_DECODE;
         media.hidden = true;
-        says.textContent = `can't play it: ${damaged ? 'it may be damaged' : 'this browser has no decoder for it, or it is damaged'}`;
+        says.textContent = `can't play it: ${damaged ? 'it may be damaged' : `this browser has no decoder for ${codec || 'it'}, or it is damaged`}`;
         resolve(null);
       };
       video.onerror = fail(video);
@@ -100,7 +101,10 @@ export function player() {
           audio.hidden = false;
           audio.onerror = fail(audio);
           audio.src = url;
-          says.textContent = 'only sound: it has no picture, or one this browser has no decoder for';
+          if (codec !== null) {
+            says.textContent = codec ? `only sound: this browser has no decoder for the picture (${codec})`
+              : 'only sound: it has no picture, or one this browser has no decoder for';
+          }
         }
         resolve({ width, height, seconds: Number.isFinite(duration) ? duration : null });
       };

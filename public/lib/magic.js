@@ -65,7 +65,8 @@ const TYPES = [
   ...['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis'].map((m) => ['heic', 'image/heic', 4, ascii(`ftyp${m}`)]),
   ...['mif1', 'msf1'].map((m) => ['heif', 'image/heif', 4, ascii(`ftyp${m}`)]),
   ['mov', 'video/quicktime', 4, ascii('ftypqt  ')],
-  ['mp4', 'video/mp4', 4, ascii('ftyp')], // and .m4a, .m4v, .3gp
+  ...['M4A ', 'M4B '].map((m) => ['m4a', 'audio/mp4', 4, ascii(`ftyp${m}`)]), // some .m4a files only say mp4
+  ['mp4', 'video/mp4', 4, ascii('ftyp')], // and .m4v, .3gp
   ['webm', 'video/webm', 0, EBML], // checked further below: it says "webm"
   ['mkv', 'video/x-matroska', 0, EBML], // Matroska, and .mka
 ];

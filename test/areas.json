@@ -28,7 +28,7 @@
   "hash": {"ops": ["hash"]},
   "images": {"ops": ["convert", "crop", "frames", "animate", "sheet", "pdf"]},
   "audio": {"ops": ["audio"]},
-  "video": {"ops": []},
+  "video": {"ops": ["video"]},
   "files": {"ops": ["open", "file"]},
   "viewer": {"ops": []},
   "shell": {"ops": []},

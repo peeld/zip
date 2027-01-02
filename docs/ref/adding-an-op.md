@@ -79,12 +79,15 @@ public/
     frames.js                     readFrames, frameLabel, framePngs, duration, loopText (the frames of a GIF / APNG / WebP, combined on a canvas)
     audio.js                      audioInfo, audioText, tagsText (what a sound file is), audioPlan, keptChannels, channelNotes, OUTPUTS
     pcm.js                        audioLevels, convertAudio (samples read, mixed, resampled, written as WAV / AIFF / FLAC / MP3)
+    boxes.js                      boxes, inside, topBoxes, readMoov (the boxes of an MP4, for audio.js and video.js)
+    video.js                      videoInfo, videoText, videoDetails, trackTexts (what a video file is)
+    mkv.js                        readMkv (WebM / Matroska headers, for video.js; loaded only for one)
     flac.js                       decodeFlac, flacEncoder
     mp3.js                        mp3Encoder (LAME, public/vendor/lame/)
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (lame)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ unxar/ uncab/ unlha/ unrar/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/ pdf/ audio/   one op.js each
+    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ unxar/ uncab/ unlha/ unrar/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/ pdf/ video/ audio/   one op.js each
 ```
 
 Rules:
@@ -221,7 +224,8 @@ Rules:
 
    `input` (`{ accept, sniff, running, multiple, folders }`, `accept` in `<input accept>`
    syntax) says which files the op takes. `sniff` lists content types from
-   `lib/magic.js` `sniffFile` (`['zip']`); a recognised type beats the name. `running` lists
+   `lib/magic.js` `sniffFile` (`['zip']`); a recognised type beats the name. `except` lists extensions
+   it never takes (`video`: an .m4a that says it's an MP4). `running` lists
    more types it takes only while it's the running command (`unzip`: an
    OpenRaster / Krita image, which otherwise goes to `convert`). Leave it out if the op takes no
    files. An op that takes any files but works on images says how many it needs
