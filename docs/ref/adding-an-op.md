@@ -51,6 +51,7 @@ public/
     bzip2.js                      bunzip2, bunzip2Chunks, bunzip2Name, isBzip2 (.bz2, decode only)
     7z.js                         read7z, open7zEntry, sevenZipWalk, is7z (.7z, decode only)
     7zcrypt.js                    the key for an encrypted .7z (the decryption is in rarcrypt.js)
+    bcj2.js                       bcj2Chunks (the BCJ2 x86 filter in a .7z: four streams in, one out)
     filters.js                    deltaFilter, x86Filter (decode filters shared by xz and 7z)
     brotli.js                     brotli, unbrotli, canBrotli, canUnbrotli (the browser's native codec)
     zlib.js                       zlib, unzlib, zlibInfo, isZlib, adler32, gitObject (native, with lib/inflate.js when that fails)

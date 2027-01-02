@@ -3,7 +3,8 @@
 ## Next up
 Every compression in `.exr` but HTJ2K is read now: see [../done/2027-01-01-exr-dwa.md](../done/2027-01-01-exr-dwa.md).
 `un7z` opens encrypted archives: see [../done/2027-01-01-un7z-passwords.md](../done/2027-01-01-un7z-passwords.md).
-1. **BCJ2 in `un7z`**: 7-Zip picks it for some .exe and .dll files, and those are only listed now. See [new-ops.md](new-ops.md), "Follow-ups".
+It reads BCJ2 too, which 7-Zip picks for some .exe and .dll files: see [../done/2027-01-01-un7z-bcj2.md](../done/2027-01-01-un7z-bcj2.md).
+Nothing is picked for next. What's left for `un7z` (PPMd, the filters for other processors, split archives) is in [new-ops.md](new-ops.md), "Follow-ups".
 
 HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, `audio` and the archive commands up to `unrar` are done: see [../done/](../done/).
 

@@ -838,7 +838,7 @@ def make_xz_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
     add("lclppb.xz", lzma.compress(big[:500_000], filters=[{"id": lzma.FILTER_LZMA2, "lc": 1, "lp": 3, "pb": 4}]),
         "half-mb.txt", big[:500_000])
     # A binary-ish file (x86 code), through the x86 BCJ filter; and the delta filter on 4-byte samples.
-    code = bytes(random.Random(8).choice([0xe8, 0xe9, 0x00, 0xff, 0x48, 0x89, 0x8b, 0xc3]) for _ in range(200_000))
+    code = bytes(random.Random(8).choices([0xe8, 0xe9, 0x00, 0xff, 0x48, 0x89, 0x8b, 0xc3], k=200_000))
     add("code.x86.xz", lzma.compress(code, filters=[{"id": lzma.FILTER_X86}, {"id": lzma.FILTER_LZMA2}]), "code.bin", code)
     samples = b"".join(int(1000 + 800 * __import__("math").sin(i / 50)).to_bytes(4, "little") for i in range(50_000))
     add("samples.delta.xz", lzma.compress(samples, filters=[{"id": lzma.FILTER_DELTA, "dist": 4}, {"id": lzma.FILTER_LZMA2}]),
@@ -2530,16 +2530,22 @@ def bits7(flags: list) -> bytes:
 def hand7z(folders: list, empties=(), header_crc_ok=True) -> bytes:
     """A 7z built by hand, for coder chains libarchive can't write. folders: [{ coders: [(id, props)] (coder 0 is
     the outermost; coder i reads coder i+1's output), sizes: [each coder's output size], pack, files: [(name, data)] }].
-    empties: names of empty files. Header not compressed."""
-    packs = b"".join(f["pack"] for f in folders)
-    h = bytearray([0x01, 0x04, 0x06]) + n7(0) + n7(len(folders)) + b"\x09" + b"".join(n7(len(f["pack"])) for f in folders) + b"\x00"
+    empties: names of empty files. Header not compressed.
+    For a folder that isn't a chain (BCJ2): a coder can be (id, props, how many inputs), and the folder has
+    pairs: [(input, output)], packed: [the input each packed stream goes to] and packs in place of pack."""
+    streams = [p for f in folders for p in f.get("packs", [f.get("pack")])]
+    packs = b"".join(streams)
+    h = bytearray([0x01, 0x04, 0x06]) + n7(0) + n7(len(streams)) + b"\x09" + b"".join(n7(len(p)) for p in streams) + b"\x00"
     h += b"\x07\x0b" + n7(len(folders)) + b"\x00"
     for f in folders:
         h += n7(len(f["coders"]))
-        for cid, props in f["coders"]:
-            h += bytes([len(cid) | (0x20 if props else 0)]) + cid + (n7(len(props)) + props if props else b"")
-        for i in range(len(f["coders"]) - 1):
-            h += n7(i) + n7(i + 1)  # coder i's input <- coder i+1's output
+        for cid, props, *ins in f["coders"]:
+            h += bytes([len(cid) | (0x10 if ins else 0) | (0x20 if props else 0)]) + cid + (n7(ins[0]) + n7(1) if ins else b"")
+            h += n7(len(props)) + props if props else b""
+        # In a chain, coder i's input <- coder i+1's output.
+        for i, o in f.get("pairs", [(i, i + 1) for i in range(len(f["coders"]) - 1)]):
+            h += n7(i) + n7(o)
+        h += b"".join(n7(i) for i in f.get("packed", []))
     h += b"\x0c" + b"".join(n7(x) for f in folders for x in f["sizes"])
     h += b"\x00\x08\x0d" + b"".join(n7(len(f["files"])) for f in folders)
     h += b"\x09" + b"".join(n7(len(d)) for f in folders for _, d in f["files"][:-1])
@@ -2555,6 +2561,53 @@ def hand7z(folders: list, empties=(), header_crc_ok=True) -> bytes:
     h += b"\x11" + n7(len(utf16)) + utf16 + b"\x00\x00"
     tail = len(packs).to_bytes(8, "little") + len(h).to_bytes(8, "little") + (zlib.crc32(h) ^ (0 if header_crc_ok else 1)).to_bytes(4, "little")
     return b"7z\xbc\xaf\x27\x1c\x00\x04" + zlib.crc32(tail).to_bytes(4, "little") + tail + packs + bytes(h)
+
+
+def bcj2_split(data: bytes) -> tuple:
+    """The four BCJ2 streams of x86 code (main, call, jump, flags). Every third address is left where it is, so that both flags are used."""
+    main, call, jump, flags = bytearray(), bytearray(), bytearray(), bytearray()
+    probs = [1024] * 258
+    low, rng, cache, held = 0, 0xFFFFFFFF, 0, 1  # LZMA's range encoder
+
+    def shift():
+        nonlocal low, cache, held
+        if low < 0xFF000000 or low >> 32:
+            carry = low >> 32
+            flags.append((cache + carry) & 0xFF)
+            flags.extend([(0xFF + carry) & 0xFF] * (held - 1))
+            cache, held = (low >> 24) & 0xFF, 0
+        held += 1
+        low = (low << 8) & 0xFFFFFFFF
+
+    prev = i = seen = 0
+    while i < len(data):
+        b = data[i]
+        main.append(b)
+        i += 1
+        if not (b & 0xFE == 0xE8 or (prev == 0x0F and b & 0xF0 == 0x80)) or i == len(data):
+            prev = b
+            continue
+        seen += 1
+        p = prev if b == 0xE8 else 256 if b == 0xE9 else 257
+        bound = (rng >> 11) * probs[p]
+        if seen % 3 == 0 or i + 4 > len(data):
+            rng = bound
+            probs[p] += (2048 - probs[p]) >> 5
+            prev = b
+        else:
+            low += bound
+            rng -= bound
+            probs[p] -= probs[p] >> 5
+            to = (int.from_bytes(data[i:i + 4], "little") + i + 4) & 0xFFFFFFFF
+            (call if b == 0xE8 else jump).extend(to.to_bytes(4, "big"))
+            i += 4
+            prev = data[i - 1]
+        while rng < 1 << 24:
+            rng <<= 8
+            shift()
+    for _ in range(5):
+        shift()
+    return bytes(main), bytes(call), bytes(jump), bytes(flags)
 
 
 def key7z(password: str, salt: bytes, rounds: int) -> bytes:
@@ -2658,7 +2711,7 @@ def make_7z_fixtures(work: Path, src: Path) -> list:
             links = {"link-to-hello": "?" if problem else "hello.txt"}
             out.append({"file": f"la-{c}.7z", "files": files, "links": links, "dirs": ["dir"], "problem": problem})
     # By hand: BCJ x86 + LZMA2, Delta + LZMA1 (raw streams from liblzma), two folders, an empty file.
-    code = bytes(random.Random(8).choice([0xe8, 0xe9, 0x00, 0xff, 0x48, 0x89, 0x8b, 0xc3]) for _ in range(200_000))
+    code = bytes(random.Random(8).choices([0xe8, 0xe9, 0x00, 0xff, 0x48, 0x89, 0x8b, 0xc3], k=200_000))
     (work / "code.bin").write_bytes(code)
     samples = b"".join(int(1000 + 800 * __import__("math").sin(i / 50)).to_bytes(4, "little") for i in range(50_000))
     (work / "samples.bin").write_bytes(samples)
@@ -2679,6 +2732,17 @@ def make_7z_fixtures(work: Path, src: Path) -> list:
     (work / "hand.7z").write_bytes(hand7z(folders, empties=["empty.txt"]))
     out.append({"file": "hand.7z", "files": {"bin/code.bin": "code.bin", "samples.bin": "samples.bin", "hello.txt": "src/hello.txt",
                 "dir/sub/nested.csv": "src/dir/sub/nested.csv", "empty.txt": "src/empty.txt"}, "links": {}, "dirs": [], "problem": None})
+    # BCJ2: four packed streams (out of order here), the main one through LZMA. Two files, over 256 KB (lib/bcj2.js's batch).
+    jumps = bytes(random.Random(9).choices([0xe8, 0xe9, 0x0f, 0x0f, 0x80, 0x8f, 0x00, 0xff, 0x48, 0x8b], k=400_000))
+    (work / "jumps.bin").write_bytes(jumps)
+    main, call, jump, flags = bcj2_split(jumps + hello)
+    bcj2 = {"coders": [(b"\x03\x03\x01\x1b", b"", 4), (b"\x03\x01\x01", lzma_props)], "sizes": [len(jumps) + len(hello), len(main)],
+            "pairs": [(0, 1)], "packed": [3, 4, 2, 1], "packs": [flags, lzma.compress(main, format=lzma.FORMAT_RAW, filters=[lz1]), jump, call],
+            "files": [("bin/jumps.bin", jumps), ("hello.txt", hello)]}
+    (work / "bcj2.7z").write_bytes(hand7z([bcj2]))
+    out.append({"file": "bcj2.7z", "files": {"bin/jumps.bin": "jumps.bin", "hello.txt": "src/hello.txt"}, "links": {}, "dirs": [], "problem": None})
+    (work / "bcj2-short.7z").write_bytes(hand7z([dict(bcj2, packs=[*bcj2["packs"][:3], call[:-4]])]))
+    (work / "bcj2-twice.7z").write_bytes(hand7z([dict(bcj2, packed=[3, 4, 2, 2])]))  # one input has two streams, another has none
     # Damaged and unsupported, by hand.
     plain = [{"coders": [(b"\x00", b"")], "sizes": [len(hello)], "pack": hello, "files": [("hello.txt", hello)]}]
     good = hand7z(plain)
@@ -2727,6 +2791,9 @@ def make_7z_fixtures(work: Path, src: Path) -> list:
         sz("cli-nonsolid.7z", "-ms=off", "-mhc=off")  # a folder per file, plain header
         sz("cli-lzma.7z", "-m0=LZMA")
         sz("cli-bcj.7z", "-m0=BCJ", "-m1=LZMA2")
+        four = ("-m0=BCJ2", "-m1=LZMA", "-m2=LZMA:d=18", "-m3=LZMA:d=18", "-mb0:1", "-mb0s1:2", "-mb0s2:3")
+        sz("cli-bcj2.7z", *four)
+        sz("cli-bcj2-aes.7z", *four, "-psecret", password="secret")  # each of the four streams is encrypted
         sz("cli-delta.7z", "-m0=Delta:4", "-m1=LZMA")
         sz("cli-deflate.7z", "-m0=Deflate")
         sz("cli-copy.7z", "-m0=Copy")

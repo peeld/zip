@@ -66,7 +66,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, about, wasm, player, stills, sound, decode-audio)
-  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, 7zcrypt.js, cr3.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, b44.js, dwa.js, half.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, boxes.js, video.js, mp4.js, mkv.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
+  lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, 7zcrypt.js, bcj2.js, cr3.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, b44.js, dwa.js, half.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, boxes.js, video.js, mp4.js, mkv.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (lame: MP3 writing)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -338,9 +338,9 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 
 ## Limits of lib/7z.js
 
-- Methods: LZMA, LZMA2, Deflate, BZip2, Copy and zstd, with the x86 BCJ and Delta
-  filters. BCJ2 (7-Zip's choice for some .exe / .dll files) and PPMd are listed
-  but not extracted, and the status line says why. Split archives (.7z.001) aren't read.
+- Methods: LZMA, LZMA2, Deflate, BZip2, Copy and zstd, with the x86 BCJ, BCJ2
+  (7-Zip's choice for some .exe / .dll files) and Delta filters. PPMd and the filters for other
+  processors are listed but not extracted, and the status line says why. Split archives (.7z.001) aren't read.
 - Solid archives (the default) can only be read from the start of each
   block: viewing or saving one file decodes everything before it.
 - Encrypted files, and encrypted lists of files (`7z -mhe`), need the password. The format

@@ -506,7 +506,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   byte, cut off, block CRC, stream CRC, junk after the end, the randomised
   bit.
 
-## 7z (`lib/7z.js`, `lib/7zcrypt.js`, `lib/filters.js`)
+## 7z (`lib/7z.js`, `lib/7zcrypt.js`, `lib/bcj2.js`, `lib/filters.js`)
 - Our own reader, from 7-Zip's `7zFormat.txt`, on `lib/lzma.js`. The
   32-byte start header gives the place of the header at the end; listing
   reads only that. The header is usually itself compressed (an "encoded
@@ -515,12 +515,20 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - **Folders:** one compressed stream each, holding one file or many (a solid
   archive: 7-Zip's default). Reading one file decodes its folder from the
   start up to it, like a .tar.gz; `sevenZipWalk` decodes each folder once
-  for "extract all". Coders are a chain of simple (one in, one out) coders:
+  for "extract all". Coders are simple ones (one in, one out) in a chain, or a tree when there's a BCJ2:
   LZMA (`lzmaRaw`, the size comes from the folder), LZMA2, Deflate (native
   `deflate-raw`), Deflate64 (`inflateChunks`), BZip2 (`bunzip2Chunks`), Copy, zstd (the 7-Zip-zstd fork), behind the x86 BCJ
   and Delta filters, which moved from `lib/xz.js` to `lib/filters.js`.
 - **Refused by name** (the archive still lists; the status line says which
-  method): BCJ2, PPMd, the non-x86 BCJ filters.
+  method): PPMd, the non-x86 BCJ filters.
+- **BCJ2** (`lib/bcj2.js`) has four inputs, each with its own coders behind it: the code
+  without its branch addresses, the CALL addresses, the JMP and Jcc addresses, and a
+  range-coded bit for each of those opcodes that says if its address was taken out.
+  - Addresses are stored absolute and big-endian. They're made relative to the next
+    instruction, counted from the start of the folder, not of the file.
+  - The bit's probability depends on the byte before an E8; E9 has one, and all Jcc share one.
+  - Input is read only as it's needed, so the four decoders keep in step.
+  - A folder's header is refused unless each input has exactly one source, so a damaged one can't make a loop.
 - **Encryption** is one more coder, AES-256-CBC, next to the packed data. Its
   properties hold the number of rounds, a salt (7-Zip writes none) and an IV.
   - The key (`lib/7zcrypt.js`) is one SHA-256 over the salt, the UTF-16 password

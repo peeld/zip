@@ -1323,6 +1323,11 @@ async function run() {
       `un7z: encryption and PPMd named (${m['aes.7z']} / ${m['ppmd.7z']})`);
     const over = await err(async () => { const b = await fx2('overrun.7z'); await read(folderStream(b, (await read7z(b)).folders[0])); });
     check(over === 'corrupt LZMA data', `un7z: a match past the end is an error (${over})`);
+    for (const n of ['bcj2-short.7z', 'bcj2-twice.7z']) {
+      m[n] = await err(async () => { const b = await fx2(n); await read(folderStream(b, (await read7z(b)).folders[0])); });
+    }
+    check(m['bcj2-short.7z'] === 'corrupt 7z file: a BCJ2 stream ends early' && m['bcj2-twice.7z'] === 'corrupt 7z file: folder',
+      `un7z: damaged BCJ2 (${m['bcj2-short.7z']} / ${m['bcj2-twice.7z']})`);
     const hard = manifest.sevenzips.find((x) => x.file === 'aes-hand.7z');
     if (!hard) skip('7z: encrypted fixtures by hand need openssl');
     else {

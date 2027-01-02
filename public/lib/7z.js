@@ -6,8 +6,8 @@
 // folder once, for "extract all".
 //
 // Methods: LZMA, LZMA2, Deflate (native), Deflate64, BZip2, Copy, zstd (the 7-Zip-zstd
-// fork), with the x86 BCJ and Delta filters in front, and AES encryption behind
-// (keys in lib/7zcrypt.js). Others (BCJ2, ARM64 and the other BCJ filters, PPMd)
+// fork), with the x86 BCJ, BCJ2 (lib/bcj2.js) and Delta filters in front, and AES encryption
+// behind (keys in lib/7zcrypt.js). Others (ARM64 and the other BCJ filters, PPMd)
 // are refused by name.
 // Checked: the start header's, the header's and every file's CRC32.
 
@@ -35,7 +35,7 @@ const METHODS = { '00': 'Copy', '03': 'Delta', '03030103': 'BCJ', '0303011b': 'B
   '030101': 'LZMA', '21': 'LZMA2', '030401': 'PPMd', '040108': 'Deflate', '040109': 'Deflate64',
   '040202': 'BZip2', '06f10701': 'AES', '04f71101': 'zstd', '04f71102': 'Brotli', '04f71104': 'LZ4' };
 const methodName = (id) => METHODS[id] || `method ${id}`;
-const AES = '06f10701';
+const AES = '06f10701', BCJ2 = '0303011b';
 const isLocked = (f) => f.coders.some((c) => c.id === AES);
 
 /** An error that a password would fix: `password` is 'needed' or 'wrong'. */
@@ -139,6 +139,9 @@ function folder(r) {
     if (free.length !== 1) throw corrupt('folder');
     packed = free;
   } else packed = Array.from({ length: packedCount }, () => r.count(totalIn));
+  // Every input is either another coder's output or a packed stream, never both.
+  const fed = new Set([...packed, ...bindPairs.map((b) => b.in)]);
+  if (fed.size !== totalIn || fed.has(totalIn)) throw corrupt('folder');
   // The folder's output is the one coder output no bind pair consumes.
   const main = [...Array(totalOut).keys()].filter((o) => !bindPairs.some((b) => b.out === o));
   if (main.length !== 1) throw corrupt('folder');
@@ -301,13 +304,14 @@ async function* filtered(input, filter) {
 }
 
 /**
- * One coder's output, as an async iterator of chunks. `input` is
+ * One coder's output, as an async iterator of chunks. `inputs` has one (BCJ2: four) of
  * { blob } (a packed stream in the file) or { it } (another coder's output), with its `size`.
  */
-function decodeCoder(coder, input, size) {
+function decodeCoder(coder, inputs, size) {
   const name = methodName(coder.id);
+  const [input] = inputs;
   const src = () => (input.blob ? blobReader(input.blob, cutOff) : streamReader(toStream(input.it), cutOff));
-  const chunks = () => (input.blob ? chunksOf(input.blob.stream()) : input.it);
+  const chunks = (from = input) => (from.blob ? chunksOf(from.blob.stream()) : from.it);
   switch (coder.id) {
     case '00': return chunks();
     case '21':
@@ -330,6 +334,11 @@ function decodeCoder(coder, input, size) {
     case '040202':
       return (async function* () { yield* (await import('./bzip2.js')).bunzip2Chunks(src(), { cutOff }); })();
     case '03030103': return filtered(chunks(), x86Filter(0));
+    case BCJ2:
+      return (async function* () {
+        const { bcj2Chunks } = await import('./bcj2.js');
+        yield* bcj2Chunks(inputs.map((from) => chunks(from)), size, { cutOff: () => corrupt('a BCJ2 stream ends early') });
+      })();
     case '03':
       if (coder.props.length < 1) throw corrupt('Delta properties');
       return filtered(chunks(), deltaFilter(coder.props[0] + 1));
@@ -343,12 +352,12 @@ function decodeCoder(coder, input, size) {
   throw new Error(`the 7z ${name} method isn't supported yet`);
 }
 
-const SUPPORTED = new Set(['00', '21', '030101', '040108', '040109', '040202', '04f71101', '03030103', '03', AES]);
+const SUPPORTED = new Set(['00', '21', '030101', '040108', '040109', '040202', '04f71101', '03030103', BCJ2, '03', AES]);
 
 /** Why a folder can't be decoded (an error message), or null. */
 function folderProblem(f) {
   for (const c of f.coders) {
-    if (c.ins !== 1 || c.outs !== 1 || !SUPPORTED.has(c.id)) return `the 7z ${methodName(c.id)} method isn't supported yet`;
+    if (c.ins !== (c.id === BCJ2 ? 4 : 1) || c.outs !== 1 || !SUPPORTED.has(c.id)) return `the 7z ${methodName(c.id)} method isn't supported yet`;
   }
   return null;
 }
@@ -357,8 +366,13 @@ function folderProblem(f) {
 async function* decodeFolder(blob, f) {
   const problem = folderProblem(f);
   if (problem) throw new Error(problem);
-  // With simple coders, coder i has in stream i and out stream i.
-  const out = (o) => decodeCoder(f.coders[o], input(o), f.sizes[o]);
+  // Each coder has one output, so coder i's is out stream i. In streams are numbered
+  // through the coders in order; only BCJ2 has more than one. folder() made sure that
+  // this is a tree: no output is used twice.
+  const out = (o) => {
+    const first = f.coders.slice(0, o).reduce((n, c) => n + c.ins, 0);
+    return decodeCoder(f.coders[o], Array.from({ length: f.coders[o].ins }, (_, k) => input(first + k)), f.sizes[o]);
+  };
   const input = (i) => {
     const bp = f.bindPairs.find((b) => b.in === i);
     if (bp) return { it: out(bp.out), size: f.sizes[bp.out] };

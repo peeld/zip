@@ -101,8 +101,8 @@ and add their content type to the registry `sniff` list (see
   the literal / match copies are byte loops below 16 / 32 bytes. It runs in
   a Web Worker now.
 - [x] un7z: passwords ([../done/2027-01-01-un7z-passwords.md](../done/2027-01-01-un7z-passwords.md)).
-- [ ] un7z: BCJ2 (7-Zip's default for .exe / .dll with -mx>=5; four input
-  streams, so the folder graph needs more than a chain), the ARM64 / ARM /
+- [x] un7z: BCJ2 ([../done/2027-01-01-un7z-bcj2.md](../done/2027-01-01-un7z-bcj2.md)).
+- [ ] un7z: the ARM64 / ARM /
   PPC / SPARC / IA-64 / RISC-V filters (shared with the unxz item), PPMd
   (PPMd7 / variant H, ~800 lines). (Deflate64 is done.)
 - [ ] un7z: split archives (.7z.001, .002, …): drop all the parts and
