@@ -104,8 +104,8 @@ section[hidden], table[hidden], .viewer[hidden], .viewer pre[hidden], .viewer im
 .drop { padding: var(--pad) var(--pad) 0; color: var(--dim); }
 /* A cell of its own once files are listed in it, or a network frame opens right under it. */
 .drop:has(.files:not([hidden])), .drop:has(+ .head[hidden] ~ #net .fetch) { padding-bottom: var(--pad); border-bottom: var(--line); }
-/* Phones: keep the line on one line (and few of them can choose a folder, or paste a file). */
-@media (max-width: 540px) { #choose-folder, .can-paste { display: none; } }
+/* Phones: keep the line on one line (and few of them can choose a folder, or have a paste key: they have the [paste] button). */
+@media (max-width: 540px) { #choose-folder, .can-paste, .drop .wide { display: none; } }
 .drop.over { color: var(--hi); background: #a6e3ad14; outline: 1px dashed var(--hi); outline-offset: -6px; }
 
 /* The frame in the middle of the page when it opens. The line at the top keeps its place

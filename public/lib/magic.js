@@ -1,6 +1,7 @@
 // Guess a file type from its first bytes (magic numbers). No DOM.
 // Used to name decoded output, and by the shell to route a dropped file by
 // its content (sniffFile + the registry's `input.sniff`).
+import { UU, HEX, SVG } from './textkind.js';
 
 const ascii = (s) => Array.from(s, (c) => c.charCodeAt(0));
 
@@ -139,11 +140,6 @@ export const isProgram = (b) => (b[0] === 0x4d && b[1] === 0x5a) || (b[0] === 0x
 
 const HEAD = 512;
 const ISO_ID = 16 * 2048 + 1;
-const UU = /^begin(-base64)? [0-7]{3,4} [^\r\n]/; // a uuencoded file's first line
-// A hex dump's first line: xxd (`00000000: 4865 …`) or hexdump -C / the viewer (`00000000  48 65 …`).
-const HEX = /^[0-9a-fA-F]{8}(: [0-9a-fA-F]{2}|  [0-9a-fA-F]{2} )/;
-// An SVG document: optional BOM, XML declaration, comments and doctype, then <svg.
-const SVG = /^\uFEFF?\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<svg[\s>]/i;
 
 /** Whether bytes (the first 4 KB is plenty) start an SVG document. */
 export function isSvg(b) {

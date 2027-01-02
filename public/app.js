@@ -21,7 +21,8 @@
 // Option settings and the command history are kept for the next visit, in
 // this browser only (core/store.js); `reset` forgets them.
 // Pasted files and pictures arrive like dropped ones, wherever the focus is
-// (core/clipboard.js); pasted URLs go to the prompt, to be fetched on Enter.
+// (core/clipboard.js), and so does pasted text that isn't a command: it becomes
+// a file. Pasted URLs go to the prompt, to be fetched on Enter.
 // A URL is a source too: a line of URLs fetches each one (core/net.js, in a
 // network frame shown above the file list, since the page itself can't
 // connect) and opens it like a dropped file; `<cmd> <url>` hands it to that
@@ -32,7 +33,7 @@ import { button, fmtBytes } from './core/ui.js';
 import { tokenize, quote, parseArgs, formatArgs, defaults, sameValue, optionHelp, completeArg, optionsForm } from './core/options.js';
 import { loadSettings, saveSettings, loadHistory, saveHistory, clearAll } from './core/store.js';
 import { isUrl, fetchUrl } from './core/net.js';
-import { pastedFiles, pastedUrls } from './core/clipboard.js';
+import { pastedFiles, pastedText, readClipboard, canRead } from './core/clipboard.js';
 import { ABOUT, about } from './core/about.js';
 
 const out = document.getElementById('out');
@@ -196,7 +197,7 @@ function help(arg = '') {
   return el('div', { className: 'help' },
     line('help <command> or help <group> for more.', 'muted'),
     line('drop files on the page to see the commands that can take them.', 'muted'),
-    line('or paste them: a screenshot, a copied image, files copied in the file manager.', 'muted'),
+    line('or paste them: a screenshot, a copied image, files copied in the file manager, or text (base64, hex, SVG, …), which becomes a file.', 'muted'),
     line('or paste a URL (https://…) at the prompt: it\'s fetched in a network frame, then treated the same way.', 'muted'),
     line('keys: tab completes, up/down recalls history', 'muted'),
     line('options you set and the history are kept in this browser for next time; reset forgets them.', 'muted'),
@@ -951,28 +952,46 @@ addEventListener('drop', async (e) => {
   openFiles(await filesFromDrop(e.dataTransfer));
 });
 
-// Typing goes on as usual in a text field: only files, and URLs on several lines at the prompt, are taken from it.
+/** Take what was pasted (core/clipboard.js): { files, note }, or { line } for the prompt. */
+async function takePaste({ files, note, line: text, whole }) {
+  if (files) {
+    await openFiles(files);
+    if (note) hint.textContent = note; // last: a new screen clears it
+    return;
+  }
+  // Not run until Enter: a paste on its own never connects anywhere.
+  hideWelcome();
+  input.focus();
+  if (whole) input.value = '';
+  input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end');
+  input.dispatchEvent(new Event('input'));
+}
+
+// Typing goes on as usual in a text field: only files are taken from it, and at the prompt text that can't be a command.
 const TEXT_FIELD = 'textarea, select, [contenteditable], input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=button])';
 addEventListener('paste', async (e) => {
   if (e.defaultPrevented || !e.clipboardData) return;
   const field = e.target.closest?.(TEXT_FIELD);
-  const files = pastedFiles(e.clipboardData, !!field);
-  if (files) {
-    e.preventDefault();
-    const { files: list, note } = await files;
-    await openFiles(list);
-    if (note) hint.textContent = note; // last: a new screen clears it
-    return;
-  }
-  // Not fetched until Enter: a paste on its own never connects anywhere.
-  const urls = (!field || field === input) && pastedUrls(e.clipboardData);
-  if (!urls) return;
+  let found = pastedFiles(e.clipboardData, !!field);
+  if (!found && (!field || field === input)) found = pastedText(e.clipboardData.getData('text/plain'), field ? input.value : null);
+  if (!found) return;
   e.preventDefault();
-  hideWelcome();
-  input.focus();
-  input.setRangeText(urls.join(' '), input.selectionStart, input.selectionEnd, 'end');
-  input.dispatchEvent(new Event('input'));
+  takePaste(found.then ? await found : found);
 });
+
+// [paste]: for phones, which have no paste key. The browser may ask first.
+for (const id of ['paste', 'welcome-paste']) {
+  const b = document.getElementById(id);
+  b.hidden = !canRead();
+  b.onclick = async () => {
+    try {
+      await takePaste(await readClipboard());
+    } catch (e) {
+      hideWelcome(); // it could cover the line that says why
+      hint.textContent = `paste: ${e.message}`;
+    }
+  };
+}
 
 // A link typed or followed in this tab (the page's own updates don't fire hashchange).
 addEventListener('hashchange', () => {

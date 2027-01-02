@@ -6306,7 +6306,7 @@ async function clipboardTests() {
     await until(hint);
     check(listed().join() === 'pasted-1.png,pasted-2.png' && hint().startsWith('pasted-2.png: a copied image is a new PNG'),
       `paste: an image copied from a page gets the next number, and a note of what it lost (${listed()} | ${hint()})`);
-    check(!paste(cmd, { files: [shot()], text: 'two words' }) && !paste(cmd, { text: 'two words' }) && !paste(d.body, { text: 'two words' }) && listed().length === 2,
+    check(!paste(cmd, { files: [shot()], text: 'two words' }) && !paste(cmd, { text: 'two words' }) && !paste(cmd, { text: 'zip\n' }) && !paste(d.body, { text: ' \n' }) && listed().length === 2,
       'paste: text with a picture of itself (Word, Excel) stays text in a field, and so does plain text');
     check(paste(cmd, { files: [shot()], text: 'https://example.com/a.png' }) && await until(() => listed().length === 3),
       "paste: a picture that comes with its address is taken");
@@ -6322,6 +6322,78 @@ async function clipboardTests() {
     paste(cmd, { text: 'https://example.com/a.zip' });
     check(cmd.value === 'hash https://example.com/a.zip', `paste: a URL goes in at the cursor (${cmd.value})`);
 
+    // Text as a file. The names carry on from the pictures'.
+    const { textKind, oneHash } = await import('/public/lib/textkind.js');
+    const sha = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', md5 = '900150983cd24fb0d6963f7d28e17f72';
+    const b64 = btoa(Array.from({ length: 120 }, (_, i) => String.fromCharCode(i * 7 % 256)).join(''));
+    const kinds = [
+      ['svg', '<svg viewBox="0 0 1 1"/>'], ['svg', '<?xml version="1.0"?>\n<!-- a -->\n<svg xmlns="http://www.w3.org/2000/svg"/>'],
+      ['uu', 'begin 644 a.txt\n#86)C\n`\nend'], ['uu', 'Here it is:\n\nbegin 644 a.txt\n#86)C\n`\nend'],
+      ['hex', '00000000: 6162 63                                  abc'], ['hex', '00000000  61 62 63                                          |abc|'],
+      ['hex', '48 65 6c 6c 6f'], ['hex', '48656c6c\n6f0a'],
+      ['b64', 'aGVsbG8='], ['b64', b64], ['b64', b64.replace(/.{76}/g, '$&\r\n')], ['b64', 'data:image/png;base64,iVBORw0KGgo='],
+      ['sha256', `${sha}  abc.txt\n${sha} *b c.txt\n`], ['md5', `MD5 (abc.txt) = ${md5}`], ['sfv', '; made by me\nabc.txt 352441C2\n'],
+      [null, 'hello world'], [null, 'HelloWorld'], [null, 'deadbeef'], [null, '2024 2025 2026'], [null, 'added facade'], [null, 'report.pdf 20240101'],
+      [null, 'one\ntwo\nthree'], [null, 'public/lib/magic.js'], [null, `${sha}  abc.txt\nand some words`], [null, ''],
+      [null, '<p><svg></svg></p>'], [null, '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----'],
+    ];
+    const wrong = kinds.filter(([want, text]) => textKind(text) !== want).map(([want, text]) => `${JSON.stringify(text.slice(0, 40))}: ${textKind(text)}, not ${want}`);
+    check(!wrong.length, `paste: textKind tells base64, hex, uuencoded, SVG and checksum lists from words (${wrong.join(' | ')})`);
+    check(oneHash(` ${md5.toUpperCase()}\n`) === md5 && oneHash(`sha256:${sha}`) === sha && oneHash(md5.replace(/..(?=.)/g, '$&:')) === md5
+      && oneHash(`sha1:${sha}`) === null && oneHash('352441c2') === null && oneHash(`${md5} a`) === null, 'paste: oneHash reads a hash, with its tag or colons');
+
+    /** Paste text and wait for its file; [taken, its name on the list]. */
+    const pasteFile = async (target, text) => {
+      const n = listed().length, took = paste(target, { text });
+      await until(() => listed().length > n, 2000);
+      return [took, listed().length > n ? listed().at(-1) : 'nothing'].join();
+    };
+    cmd.value = '';
+    check(await pasteFile(d.body, 'two words') === 'true,pasted-4.txt' && await pasteFile(cmd, 'two\nlines') === 'true,pasted-5.txt',
+      `paste: words outside a field, and several lines at the prompt, are a .txt (${listed().slice(6)})`);
+    check(await pasteFile(cmd, 'aGVsbG8=') === 'true,pasted-6.b64', `paste: one line of base64 is taken at an empty prompt (${listed().at(-1)})`);
+    cmd.value = 'unbase64 ';
+    check(!paste(cmd, { text: 'aGVsbG8=' }) && await pasteFile(cmd, 'data:text/plain;base64,aGVsbG8=') === 'true,pasted-7.b64' && cmd.value === 'unbase64 ',
+      `paste: after a command it's left alone, but a data: URL is a file (${listed().at(-1)})`);
+    cmd.value = '';
+    await pasteFile(d.body, '<?xml version="1.0" encoding="utf-16"?><svg width="6" height="4"/>');
+    await until(() => hint().includes('xmlns'));
+    check(listed().at(-1) === 'pasted-8.svg' && hint().startsWith('pasted-8.svg: added the xmlns'), `paste: an SVG without its namespace gets one, and a note (${listed().at(-1)} | ${hint()})`);
+
+    cmd.value = 'zip';
+    check(!paste(cmd, { text: md5 }) && paste(d.body, { text: `MD5:${md5}` }) && cmd.value === `hash --check ${md5}`, `paste: a hash goes to the prompt, to check files against (${cmd.value})`);
+    cmd.value = '';
+    await run('hash');
+    await until(() => d.querySelector('#op-hash input[size]'));
+    const expect = d.querySelector('#op-hash input[size]');
+    check(!paste(expect, { text: md5 }) && !paste(expect, { text: 'two\nlines' }), "paste: text stays in an op's own field");
+
+    await run('unbase64');
+    await until(() => d.querySelector('#op-unbase64 button'));
+    await pasteFile(d.body, b64);
+    await until(() => out().includes('pasted-9') && !([...d.querySelectorAll('#op-unbase64 button')].find((b) => b.textContent === 'Decode')?.disabled ?? true));
+    press('Decode');
+    check(await until(() => made().length) && made()[0].textContent.startsWith('pasted-9.bin'), `paste: with unbase64 running, pasted base64 goes to it (${made()[0]?.textContent})`);
+
+    // The [paste] button. Its read() is a stand-in too.
+    const button = d.getElementById('paste');
+    check(button.hidden === !w.navigator.clipboard?.read, 'paste button: shown if the browser can read the clipboard');
+    let holds = null;
+    Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { read: async () => { if (!Array.isArray(holds)) throw holds; return holds; } } });
+    const item = (parts) => new w.ClipboardItem(Object.fromEntries(Object.entries(parts).map(([type, x]) => [type, new w.Blob([x], { type })])));
+    const pressPaste = async (what, test) => { holds = what; button.click(); return until(test, 3000); };
+    await pressPaste([item({ 'image/png': png, 'text/html': '<img src="a.gif">' })], () => hint().startsWith('pasted-10.png'));
+    check(listed().at(-1) === 'pasted-10.png' && hint().includes('a copied image is a new PNG'), `paste button: a picture (${listed().at(-1)} | ${hint()})`);
+    await pressPaste([item({ 'text/plain': '48 65 6c 6c 6f' })], () => listed().at(-1) === 'pasted-11.hex');
+    check(listed().at(-1) === 'pasted-11.hex', `paste button: text is a file (${listed().at(-1)})`);
+    await pressPaste([item({ 'text/plain': 'https://example.com/a.zip' })], () => cmd.value);
+    check(cmd.value === 'https://example.com/a.zip' && !d.querySelector('#net .fetch'), `paste button: a URL goes to the prompt (${cmd.value})`);
+    await pressPaste([], () => hint().includes('no picture or text'));
+    check(hint().startsWith('paste: no picture or text on the clipboard'), `paste button: says when there's nothing (${hint()})`);
+    await pressPaste(new w.DOMException('no', 'NotAllowedError'), () => hint().includes('allow'));
+    check(hint() === "paste: the browser didn't allow reading the clipboard.", `paste button: says when the browser refuses (${hint()})`);
+    cmd.value = '';
+
     // Copying. A page can't read the clipboard back without a prompt, so its write() is a stand-in.
     const copied = [];
     let refuse = null;
@@ -6335,17 +6407,17 @@ async function clipboardTests() {
     await until(() => !([...d.querySelectorAll('#op-convert button')].find((b) => b.textContent === 'Convert')?.disabled ?? true));
     press('Convert');
     await until(() => made().length);
-    check(listed().at(-1) === 'pasted-4.png' && made()[0]?.textContent.startsWith('pasted-4.gif'), `paste: with convert running, the picture goes to it (${made()[0]?.textContent})`);
+    check(listed().at(-1) === 'pasted-12.png' && made()[0]?.textContent.startsWith('pasted-12.gif'), `paste: with convert running, the picture goes to it (${made()[0]?.textContent})`);
     btn(made()[0], 'copy').click();
     await until(() => copied.length);
     await until(() => said().includes('copied'));
     const back = copied[0] && await createImageBitmap(copied[0]);
-    check(copied[0]?.type === 'image/png' && back.width === 6 && back.height === 4 && said().startsWith('pasted-4.gif: copied as a PNG'),
+    check(copied[0]?.type === 'image/png' && back.width === 6 && back.height === 4 && said().startsWith('pasted-12.gif: copied as a PNG'),
       `copy: a GIF goes on the clipboard as a PNG (${copied[0]?.type}, ${said()})`);
     refuse = new Error('not allowed');
     btn(made()[0], 'copy').click();
     await until(() => said().includes('not allowed'));
-    check(said() === "pasted-4.gif: can't copy it: not allowed", `copy: a refusal is shown (${said()})`);
+    check(said() === "pasted-12.gif: can't copy it: not allowed", `copy: a refusal is shown (${said()})`);
     refuse = null;
 
     await run('base64');

@@ -45,8 +45,8 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
   commands the README's browser table marks "untested" in Chrome and Safari.
 
 ## Home page
-- [ ] Files, pictures and URLs can be pasted, and made files copied ([../done/2027-01-01-clipboard.md](../done/2027-01-01-clipboard.md)). Left: pasted text
-  as a file (base64, hex, uuencode, SVG, checksum lists), and a `[paste]` button for phones. See [commands.md](commands.md).
+- [x] Files, pictures, URLs and text can be pasted, and made files copied ([../done/2027-01-01-clipboard.md](../done/2027-01-01-clipboard.md),
+  [../done/2027-01-01-paste-text.md](../done/2027-01-01-paste-text.md)). Left: `[copy]` for more image types. See [commands.md](commands.md).
 - [x] A file dropped with no command running lists the commands that can take it ([../done/2026-12-31-choose-command.md](../done/2026-12-31-choose-command.md)).
 - [ ] The page starts bare and `clear` strips it to one line ([../done/2026-12-31-bare-homepage.md](../done/2026-12-31-bare-homepage.md)); `help` wraps; `info`, `thanks` and `eula` are in.
 

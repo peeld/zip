@@ -17,5 +17,5 @@ Paste a screenshot, crop it, copy it back: nothing needs saving on the way.
   then Ctrl+V at the prompt and on the page.
 
 ## Not done
-- Pasted text as a file, and a `[paste]` button: [../todo/commands.md](../todo/commands.md).
+- Pasted text as a file, and a `[paste]` button: done since, in [2027-01-01-paste-text.md](2027-01-01-paste-text.md).
 - Not tried: Chrome, Safari, and files or folders copied in a real file manager.

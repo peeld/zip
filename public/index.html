@@ -61,8 +61,9 @@
 <h1 class="sr-only">cmd.zip.media</h1>
 <div class="layout">
 <div class="side">
-<div id="drop" class="drop">drop<span class="can-paste"> or paste</span> files here or <button type="button" class="link" id="choose-files">choose files</button>
+<div id="drop" class="drop">drop<span class="can-paste"> or paste</span> files<span class="wide"> here</span> or <button type="button" class="link" id="choose-files">choose files</button>
   <button type="button" class="link" id="choose-folder">choose folder</button>
+  <button type="button" class="link" id="paste" hidden>paste</button>
   <div id="files" class="files" hidden></div>
 </div>
 <!-- The banner is part of the terminal's screen, above the prompt: `clear` takes it away. -->
@@ -103,7 +104,7 @@ Everything happens locally on your computer — your files are never sent anywhe
 <div id="welcome" class="welcome" role="group" aria-label="Open files" hidden>
 <button type="button" class="link" id="welcome-close" aria-label="close">x</button>
 <p>View, Extract, Compress files.<br>All work done in the browser, not uploaded</p>
-<p>drop<span class="can-paste"> or paste</span> files here<br>or<br><button type="button" class="link" id="welcome-files">choose files</button> <button type="button" class="link" id="welcome-folder">choose folder</button></p>
+<p>drop<span class="can-paste"> or paste</span> files here<br>or<br><button type="button" class="link" id="welcome-files">choose files</button> <button type="button" class="link" id="welcome-folder">choose folder</button> <button type="button" class="link" id="welcome-paste" hidden>paste</button></p>
 </div>
 </body>
 </html>

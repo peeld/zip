@@ -2,6 +2,7 @@
 // an op has made (the [copy] link in core/products.js).
 import { filesFromDrop } from './files.js';
 import { isUrl } from './net.js';
+import { textKind, oneHash } from '../lib/textkind.js';
 
 // ---------------------------------------------------------------- pasting
 
@@ -9,7 +10,7 @@ import { isUrl } from './net.js';
 // file of that name keeps its own date, where a copied picture's is the time of the paste.
 const isPicture = (f) => (!f.name || /^image\.\w+$/i.test(f.name)) && f.type.startsWith('image/') && Date.now() - f.lastModified < 60_000;
 const ADDRESS = /^[a-z][a-z0-9+.-]*:\S*$/i;
-let count = 0; // pasted pictures so far, for their names
+let count = 0; // pasted pictures and texts so far, for their names
 
 /**
  * The files on a paste's clipboard (a DataTransfer): null if there are none to
@@ -26,23 +27,86 @@ export function pastedFiles(dt, inField = false) {
   if (inField && text && !ADDRESS.test(text) && files.every(isPicture)) return null;
   // A folder is only readable as an entry; as a file it's an empty one.
   if ([...dt.items].some((i) => i.webkitGetAsEntry?.()?.isDirectory)) return filesFromDrop(dt).then((all) => ({ files: all, note: '' }));
-  // The HTML beside the picture is only searched, never shown.
-  const fromPage = /<img\b/i.test(dt.getData('text/html'));
+  return Promise.resolve(named(files, dt.getData('text/html')));
+}
+
+/** Name the pictures among `files`. `html`: what came beside them, which is only searched, never shown. */
+function named(files, html) {
+  const fromPage = /<img\b/i.test(html);
   let note = '';
-  const named = files.map((file) => {
+  const list = files.map((file) => {
     if (!isPicture(file)) return { path: file.name, file };
     const ext = /\.(\w+)$/.exec(file.name)?.[1].toLowerCase() || file.type.slice(6).replace(/\W.*/, '');
     const name = `pasted-${++count}.${ext}`;
     if (fromPage) note = `${name}: a copied image is a new ${ext.toUpperCase()} made by the browser, without the original's metadata or animation. To keep those, save the image and drop the file.`;
     return { path: name, file: new File([file], name, { type: file.type, lastModified: file.lastModified }) };
   });
-  return Promise.resolve({ files: named, note });
+  return { files: list, note };
 }
 
-/** The URLs in pasted text, if it's nothing but URLs (on one line or several), else null. */
-export function pastedUrls(dt) {
-  const words = dt.getData('text/plain').trim().split(/\s+/);
-  return words.every(isUrl) ? words : null;
+const LONG = 1000; // characters: no command line is this long
+
+/**
+ * What to do with pasted text: { line } for the prompt (URLs, on one line or several, or a
+ * hash to check files against: `whole`, it replaces what's there), { files, note } for text that is a file now, or null to leave
+ * it to the field it's pasted in. `typed`: what's at the prompt, if the paste is there; null
+ * if it's outside any field. At the prompt one line is taken only if it can't be part of a command.
+ */
+export function pastedText(text, typed = null) {
+  const t = text.trim();
+  if (!t) return null;
+  const words = t.split(/\s+/);
+  if (words.every(isUrl)) return { line: words.join(' ') };
+  const free = !typed?.trim(); // nothing typed that the text could belong to
+  const hash = oneHash(t);
+  if (hash) return free ? { line: `hash --check ${hash}`, whole: true } : null;
+  const kind = textKind(t);
+  if (!(typed === null || /[\r\n]/.test(t) || t.length > LONG || /^data:[^,\s]*;base64,/i.test(t) || (free && kind))) return null;
+  const name = `pasted-${++count}.${kind || 'txt'}`;
+  let note = '';
+  if (kind === 'svg') {
+    // The text is saved as UTF-8 now, whatever its declaration said.
+    text = t.replace(/^(\uFEFF?<\?xml[^>]*?)\s+encoding\s*=\s*("[^"]*"|'[^']*')/i, '$1');
+    // Inside a web page an <svg> needs no namespace; in a file of its own nothing shows it without one.
+    const tag = /<svg(?=[\s>])[^>]*/i.exec(text.replace(/<!--[\s\S]*?-->/g, (c) => ' '.repeat(c.length)));
+    if (!/\sxmlns\s*=/.test(tag[0])) {
+      text = `${text.slice(0, tag.index + 4)} xmlns="http://www.w3.org/2000/svg"${text.slice(tag.index + 4)}`;
+      note = `${name}: added the xmlns that an SVG file needs (inside a web page it can be left out).`;
+    }
+  } else if (kind) text = `${t}\n`; // what reads it expects it to start on the first line
+  const file = new File([text], name, { type: kind === 'svg' ? 'image/svg+xml' : 'text/plain' });
+  return { files: [{ path: name, file }], note };
+}
+
+/** Whether the page can ask for the clipboard (the [paste] buttons). Not on a plain http: page, or in an older browser. */
+export const canRead = () => !!navigator.clipboard?.read;
+
+/**
+ * The clipboard, for the [paste] buttons: pictures as { files, note }, else pastedText's
+ * answer. Call it from a click: the browser may ask the user first. Throws an
+ * Error that says why if there's nothing to take.
+ */
+export async function readClipboard() {
+  let items;
+  try {
+    items = await navigator.clipboard.read();
+  } catch (e) {
+    throw new Error(e.name === 'NotAllowedError' ? "the browser didn't allow reading the clipboard." : `can't read the clipboard: ${e.message}`);
+  }
+  const get = async (type) => {
+    const item = items.find((i) => i.types.includes(type));
+    return item ? (await item.getType(type)).text() : '';
+  };
+  const pictures = [];
+  for (const item of items) {
+    // One picture may come in several types. SVG comes as text too, which is the better copy.
+    const type = item.types.find((t) => t === 'image/png') || item.types.find((t) => t.startsWith('image/') && t !== 'image/svg+xml');
+    if (type) pictures.push(new File([await item.getType(type)], '', { type }));
+  }
+  if (pictures.length) return named(pictures, await get('text/html'));
+  const found = pastedText(await get('text/plain') || await get('image/svg+xml'));
+  if (!found) throw new Error('no picture or text on the clipboard. Files copied in the file manager only come with the paste key (Ctrl+V, ⌘V).');
+  return found;
 }
 
 // ---------------------------------------------------------------- copying

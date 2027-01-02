@@ -41,7 +41,7 @@ full-width rule inside a padded cell pulls back by `--pad`. Lines inside
 content (table heads, input underlines, the file-list head) stay 1px dashed.
 
 ## The clipboard
-`core/clipboard.js`; the `paste` handler is at the end of `app.js`.
+`core/clipboard.js`; the `paste` handler is at the end of `app.js`. What a text is: `lib/textkind.js`.
 - **Files and pictures** are taken wherever the focus is, and go the way dropped files do. The browser calls
   every copied picture `image.png`, so they're named `pasted-1.png`, `pasted-2.png`, …. A real file called
   `image.png` keeps its name: its date is older than the paste.
@@ -49,7 +49,20 @@ content (table heads, input underlines, the file-list head) stay 1px dashed.
 - **A picture copied from a web page** (there's an `<img` in the clipboard's HTML, which is searched and never
   shown) gets a line under the prompt: it's a new PNG, without the original's metadata or animation.
 - **URLs** go to the prompt, several lines of them joined into one. They're fetched on Enter: a paste alone never connects.
-- Other text is left to the field it's pasted in.
+- **Text** pasted outside a field becomes a file, named by what it looks like, so that the right commands are offered:
+  `pasted-1.b64` (base64, or a `data:` URL with base64), `.hex` (a dump, or plain hex), `.uu`, `.svg`, a checksum list as
+  `.sha256`, `.md5`, … or `.sfv`, and anything else `.txt`. Base64 has to be padded, or mix capitals, small letters and
+  digits, or it could be a word.
+- **At the prompt** text becomes a file if it has several lines, is over 1000 characters, or is a base64 `data:` URL. One
+  line that looks like one of the kinds above is taken only while the prompt is empty. Other text stays at the
+  prompt, and text pasted in any other field stays there.
+- **A single hash** (`ba7816bf…`, `sha256:…`, or with colons) goes to the prompt as `hash --check <hash>`. Eight digits
+  (a CRC-32) could be anything, so they're only text.
+- **An SVG without `xmlns`**, as copied out of a web page, gets one: nothing draws the file otherwise. A line under the
+  prompt says so. Its `encoding="…"` is dropped, as the file is UTF-8 now.
+- **`[paste]`**, beside `[choose files]`, is for phones, which have no paste key (`navigator.clipboard.read()`). The browser may ask
+  first. It gets pictures and text only, not files copied in the file manager. It's hidden where the
+  browser can't do it: an older one, or a page on plain `http:`.
 - **`[copy]`** on a made file: text as text (up to 16 MB), PNG as it is, and JPEG, WebP, GIF, BMP and APNG as a PNG
   (the one image type browsers put on the clipboard). Other files don't have the link, nor does a browser
   with no `ClipboardItem`, or a page on plain `http:`.
