@@ -27,6 +27,8 @@ const TYPES = [
   ['pdf', 'application/pdf', 0, ascii('%PDF-')],
   ['zip', 'application/zip', 0, ascii('PK\x03\x04')],
   ['zip', 'application/zip', 0, ascii('PK\x05\x06')], // empty zip
+  ['zip', 'application/zip', 0, ascii('PK\x07\x08PK\x03\x04')], // the first part of a split zip
+  ['zip', 'application/zip', 0, ascii('PK00PK\x03\x04')], // one that was to be split, but fitted in one part
   ['gz', 'application/gzip', 0, [0x1f, 0x8b, 8]],
   ...'123456789'.split('').map((d) => ['bz2', 'application/x-bzip2', 0, ascii(`BZh${d}`)]), // and the block size digit
   ['xz', 'application/x-xz', 0, [0xfd, ...ascii('7zXZ'), 0]],

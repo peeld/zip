@@ -187,8 +187,9 @@ async function zip(file, b) {
   let entries;
   try {
     entries = await readZip(file);
-  } catch {
-    return `${kind}, damaged or cut off (no central directory)`;
+  } catch (e) {
+    if (/split zip/.test(e.message)) return `${kind} (${e.message})`;
+    return le32(b, 0) === 0x08074b50 ? 'the first part of a split Zip archive' : `${kind}, damaged or cut off (no central directory)`;
   }
   const names = new Set(entries.map((e) => e.name));
   const has = (re) => entries.some((e) => re.test(e.name));
@@ -205,6 +206,7 @@ async function zip(file, b) {
   const parts = [`${kind}, ${files} file${files === 1 ? '' : 's'}`];
   const enc = [...new Set(entries.filter((e) => e.encrypted).map((e) => e.encryption))];
   if (enc.length) parts.push(`encrypted (${enc.join(', ')})`);
+  if (file.partSizes) parts.push(`in ${file.partSizes.length} parts`);
   return parts.join(', ');
 }
 

@@ -388,7 +388,7 @@ async function sniff(files) {
 }
 
 /**
- * If `files` are parts of one split file (a.7z.001, … or a.part1.rar, …), the file they make with the other parts on
+ * If `files` are parts of one split file (a.7z.001, …, a.part1.rar, … or a.z01, …, a.zip), the file they make with the other parts on
  * the list: { file: { path, file }, types, count }. Or { why } if one is missing. Null when they're to be taken
  * as they are: not parts, no op reads what they make, or `op`, the one that gets them, takes any file (hash, zip).
  * A Blob of Blobs only points at them, so nothing is copied.
@@ -398,10 +398,23 @@ async function joinSplit(files, op = null) {
   const set = splitSet(files, uploaded);
   if (!set) return null;
   const name = set.path.slice(set.path.lastIndexOf('/') + 1);
-  const { parts, missing } = set;
+  let { parts, missing } = set;
+  const type = async (p) => (await sniff([p]))[0];
+  const zip = set.style === 'zip', rar = !zip && set.style !== 'numbers';
   // Every part of a RAR set is a RAR archive, and one that isn't only looks like a part by its name.
-  const isRar = async (p) => (await sniff([p]))[0] === 'rar';
-  if (set.rar && !(await isRar(parts[0]) && await isRar(parts[parts.length - 1]))) return null;
+  if (rar && !(await type(parts[0]) === 'rar' && await type(parts[parts.length - 1]) === 'rar')) return null;
+  // The first part of a zip set starts like a zip, and the last says how many parts there are.
+  if (zip) {
+    const first = set.byNumber.get(1), last = set.byNumber.get(0);
+    if (first && await type(first) !== 'zip') return null;
+    if (last) {
+      const count = await (await import('./lib/zip.js')).zipParts(last.file);
+      if (count < 2) return null; // a whole zip, or none
+      const numbers = Array.from({ length: count - 1 }, (_, i) => i + 1);
+      missing = numbers.filter((n) => !set.byNumber.has(n));
+      parts = [...numbers.map((n) => set.byNumber.get(n)), last];
+    }
+  }
   if (missing.length) {
     if (!openerFor(OPS, [{ path: set.path, file: new File([], name) }])) return null;
     const few = missing.slice(0, 5).map(set.ext).join(', ') + (missing.length > 5 ? ', …' : '');
@@ -409,9 +422,10 @@ async function joinSplit(files, op = null) {
   }
   if (parts.length < 2) return null;
   const file = { path: set.path, file: new File(parts.map((p) => p.file), name, { lastModified: parts[0].file.lastModified }) };
+  if (zip) file.file.partSizes = parts.map((p) => p.file.size); // for lib/zip.js: places in a split zip are counted from a part's start
   const types = await sniff([file]);
   // scan.tif.001 and scan.tif.002 may be two whole images: a part has no start of its own.
-  if (!set.rar && types[0] && (await sniff([parts[1]]))[0] === types[0]) return null;
+  if (set.style === 'numbers' && types[0] && (await sniff([parts[1]]))[0] === types[0]) return null;
   return openerFor(OPS, [file], types) ? { file, types, count: parts.length } : null;
 }
 

@@ -130,6 +130,17 @@ doesn't check the CRC.
   zips built by hand for xz and zstd (`hand_zip` in `test/run_tests.py`).
   A corrupt bzip2 entry and a PPMd one. 7-Zip's `-mm=Deflate64` too.
 
+### Split zips
+- `a.z01`, `a.z02`, …, and `a.zip` last. They come as one Blob, the parts end to end (`joinSplit`), with their sizes as
+  `blob.partSizes`: a zip gives each place as a part number and an offset from that part's start, and nothing in it says how
+  long the parts are. `readZip` turns both into an offset in the Blob (`partOffsets`), so the rest of the code sees an ordinary zip.
+- The end record's "number of this disk" is the last part's, from 0. `zipParts(blob)` reads it, so the shell can name every missing part.
+- ZIP64: the part number is the last thing in the extra field, 4 bytes, and only there when the plain one is 65535.
+- The first part starts with `PK 07 08`, then the first local header. A zip that was to be split but fitted in one part
+  may start that way too, or with `PK00`. `sniffFile` knows both.
+- In a zip with one part, part numbers are ignored, as they always were: some tools write nonsense there.
+- `a.zip.001`, … (7-Zip) is another thing: an ordinary zip cut into pieces, with no part numbers.
+
 ### Names (`lib/codepage.js`)
 In this order:
 - The Unicode path field (0x7075, Info-ZIP), if its CRC matches the plain name.

@@ -1,5 +1,5 @@
 // Browser side of test/run_tests.py. Exercises lib/zip.js, core helpers and every op, then POSTs results.
-import { createZip, readZip, entryBlob, peekEntry } from '../public/lib/zip.js';
+import { createZip, readZip, zipParts, entryBlob, peekEntry } from '../public/lib/zip.js';
 import { aesEncryptBlock, aesCtr, aesKeys, pbkdf2Sha1 } from '../public/lib/zipcrypt.js';
 import { decodeText, hexDump, viewer } from '../public/core/viewer.js';
 import { safePath, acceptsFiles, pickOp, openerFor, openersFor, opsFor, splitSet } from '../public/core/files.js';
@@ -123,6 +123,32 @@ async function run() {
       check((await names('names-7075.zip', 'cp866')).startsWith('名前.txt,'), "readZip: Info-ZIP's Unicode name beats a chosen page");
       const ids = OPS.find((o) => o.id === 'unzip').options[0].values.map(([id]) => id);
       check(ids.join() === ['auto', ...Object.keys(NAME_PAGES)].join(), 'unzip: the code pages in the registry are those in lib/codepage.js');
+    }
+
+    // Split zips (a.z01, …, a.zip): the parts end to end, with their sizes.
+    {
+      const msg = async (p) => { try { await p; return ''; } catch (e) { return e.message; } };
+      const join = (blobs) => Object.assign(new Blob(blobs), { partSizes: blobs.map((b) => b.size) });
+      for (const z of manifest.splitZips) {
+        const parts = await Promise.all(z.parts.map(fx2)), n = parts.length, last = parts[n - 1];
+        const zip = join(parts), entries = await readZip(zip), bad = [];
+        for (const name of z.check) {
+          const e = entries.find((x) => x.name === name);
+          if (!e || !same(await bytes(await entryBlob(zip, e, undefined, { password: z.password })), await bytes(await fx2(name === 'big.bin' ? name : `src/${name}`)))) bad.push(name);
+        }
+        check(!bad.length && await zipParts(last) === n, `${z.name}: a split zip in ${n} parts, ${z.check.length} files match ${bad}`);
+        const said = [await msg(readZip(join(parts.slice(1)))), await msg(readZip(new Blob(parts))), await msg(readZip(parts[0]))];
+        check(said[0] === `this zip is in ${n} parts, and ${n - 1} are here` && said[1].startsWith(`this is a split zip with its ${n} parts joined into one file`) && said[2] === 'Not a zip file',
+          `${z.name}: a part missing, parts joined without their sizes, the first part alone (${said.join(' | ')})`);
+      }
+      const [s] = manifest.splitZips, n = s.parts.length, last = await fx2(`${s.name}.zip`);
+      const alone = await msg(readZip(last));
+      check(alone.startsWith(`this is the last of the ${n} parts of a split zip: add the others too (.z01`), `readZip: the last part alone (${alone})`);
+      const unsplit = await fx2('unsplit.zip');
+      check(await zipParts(unsplit) === 1 && (await readZip(unsplit)).length > 0 && await sniffFile(unsplit) === 'zip' && await zipParts(new Blob(['no'])) === 0,
+        'readZip: a zip that was to be split but fitted in one part');
+      const d = [await describeFile(await fx2(s.parts[0])), await describeFile(join(await Promise.all(s.parts.map(fx2))))].map((x) => x.text);
+      check(d[0] === 'the first part of a split Zip archive' && d[1].endsWith(`, in ${n} parts`), `describeFile: a split zip (${d.join(' | ')})`);
     }
 
     // 2. Corrupt data must be detected.
@@ -3363,7 +3389,7 @@ async function run() {
     check(set(['d/a.7z.002', 'd/a.7z.001']) === 'd/a.7z: .001 .002' && set(['a.7z.002'], ['a.7z.003', 'a.7z.001', 'b.7z.001', 'd/a.7z.004', 'a.7z.002', 'a.7z']) === 'a.7z: .001 .002 .003',
       `splitSet: the parts in order, with the others on the list (${set(['d/a.7z.002', 'd/a.7z.001'])})`);
     check(set(['a.7z.004', 'a.7z.002']) === 'a.7z: .002 .004 no 1,3' && set(['a.7z.999', 'a.7z.1000']).startsWith('a.7z: .999 1000 no 1,2,'), 'splitSet: the missing parts');
-    check([['a.7z'], ['a.7z.001', 'b.7z.002'], ['a.7z.001', 'notes.txt'], ['a.7z.01'], ['a.7z.000'], ['log.001', 'log.002'], ['a.rar'], ['a.rar', 'b.rar'], ['a.part0.rar'], ['a.part1.rar', 'b.part2.rar'], ['a.rar', 'a.part2.rar'], ['a.z01'], []].every((x) => set(x) === null), 'splitSet: not the parts of one file');
+    check([['a.7z'], ['a.7z.001', 'b.7z.002'], ['a.7z.001', 'notes.txt'], ['a.7z.01'], ['a.7z.000'], ['log.001', 'log.002'], ['a.rar'], ['a.rar', 'b.rar'], ['a.part0.rar'], ['a.part1.rar', 'b.part2.rar'], ['a.rar', 'a.part2.rar'], ['a.zip'], ['a.zip', 'b.zip'], ['a.zip', 'b.z01'], ['a.z00'], ['a.z5'], ['.z01'], []].every((x) => set(x) === null), 'splitSet: not the parts of one file');
     const rarSet = (names, all) => {
       const on = (all || names).map((n) => f(n)), s = splitSet(names.map((n) => on.find((x) => x.path === n)), on);
       return s && `${s.path}: ${s.parts.map((p) => p.path).join(' ')}${s.missing.length ? ` no ${s.missing.map(s.ext)}` : ''}`;
@@ -3373,6 +3399,8 @@ async function run() {
     const r00 = Array.from({ length: 101 }, (_, i) => `a.${i < 100 ? 'r' : 's'}${String(i % 100).padStart(2, '0')}`);
     check(rarSet(['a.rar'], ['a.r01', 'a.r00', 'a.rar', 'a.part1.rar']) === 'a.rar: a.rar a.r00 a.r01' && rarSet(['a.r01']) === 'a.rar: a.r01 no .rar,.r00'
       && rarSet([...r00.slice(0, 99), 'a.s00', 'a.rar']).endsWith(' a.r98 a.s00 no .r99') && rarSet([...r00, 'a.rar']).endsWith(' a.r99 a.s00'), `splitSet: a RAR set with its older names (${rarSet(['a.r01'])})`);
+    check(rarSet(['a.zip'], ['a.z02', 'a.zip', 'a.z01', 'b.z03']) === 'a.zip: a.z01 a.z02 a.zip' && rarSet(['a.Z01']) === 'a.zip: a.Z01 no .zip' && rarSet(['a.z03', 'a.z01']) === 'a.zip: a.z01 a.z03 no .z02,.zip'
+      && rarSet(['a.z100', 'a.zip']).includes('no .z01,'), `splitSet: a split zip (${rarSet(['a.z03', 'a.z01'])})`);
     const id = (files, cur) => pickOp(OPS, files, cur)?.id;
     check(id([zipF]) === 'unzip', 'pickOp: one zip -> unzip');
     check(id([zipF, zipF]) === 'zip' && id([jpg]) === 'zip', 'pickOp: other files -> zip');
@@ -5678,6 +5706,40 @@ async function shellTests() {
     clearFiles();
     type('clear');
     await submit();
+    // A split zip: its .zip comes last, and says how many parts there are.
+    const split = (await (await fetch('/fixtures/manifest.json')).json()).splitZips.find((z) => z.name === 'split'), count = split.parts.length;
+    const zipParts4 = await Promise.all(split.parts.map(fx2));
+    const zipPart = (n, name = 'pics') => new w.File([zipParts4[n]], split.parts[n].replace('split', name));
+    const unzipped = () => d.querySelector('#out #op-unzip')?.textContent || '';
+    await dropFiles(zipPart(0));
+    await until(() => out2().includes('add .zip too'));
+    const noEnd = out2().includes('pics.zip is split, and not all of it is here: add .zip too.');
+    await dropFiles(zipPart(count - 1));
+    await until(() => out2().includes('add .z02'));
+    const noMiddle = out2().includes('not all of it is here: add .z02') && !menu().includes('unzip');
+    await dropFiles(...zipParts4.slice(1, -1).map((_, i) => zipPart(i + 1)));
+    await until(() => menu()[0] === 'unzip');
+    check(noEnd && noMiddle && menu()[0] === 'unzip' && out2().startsWith(`pics.zip, in ${count} parts: Zip archive, `), `shell: a split zip is joined (${noEnd}, ${noMiddle}, ${menu()} | ${out2().slice(0, 90)})`);
+    [...d.querySelectorAll('#out .help button.cmd')].find((b) => b.textContent === 'unzip').click();
+    await until(() => unzipped().includes('pics.zip: '));
+    const zipWhole = unzipped();
+    await dropFiles(zipPart(count - 1, 'late'));
+    await until(() => unzipped().includes('add the others too'));
+    const zipAlone = unzipped();
+    await dropFiles(...zipParts4.slice(0, -1).map((_, i) => zipPart(i, 'late')));
+    await until(() => unzipped().includes(`In ${count} parts`));
+    check(zipWhole.includes(`In ${count} parts`) && zipAlone.includes(`late.zip: this is the last of the ${count} parts of a split zip`) && unzipped().includes('late.zip: '),
+      `shell: unzip opens a split zip (${zipWhole.slice(0, 90)} | ${zipAlone.slice(0, 120)} | ${unzipped().slice(0, 90)})`);
+    clearFiles();
+    type('clear');
+    await submit();
+    const notSplit = await fx2('infozip.zip');
+    await dropFiles(new w.File([notSplit], 'x.zip'), new w.File([zipParts4[0]], 'x.z01'));
+    await until(() => menu().length);
+    check(out2().startsWith('2 files') && !out2().includes('is split'), `shell: a whole zip beside a stray .z01 isn't joined (${out2().slice(0, 60)})`);
+    clearFiles();
+    type('clear');
+    await submit();
     await dropFiles(new w.File(['not a rar'], 'x.r00'));
     await until(() => menu().length);
     check(menu().includes('hash') && !out2().includes('is split'), `shell: a file that only has a part's name isn't taken for one (${out2().slice(0, 60)})`);
@@ -5887,7 +5949,7 @@ const stage = (area, fn, name, ms = 30000) => () => wants(area) && Promise.race(
 run()
   .then(stage('shell', optionsTests, 'optionsTests'))
   .then(stage('shell', async () => storeTests(), 'storeTests'))
-  .then(stage('shell', shellTests, 'shellTests'))
+  .then(stage('shell', shellTests, 'shellTests', 60000)) // mostly short waits, about 30 s of them
   .then(stage('url', urlTests, 'urlTests'))
   .then(stage('csp', wasmTests, 'wasmTests'))
   .then(stage('csp', workerTests, 'workerTests'))

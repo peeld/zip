@@ -1,4 +1,5 @@
 // Op: open a zip, list its contents, save single files or extract everything.
+// The parts of a split zip (a.z01, …, a.zip) come as one file (joinSplit in app.js).
 // Encrypted entries (ZipCrypto, WinZip AES) take the password typed in the panel.
 // --names picks the code page of old file names, when the guess is wrong (lib/codepage.js). The password is tried in it too.
 import { archiveOp } from '../../core/archive.js';
@@ -14,6 +15,7 @@ export const mount = archiveOp({
     const kinds = [...new Set(locked.map((e) => e.encryption === 'strong' ? "PKWARE strong encryption, which isn't supported" : e.encryption))];
     const all = locked.length === entries.filter((e) => !e.dir).length;
     const notes = [
+      file.partSizes && `In ${file.partSizes.length} parts`,
       locked.length && `${all ? 'All' : locked.length} encrypted (${kinds.join(', ')})`,
       readAs ? `Old file names, read as ${readAs}${page ? '' : ' (a guess: if they look wrong, pick another with -O)'}`
         : page && `${locked.length ? 'The code page is only used for the password' : "The code page isn't used"}: every name is plain ASCII or Unicode`,

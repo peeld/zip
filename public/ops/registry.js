@@ -72,7 +72,7 @@ export const GROUPS = { general: 'any file', archive: 'archives', compress: 'com
 export const OPS = [
   { id: 'unzip', group: 'archive', title: 'Open a zip', description: 'View the files in a zip archive and extract them.',
     // An OpenRaster / Krita image is a zip too: convert reads it, unzip only while running.
-    input: { accept: '.zip,application/zip', sniff: ['zip'], running: ['ora', 'kra'] },
+    input: { accept: '.zip,application/zip', sniff: ['zip'], running: ['ora', 'kra'], split: 'zip' },
     // -O as in Info-ZIP's unzip. Not remembered: it would garble the next zip's names.
     options: [{ name: 'names', short: 'O', type: 'choice', values: NAME_PAGES, default: 'auto', remember: false,
       aliases: { ibm437: 'cp437', ibm850: 'cp850', ibm852: 'cp852', ibm866: 'cp866', 'windows-1250': 'cp1250', 'windows-1251': 'cp1251', 'windows-1252': 'cp1252',

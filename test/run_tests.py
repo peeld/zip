@@ -93,6 +93,7 @@ def make_fixtures(work: Path) -> dict:
 
     zips += make_method_zips(work, src, names)
     crypt_zips = make_crypt_zips(work, src, names)
+    split_zips = make_split_zips(work, src, names)
     name_zips, codepage_zips = make_name_zips(work), make_codepage_crypt_zips(work)
 
     # Flip a byte inside the compressed data of the only entry.
@@ -163,7 +164,7 @@ def make_fixtures(work: Path) -> dict:
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
                                                     "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "cabs": cabs, "lhas": lhas, "rars": rars, "compresses": compresses, "squashfs": sqfs,
-                                                    "images": images, "isos": isos, "cryptZips": crypt_zips, "nameZips": name_zips, "codepageZips": codepage_zips, "zlibs": zlibs}))
+                                                    "images": images, "isos": isos, "cryptZips": crypt_zips, "splitZips": split_zips, "nameZips": name_zips, "codepageZips": codepage_zips, "zlibs": zlibs}))
     return {"zips": zips}
 
 
@@ -206,6 +207,44 @@ def make_method_zips(work: Path, src: Path, names: list) -> list:
     bad[len(bad) // 2] ^= 0x55
     hand_zip(work / "corrupt-bzip2.zip", [("hello.txt", SOURCES["hello.txt"], 12, bytes(bad))])
     return zips
+
+
+def make_split_zips(work: Path, src: Path, names: list) -> list:
+    """Split zips (a.z01, a.z02, …, a.zip): Info-ZIP's `zip -s`, plain, ZIP64 and encrypted, and one by hand with parts of
+    uneven sizes, a central directory that crosses from one part to the next, and part numbers in the ZIP64 field.
+    Each: { name, parts (files, in order), check, password }."""
+    tree = work / "split-src"
+    shutil.copytree(src, tree)
+    (work / "big.bin").write_bytes(random.Random(7).randbytes(150_000))
+    shutil.copy(work / "big.bin", tree)
+    out = []
+    for name, args in (("split", []), ("split64", ["-fz"]), ("splitenc", ["-P", "secret"])):
+        subprocess.run(["zip", "-qr", "-s", "64k", *args, str(work / f"{name}.zip"), "."], cwd=tree, check=True)
+        parts = sorted(p.name for p in work.glob(f"{name}.z[0-9]*")) + [f"{name}.zip"]
+        assert len(parts) > 2
+        out.append({"name": name, "parts": parts, "check": [*names, "big.bin"], "password": "secret" if args[:1] == ["-P"] else None})
+    subprocess.run(["zip", "-qr", "-s", "50m", str(work / "unsplit.zip"), "."], cwd=src, check=True)
+
+    parts, cd = [bytearray(b"PK\x07\x08")], []
+    for i, n in enumerate(names):
+        data, raw = SOURCES[n], n.encode()
+        crc = zlib.crc32(data)
+        cd.append(struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 45, 45, 0x800, 0, 0, 0x21, crc, len(data), len(data),
+                              len(raw), 16, 0, 0xFFFF, 0, 0, 0xFFFFFFFF) + raw + struct.pack("<HHQI", 1, 12, len(parts[-1]), len(parts) - 1))
+        parts[-1] += struct.pack("<IHHHHHIIIHH", 0x04034B50, 45, 0x800, 0, 0, 0x21, crc, len(data), len(data), len(raw), 0) + raw
+        cut = len(data) * (i % 3) // 3  # the data of most files crosses into the next part
+        parts[-1] += data[:cut]
+        if i % 3:
+            parts.append(bytearray())
+        parts[-1] += data[cut:]
+    cd_disk, cd_at = len(parts) - 1, len(parts[-1])
+    parts[-1] += b"".join(cd[:2])
+    parts.append(bytearray(b"".join(cd[2:]) + struct.pack("<IHHHHIIH", 0x06054B50, len(parts), cd_disk, len(cd) - 2, len(cd), len(b"".join(cd)), cd_at, 0)))
+    files = [f"splithand.z{i + 1:02}" for i in range(len(parts) - 1)] + ["splithand.zip"]
+    for f, p in zip(files, parts):
+        (work / f).write_bytes(p)
+    out.append({"name": "splithand", "parts": files, "check": names, "password": None})
+    return out
 
 
 def make_name_zips(work: Path) -> list:

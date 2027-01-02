@@ -300,11 +300,14 @@ no code of its own.
 - A RAR set is joined too, as `a.rar`: `a.part1.rar`, `a.part2.rar`, … or the older `a.rar`, `a.r00`, …, `a.r99`, `a.s00`. Each part
   is a RAR archive with headers of its own, which `lib/rar.js` knows about (formats.md, "RAR"). `joinSplit` checks that
   the first and last part really are RAR: other programs use names like `.r00` too.
+- A zip set is joined as `a.zip`: `a.z01`, `a.z02`, … and `a.zip`, the last. The `.zip` says how many parts there are, so every missing one
+  is named. Places in it are counted from the start of a part, so the `File` has the parts' sizes as `partSizes` (formats.md, "Split zips").
+  A whole `.zip` beside a stray `.z01` is left alone.
 - The other parts come from the list, so they can arrive one at a time, in any order, and any part's name opens the whole.
-- A gap in the numbers is named ("add .002 too"). A missing last part can't be seen: the reader says the file is cut off.
+- A gap in the numbers is named ("add .002 too"). A missing last part can't be seen, except in a zip set: the reader says the file is cut off.
 - Ops that take any file (hash, zip) get the parts as they are. So does every op when nothing reads the whole, or
   when the second part has the same type as the whole: `scan.tif.001` and `scan.tif.002` are then two images.
-- `input.split` only makes the file chooser offer the parts while that op runs: `numbers` is .001 to .099, `rar` is .r00 to .r99.
+- `input.split` only makes the file chooser offer the parts while that op runs: `numbers` is .001 to .099, `rar` is .r00 to .r99, `zip` is .z01 to .z99 and .001 to .099.
 
 Folders and several files aren't sniffed. brotli has no magic number, so a
 `.br` goes to `unbrotli` by name only. Legacy `.lzma` has none either:

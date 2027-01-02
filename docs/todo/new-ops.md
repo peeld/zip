@@ -99,7 +99,7 @@ and add their content type to the registry `sniff` list (see
 - [x] un7z: passwords ([../done/2027-01-01-un7z-passwords.md](../done/2027-01-01-un7z-passwords.md)).
 - [x] un7z: BCJ2 ([../done/2027-01-01-un7z-bcj2.md](../done/2027-01-01-un7z-bcj2.md)).
 - [x] un7z: PPMd ([../done/2027-01-01-un7z-ppmd.md](../done/2027-01-01-un7z-ppmd.md)).
-- [x] un7z: split archives ([../done/2027-01-01-split-files.md](../done/2027-01-01-split-files.md)). RAR's own way is read too (below); zip's (.z01) isn't.
+- [x] un7z: split archives ([../done/2027-01-01-split-files.md](../done/2027-01-01-split-files.md)). RAR's own way is read too, and zip's (.z01: [../done/2027-01-01-unzip-split.md](../done/2027-01-01-unzip-split.md)).
 - [ ] un7z: CTime / ATime and Windows attributes (hidden, read-only) are
   read past, not shown.
 - [ ] unzstd: dictionaries (`zstd -D`). Rare in files; would need a way to

@@ -10,9 +10,10 @@
 // xz (95) entries (7-Zip, WinZip, Python's zipfile write them): their decoders
 // (lib/inflate.js, bzip2.js, lzma.js, zstd.js, xz.js) are only downloaded when
 // such an entry is opened. Encrypted entries (ZipCrypto and WinZip AES:
-// lib/zipcrypt.js) take a password; writing makes AES-256 ones.
-// Not supported: PKWARE strong encryption, split/spanned archives, other
-// compression methods (PPMd, implode, …).
+// lib/zipcrypt.js) take a password; writing makes AES-256 ones. Split archives
+// (a.z01, a.z02, …, a.zip) are read from their parts put end to end.
+// Not supported: PKWARE strong encryption, other compression methods (PPMd,
+// implode, …), writing split archives.
 
 import { crc32Update } from './crc32.js';
 import { offload } from './offload.js';
@@ -28,6 +29,7 @@ const SIG_CENTRAL = 0x02014b50;
 const SIG_EOCD = 0x06054b50;
 const SIG_EOCD64 = 0x06064b50;
 const SIG_EOCD64_LOC = 0x07064b50;
+const SIG_SPLIT = 0x08074b50; // what the first part of a split zip starts with
 
 const FLAG_UTF8 = 0x0800;
 const FLAG_ENCRYPTED = 0x0001;
@@ -288,41 +290,90 @@ function utf8Name(bytes, flagged) {
 }
 
 /**
+ * The end record, with what the ZIP64 one adds: { count, cdSize, cdOffset, cdDisk, disk }.
+ * Parts ("disks") count from 0, and `disk` is the last one: this record's own. `at(disk, offset)`
+ * turns a place in a part into one in `blob`. Null if there's no end record.
+ */
+async function readEnd(blob) {
+  const tailLen = Math.min(blob.size, 22 + MAX16 + 20);
+  const tail = await readBytes(blob, blob.size - tailLen, blob.size);
+  const tv = view(tail);
+  let p = tail.length - 22;
+  while (p >= 0 && tv.getUint32(p, true) !== SIG_EOCD) p--;
+  if (p < 0) return null;
+  const end = {
+    disk: tv.getUint16(p + 4, true),
+    cdDisk: tv.getUint16(p + 6, true),
+    count: tv.getUint16(p + 10, true),
+    cdSize: tv.getUint32(p + 12, true),
+    cdOffset: tv.getUint32(p + 16, true),
+  };
+  const lp = p - 20;
+  if (lp >= 0 && tv.getUint32(lp, true) === SIG_EOCD64_LOC) {
+    end.loc = { disk: tv.getUint32(lp + 4, true), offset: Number(tv.getBigUint64(lp + 8, true)) };
+    if (end.disk === MAX16) end.disk = Math.max(0, tv.getUint32(lp + 16, true) - 1);
+  }
+  return end;
+}
+
+/** How many parts the zip that ends with `blob` is split into: 1 if it isn't split, 0 if `blob` isn't the end of a zip. */
+export async function zipParts(blob) {
+  const end = await readEnd(blob);
+  return end ? end.disk + 1 : 0;
+}
+
+/**
+ * (part, offset in it) -> offset in `blob`. A split zip comes as one Blob, its parts end to end, with
+ * their sizes as `blob.partSizes` (joinSplit in app.js). Nothing in the zip itself says where each part starts.
+ */
+async function partOffsets(blob, last) {
+  const sizes = blob.partSizes;
+  if (!last) return (disk, offset) => offset; // not split: whatever the entries say about parts
+  if (!sizes) {
+    const first = await readBytes(blob, 0, 4);
+    const joined = first.length === 4 && view(first).getUint32(0, true) === SIG_SPLIT;
+    return (disk, offset) => {
+      if (disk === last && !joined) return offset;
+      throw new Error(joined ? `this is a split zip with its ${last + 1} parts joined into one file, so where each part started is lost: add the parts themselves`
+        : `this is the last of the ${last + 1} parts of a split zip: add the others too (.z01${last > 1 ? `${last > 2 ? ' to' : ','} .z${String(last).padStart(2, '0')}` : ''})`);
+    };
+  }
+  if (sizes.length !== last + 1) throw new Error(`this zip is in ${last + 1} parts, and ${sizes.length} are here`);
+  const starts = [0];
+  for (const n of sizes) starts.push(starts[starts.length - 1] + n);
+  return (disk, offset) => {
+    if (disk > last) throw new Error('Corrupt central directory');
+    return starts[disk] + offset;
+  };
+}
+
+/**
  * List the entries of a zip archive. Only the central directory is read,
  * so this is fast even for very large archives.
+ * The parts of a split zip come as one Blob (see partOffsets).
  * An entry has `codePage` ('CP437') when its name was read in an old code page.
  * @param {Blob} blob
  * @param {{ names?: string }} [options]  names: the code page (a key of lib/codepage.js
  *   NAME_PAGES) of the names that don't say they're UTF-8. Guessed if not given.
  */
 export async function readZip(blob, { names: namePage } = {}) {
-  const tailLen = Math.min(blob.size, 22 + MAX16 + 20);
-  const tail = await readBytes(blob, blob.size - tailLen, blob.size);
-  const tv = view(tail);
+  const end = await readEnd(blob);
+  if (!end) throw new Error('Not a zip file');
+  let { count, cdSize, cdOffset, cdDisk } = end;
+  const at = await partOffsets(blob, end.disk);
 
-  let p = -1;
-  for (let i = tail.length - 22; i >= 0; i--) {
-    if (tv.getUint32(i, true) === SIG_EOCD) { p = i; break; }
-  }
-  if (p < 0) throw new Error('Not a zip file');
-
-  let count = tv.getUint16(p + 10, true);
-  let cdSize = tv.getUint32(p + 12, true);
-  let cdOffset = tv.getUint32(p + 16, true);
-
-  if (count === MAX16 || cdSize === MAX32 || cdOffset === MAX32) {
-    const lp = p - 20;
-    if (lp >= 0 && tv.getUint32(lp, true) === SIG_EOCD64_LOC) {
-      const at = Number(tv.getBigUint64(lp + 8, true));
-      const z = view(await readBytes(blob, at, at + 56));
-      if (z.getUint32(0, true) !== SIG_EOCD64) throw new Error('Corrupt ZIP64 record');
-      count = Number(z.getBigUint64(32, true));
-      cdSize = Number(z.getBigUint64(40, true));
-      cdOffset = Number(z.getBigUint64(48, true));
-    }
+  if (end.loc && (count === MAX16 || cdSize === MAX32 || cdOffset === MAX32 || cdDisk === MAX16)) {
+    const from = at(end.loc.disk, end.loc.offset);
+    const z = view(await readBytes(blob, from, from + 56));
+    if (z.byteLength < 56 || z.getUint32(0, true) !== SIG_EOCD64) throw new Error('Corrupt ZIP64 record');
+    cdDisk = z.getUint32(20, true);
+    count = Number(z.getBigUint64(32, true));
+    cdSize = Number(z.getBigUint64(40, true));
+    cdOffset = Number(z.getBigUint64(48, true));
   }
 
-  const cd = await readBytes(blob, cdOffset, cdOffset + cdSize);
+  const cdStart = at(cdDisk, cdOffset);
+  const cd = await readBytes(blob, cdStart, cdStart + cdSize);
   const v = view(cd);
   const entries = [];
   const oldNames = []; // { entry, bytes }: to read in a code page
@@ -342,6 +393,7 @@ export async function readZip(blob, { names: namePage } = {}) {
     const nl = v.getUint16(q + 28, true);
     const xl = v.getUint16(q + 30, true);
     const cl = v.getUint16(q + 32, true);
+    let disk = v.getUint16(q + 34, true);
     let offset = v.getUint32(q + 42, true);
     const nameBytes = cd.subarray(q + 46, q + 46 + nl);
     // A chosen page also goes for names that happen to be valid UTF-8, as a few short Shift-JIS or Cyrillic ones are.
@@ -357,7 +409,8 @@ export async function readZip(blob, { names: namePage } = {}) {
         let f = x + 4;
         if (size === MAX32) { size = Number(v.getBigUint64(f, true)); f += 8; }
         if (compressedSize === MAX32) { compressedSize = Number(v.getBigUint64(f, true)); f += 8; }
-        if (offset === MAX32) { offset = Number(v.getBigUint64(f, true)); }
+        if (offset === MAX32) { offset = Number(v.getBigUint64(f, true)); f += 8; }
+        if (disk === MAX16 && f + 4 <= x + 4 + len) disk = v.getUint32(f, true);
       } else if (id === 0x9901 && len >= 7 && x + 11 <= xEnd) {
         // WinZip AES: version (1 = AE-1, 2 = AE-2: no CRC), 'AE', strength (1-3), the real method.
         aes = { version: v.getUint16(x + 4, true), strength: v.getUint8(x + 8), method: v.getUint16(x + 9, true) };
@@ -378,7 +431,7 @@ export async function readZip(blob, { names: namePage } = {}) {
       compressedSize,
       method: isAes ? aes.method : method,
       crc,
-      offset,
+      offset: at(disk, offset),
       encrypted,
       lastModified: fromDos(date, time),
     };

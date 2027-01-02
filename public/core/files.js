@@ -46,22 +46,27 @@ export async function filesFromDrop(dt) {
 }
 
 const two = (n) => String(n).padStart(2, '0');
-/** What the chooser adds for an op that reads split files, by its `input.split`: .001 to .099, or .r00 to .r99. */
+const upTo99 = (start) => Array.from({ length: 99 }, (_, i) => `${start}${two(i + 1)}`).join();
+/** What the chooser adds for an op that reads split files, by its `input.split`: .001 to .099, .r00 to .r99, or .z01 to .z99 (and .001: 7-Zip cuts a zip that way). */
 export const PART_NAMES = {
-  numbers: Array.from({ length: 99 }, (_, i) => `.0${two(i + 1)}`).join(),
+  numbers: upTo99('.0'),
+  zip: `${upTo99('.z')},${upTo99('.0')}`,
   rar: Array.from({ length: 100 }, (_, i) => `.r${two(i)}`).join(),
 };
 
 /**
  * What a part's name says: { path (of the whole), n (its number, from 1), style, ext (n -> the end of that part's name) }, or null.
  * Besides a.7z.001: RAR's a.part1.rar (or .part01.rar), and its older a.rar, a.r00, …, a.r99, a.s00.
- * Any a.rar may be the first of an old set: splitSet looks for the others.
+ * Any a.rar may be the first of an old set: splitSet looks for the others. And zip's a.z01, a.z02, …, with a.zip
+ * the last: that one is number 0, as its name doesn't say how many come before it.
  */
 function partOf(path) {
   let m = /^(.+\.[^./]+)\.(\d{3,})$/.exec(path);
   if (m) return Number(m[2]) ? { path: m[1], n: Number(m[2]), style: 'numbers', ext: (n) => `.${String(n).padStart(3, '0')}` } : null;
   m = /^(.*[^/])\.part(\d+)\.rar$/i.exec(path);
   if (m) return Number(m[2]) ? { path: `${m[1]}.rar`, n: Number(m[2]), style: 'rar', ext: (n) => `.part${String(n).padStart(m[2].length, '0')}.rar` } : null;
+  m = /^(.*[^/])\.(?:zip|z(\d{2,}))$/i.exec(path);
+  if (m) return m[2] && !Number(m[2]) ? null : { path: `${m[1]}.zip`, n: Number(m[2] || 0), style: 'zip', ext: (n) => (n ? `.z${two(n)}` : '.zip') };
   m = /^(.*[^/])\.(?:rar|([r-v])(\d\d))$/i.exec(path);
   if (!m) return null;
   const r = 'r'.charCodeAt(0), n = m[2] ? (m[2].toLowerCase().charCodeAt(0) - r) * 100 + Number(m[3]) + 2 : 1;
@@ -69,10 +74,10 @@ function partOf(path) {
 }
 
 /**
- * A file cut into numbered parts (`a.7z.001`, `a.7z.002`, … as 7-Zip does), or a RAR set (partOf): if `files` are all
- * parts of the same one, { path ('a.7z', with its folder), parts (entries, in order), rar (a RAR set), missing
- * (numbers with no part, up to the last one there is), ext (number -> '.002') }, else null. Its other parts are
- * taken from `all`, the whole list. Whether the last one is there, nobody can tell.
+ * A file cut into numbered parts (`a.7z.001`, `a.7z.002`, … as 7-Zip does), or a RAR or zip set (partOf): if `files` are all
+ * parts of the same one, { path ('a.7z', with its folder), parts (entries, in order), style ('numbers', 'rar', 'oldrar', 'zip'),
+ * missing (numbers with no part, up to the last one there is), ext (number -> '.002'), byNumber }, else null. Its other parts are
+ * taken from `all`, the whole list. Whether the last one is there, nobody can tell, but for a zip: its .zip says how many there are.
  */
 export function splitSet(files, all = files) {
   const found = files.map((f) => partOf(f.path)), [first] = found;
@@ -83,12 +88,15 @@ export function splitSet(files, all = files) {
     const p = partOf(f.path);
     if (same(p)) byNumber.set(p.n, f);
   }
-  if (first.style === 'oldrar' && byNumber.size === 1 && byNumber.has(1)) return null; // only a .rar
-  const numbers = [...byNumber.keys()].sort((a, b) => a - b), missing = [];
+  const last = first.style === 'zip' ? byNumber.get(0) : null;
+  if (byNumber.size === 1 && (last || (first.style === 'oldrar' && byNumber.has(1)))) return null; // only a .zip or a .rar
+  const numbers = [...byNumber.keys()].filter(Boolean).sort((a, b) => a - b), missing = [];
   for (let n = 1, i = 0; i < numbers.length && missing.length < 100; n++) {
     if (numbers[i] === n) i++; else missing.push(n);
   }
-  return { path: first.path, parts: numbers.map((n) => byNumber.get(n)), rar: first.style !== 'numbers', missing, ext: first.ext };
+  if (first.style === 'zip' && !last) missing.push(0);
+  const parts = numbers.map((n) => byNumber.get(n));
+  return { path: first.path, parts: last ? [...parts, last] : parts, style: first.style, missing, ext: first.ext, byNumber };
 }
 
 /** Make an element accept drops. `handler` gets the DataTransfer. */
