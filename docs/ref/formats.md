@@ -123,6 +123,8 @@ doesn't check the CRC.
   (version, properties size), the 5 properties, then raw LZMA1 (`lzmaRaw`);
   flag bit 1 means an end marker follows the data, but the size from the
   central directory ends it either way. The CRC check covers them all.
+- **Permissions** (`mode`) are read when the entry was made on Unix or macOS (the "made by" byte), for "All as a zip". A symbolic link
+  is still listed as a file with its target as the text.
 - Other methods fail by number, and by name when it's a known one:
   `unsupported compression method 98 (PPMd)` (also implode, WavPack).
 - Tests: Python's zipfile (bzip2, LZMA with the end marker), 7-Zip (xz,
@@ -612,6 +614,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   list with and without a CRC, a file too small to test the password on, a damaged one.
 - `lzmaRaw` stops with an error when a match runs past the stated size. Until
   2027-01-01 it looped for ever on such a (damaged) file.
+- **Permissions** (`mode`) come from the top half of the attributes, when bit 0x8000 says it's a Unix mode.
 
 ## base64 (`lib/base64.js`)
 - Encoder: standard alphabet, 76-column lines plus a final newline, byte for

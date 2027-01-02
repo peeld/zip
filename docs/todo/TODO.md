@@ -32,8 +32,8 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
 - The last run of every test, with split files in (2027-01-01): about 2640 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
   It was all 36 areas in four runs side by side, on new fixtures, in under two minutes. One run of everything in one page
   was last done with `video`'s stills in.
-  Now and then a `cli-zc*.zip: no password / a wrong one` check fails by chance: 1 wrong ZipCrypto password in 256
-  gets past its check byte, and 7-Zip salts those zips afresh each run. Run it again. Use a Python with a recent Pillow; see the README, "Test".
+  Now and then a `cli-zc*.zip` or `infozip-zc.zip: no password / a wrong one` check fails by chance: 1 wrong ZipCrypto password in 256
+  gets past its check byte, and those zips are salted afresh each time the fixtures are made. The saved copy (`~/.cache/zipmedia-tests`) keeps failing: delete it and run it again. Use a Python with a recent Pillow; see the README, "Test".
 - A quicker loop than the full run (a few minutes): `python3 test/run_tests.py <area or command>`, see the README.
   `node --check` a copy of the test file first: a syntax error there only shows up as a run that times out with no results.
   `lib/` runs in Node on real files, except what needs a canvas.
@@ -65,7 +65,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
 ## Zip
 - [ ] Test ZIP64 writing with a file over 4 GB (only the >65535-entries path is tested now).
 - [ ] Multi-GB outputs: every op now builds its output as a Blob in the "made" list (`core/products.js`) before it's saved, so memory isn't flat any more. Options: a "make straight to a file" path when `showSaveFilePicker` exists and the input is large, or keep the product as a file handle instead of a Blob.
-- [x] "All as a zip" makes one download of any archive, where a browser can't write to a folder ([../done/2027-01-01-all-as-zip.md](../done/2027-01-01-all-as-zip.md)). The dates in .rar, .lzh and .cab are kept too ([../done/2027-01-01-archive-dates.md](../done/2027-01-01-archive-dates.md)). Follow-up: the permissions in .zip and .7z, which aren't read.
+- [x] "All as a zip" makes one download of any archive, where a browser can't write to a folder ([../done/2027-01-01-all-as-zip.md](../done/2027-01-01-all-as-zip.md)). The dates in .rar, .lzh and .cab are kept too ([../done/2027-01-01-archive-dates.md](../done/2027-01-01-archive-dates.md)). So are the permissions in .zip and .7z. Follow-up: a symbolic link in a .zip is listed as a small text file.
 - [x] File names in CP437, CP850 or Windows-1252 ([../done/2027-01-01-zip-code-pages.md](../done/2027-01-01-zip-code-pages.md)). The others (Shift-JIS, CP866, …) with `-O` ([../done/2027-01-01-unzip-names-option.md](../done/2027-01-01-unzip-names-option.md)).
 - [ ] Web Workers: the JS decoders (unxz, unzstd, bunzip2, unlz4, unlzip, unlzop, uncompress, zip methods 12/14/93/95, 7z folders, one squashfs, xar or LHA file, RAR files, cab folders) run in one (`lib/offload.js`). Still on the page: hashing (`hash`, ~65 MB/s for SHA-512), the 7z header, squashfs metadata and "Extract all", peeks. A future wasm codec would go in a worker the same way (`lib/tasks.js`).
 - [ ] Optional: a service worker so the app works offline (supports the "nothing is uploaded" claim).

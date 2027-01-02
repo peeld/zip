@@ -112,6 +112,11 @@ async function run() {
     // 1. Read zips made by Info-ZIP and Python.
     for (const z of manifest.zips) await readerTests(`/fixtures/${z.file}`, z.file, z);
 
+    {
+      const got = (await readZip(await fx2('modes.zip'))).map((e) => `${e.name} ${e.mode?.toString(8)}`).join(', ');
+      check(got === 'run.sh 755, own.txt 600, windows.txt undefined, none.txt undefined, mac.sh 755', `readZip: permissions (${got})`);
+    }
+
     // Names without the UTF-8 flag (lib/codepage.js).
     for (const z of manifest.nameZips) {
       const zip = await fx2(z.file);
@@ -4409,6 +4414,10 @@ async function run() {
         for (let i = 0; i < 50 && !root.querySelector('tbody tr'); i++) await sleep(100);
         check(root.querySelectorAll('tbody tr').length === 5 && root.textContent.includes('BCJ') && root.textContent.includes('solid'),
           `un7z op: lists a 7z (${root.querySelector('.muted, .status')?.textContent ?? ''})`);
+        const all = await allAsZip(root, api, 'modes.7z', 'modes.7z');
+        const modes = all.entries.map((e) => `${e.name} ${e.mode?.toString(8)}`).join(', ');
+        check(modes === 'run.sh 755, own.txt 600, windows.txt 644, none.txt 644', `un7z op: All as a zip keeps permissions (${modes})`);
+        api.products.clear();
         const p = new File([await fx2('brotli.7z')], 'p.7z');
         await api.addFiles([{ path: p.name, file: p }]);
         for (let i = 0; i < 50 && !root.textContent.includes('Brotli'); i++) await sleep(100);

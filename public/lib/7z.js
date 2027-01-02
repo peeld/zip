@@ -502,7 +502,7 @@ const S_IFMT = 0o170000, S_IFLNK = 0o120000;
  * List a .7z Blob. Resolves to { entries, folders, methods (names), solid,
  * problem (why some files can't be extracted, e.g. an unsupported method; or null),
  * encrypted (how many files need the password), lockedList }. Entries:
- * { name, size, dir, link, mtime, folder (index or -1), offset (in the
+ * { name, size, dir, link, mtime, mode (Unix's, or null), folder (index or -1), offset (in the
  * folder's output), crc, encrypted }. A symlink's target is its data: `link` is filled in
  * when it's cheap to read (see readLinks), otherwise it's '?'.
  * When the list is encrypted and `password` is missing or wrong, the error has
@@ -553,7 +553,7 @@ export async function read7z(blob, { password = '' } = {}) {
     if (f.anti) continue; // a deletion marker in an update archive
     const unix = f.attrib !== null && f.attrib & 0x8000 ? f.attrib >>> 16 : 0;
     const name = f.name.replace(/\\/g, '/'); // Windows-made archives
-    const e = { name, size: 0, dir: false, link: null, mtime: f.mtime, folder: -1, offset: 0, crc: null, encrypted: false };
+    const e = { name, size: 0, dir: false, link: null, mtime: f.mtime, mode: unix & 0o7777 || null, folder: -1, offset: 0, crc: null, encrypted: false };
     if (f.emptyStream) {
       e.dir = !f.emptyFile; // no data: a folder, unless marked as an empty file
     } else {

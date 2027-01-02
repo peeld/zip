@@ -288,6 +288,11 @@ export async function createZip(items, { compress = true, password, onProgress }
 // An encrypted entry -> every encrypted entry of its archive (see bestFit).
 const encryptedPeers = new WeakMap();
 
+/** A file's Unix permissions, or null: programs on Unix (3) and macOS (19) keep its mode in the top half of the attributes. */
+function modeOf(madeBy, attributes) {
+  return madeBy === 3 || madeBy === 19 ? (attributes >>> 16) & 0o7777 || null : null;
+}
+
 /** A name's text, or null when it isn't UTF-8. Many tools write UTF-8 without setting the flag. */
 function utf8Name(bytes, flagged) {
   if (flagged) return dec.decode(bytes);
@@ -463,6 +468,7 @@ export async function readZip(blob, { names: namePage } = {}) {
       offset: at(disk, offset),
       encrypted,
       lastModified: fromDos(date, time),
+      mode: modeOf(v.getUint8(q + 5), v.getUint32(q + 38, true)),
     };
     if (encrypted) {
       // 'ZipCrypto', 'AES-256', … or 'strong' (PKWARE's, not read). Plus what the password is checked against.

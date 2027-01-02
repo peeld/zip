@@ -73,6 +73,14 @@ def make_fixtures(work: Path) -> dict:
     subprocess.run(["zip", "-qr", str(work / "infozip.zip"), "."], cwd=src, check=True)
     zips.append({"file": "infozip.zip", "count": len(names), "check": names})
 
+    # The same permissions as modes.7z, and one from macOS.
+    with zipfile.ZipFile(work / "modes.zip", "w") as z:
+        for name, system, attributes in (("run.sh", 3, 0o100755 << 16), ("own.txt", 3, 0o100600 << 16), ("windows.txt", 0, 0o100755 << 16 | 0x20),
+                                         ("none.txt", 3, 0), ("mac.sh", 19, 0o100755 << 16)):
+            i = zipfile.ZipInfo(name, (2024, 5, 6, 12, 30, 10))
+            i.create_system = system
+            z.writestr(i, b"hi\n")
+            i.external_attr = attributes  # after writestr, which fills in a 0; it goes in the directory on close
     with zipfile.ZipFile(work / "python.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for n in names:
             z.write(src / n, n)
@@ -2949,10 +2957,10 @@ def bits7(flags: list) -> bytes:
     return bytes(out)
 
 
-def hand7z(folders: list, empties=(), header_crc_ok=True) -> bytes:
+def hand7z(folders: list, empties=(), header_crc_ok=True, attribs=()) -> bytes:
     """A 7z built by hand, for coder chains libarchive can't write. folders: [{ coders: [(id, props)] (coder 0 is
     the outermost; coder i reads coder i+1's output), sizes: [each coder's output size], pack, files: [(name, data)] }].
-    empties: names of empty files. Header not compressed.
+    empties: names of empty files. attribs: each file's attributes. Header not compressed.
     For a folder that isn't a chain (BCJ2): a coder can be (id, props, how many inputs), and the folder has
     pairs: [(input, output)], packed: [the input each packed stream goes to] and packs in place of pack."""
     streams = [p for f in folders for p in f.get("packs", [f.get("pack")])]
@@ -2980,7 +2988,10 @@ def hand7z(folders: list, empties=(), header_crc_ok=True) -> bytes:
         h += b"\x0e" + n7(len(bits7(flags))) + bits7(flags)
         h += b"\x0f" + n7(len(bits7([True] * len(empties)))) + bits7([True] * len(empties))
     utf16 = b"\x00" + b"".join(n.encode("utf-16-le") + b"\x00\x00" for n in names)
-    h += b"\x11" + n7(len(utf16)) + utf16 + b"\x00\x00"
+    h += b"\x11" + n7(len(utf16)) + utf16
+    if attribs:
+        h += b"\x15" + n7(2 + 4 * len(names)) + b"\x01\x00" + struct.pack(f"<{len(names)}I", *attribs)
+    h += b"\x00\x00"
     tail = len(packs).to_bytes(8, "little") + len(h).to_bytes(8, "little") + (zlib.crc32(h) ^ (0 if header_crc_ok else 1)).to_bytes(4, "little")
     return b"7z\xbc\xaf\x27\x1c\x00\x04" + zlib.crc32(tail).to_bytes(4, "little") + tail + packs + bytes(h)
 
@@ -3151,6 +3162,10 @@ def make_7z_fixtures(work: Path, src: Path) -> list:
         {"coders": [(b"\x03\x01\x01", lzma_props)], "sizes": [len(hello) + len(nested)], "pack": two,
          "files": [("hello.txt", hello), ("dir/sub/nested.csv", nested)]},
     ]
+    # Permissions: a script, a file only its owner reads, one from Windows (the top half means nothing), none.
+    (work / "modes.7z").write_bytes(hand7z([{"coders": [(b"\x00", b"")], "sizes": [12], "pack": b"hi\n" * 4,
+                                             "files": [(n, b"hi\n") for n in ("run.sh", "own.txt", "windows.txt", "none.txt")]}],
+                                           attribs=[0o100755 << 16 | 0x8020, 0o100600 << 16 | 0x8020, 0o100755 << 16 | 0x20, 0]))
     (work / "hand.7z").write_bytes(hand7z(folders, empties=["empty.txt"]))
     out.append({"file": "hand.7z", "files": {"bin/code.bin": "code.bin", "samples.bin": "samples.bin", "hello.txt": "src/hello.txt",
                 "dir/sub/nested.csv": "src/dir/sub/nested.csv", "empty.txt": "src/empty.txt"}, "links": {}, "dirs": [], "problem": None})

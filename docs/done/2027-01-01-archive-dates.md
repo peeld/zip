@@ -12,4 +12,9 @@ Tests: each way to write a date, by hand (`rar-dates5.rar`, `dates.lzh`), and ar
 By hand: compared with 7-Zip on the test files and 470 entries of real .rar files. One real one differs, by the odd second RAR 4 keeps apart.
 `unrar lt` was asked where 7-Zip had no date or was an hour out, and agreed with ours on those looked at.
 
-Not done: dates in the listing; the odd second in RAR 4; the permissions in .zip and .7z.
+Not done: dates in the listing; the odd second in RAR 4; a symbolic link in a .zip, which is listed as a file with its target as the text.
+
+## Permissions in .zip and .7z
+
+Added after: both formats keep a Unix mode in the top half of a file's attributes. A .zip says which system made each entry, and a .7z
+has a flag for it, so what Windows programs leave there isn't taken for one. Tests: `modes.zip` and `modes.7z`, by hand. Areas run: 7z, zip, sfx, tar, rar.
