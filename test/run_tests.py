@@ -329,6 +329,7 @@ def make_crypt_zips(work: Path, src: Path, names: list) -> list:
                                         ("cli-aes256.zip", ["-mem=AES256"], "AES-256", 8),
                                         ("cli-aes256-store.zip", ["-mem=AES256", "-mx=0"], "AES-256", 0),
                                         ("cli-aes256-lzma.zip", ["-mem=AES256", "-mm=LZMA"], "AES-256", 14),
+                                        ("cli-aes256-xz.zip", ["-mem=AES256", "-mm=XZ"], "AES-256", 95),
                                         ("cli-zc-deflate64.zip", ["-mem=ZipCrypto", "-mm=Deflate64"], "ZipCrypto", 9),
                                         ("cli-zc-xz.zip", ["-mem=ZipCrypto", "-mm=XZ"], "ZipCrypto", 95)):
             r = subprocess.run([tool, "a", "-tzip", "-psecret", *args, "-bd", "-y", str(work / name), "."], cwd=src, capture_output=True)

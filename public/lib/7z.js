@@ -328,11 +328,8 @@ function decodeCoder(coder, inputs, size) {
     }
     case '040109':
       return (async function* () { yield* (await import('./inflate.js')).inflateChunks(src(), { deflate64: true, cutOff }); })();
-    case '04f71101': // unzstd takes a Blob: decrypted data is gathered into one first
-      return (async function* () {
-        const blob = input.blob ?? await new Response(toStream(input.it)).blob();
-        yield* chunksOf((await import('./zstd.js')).unzstd(blob));
-      })();
+    case '04f71101':
+      return (async function* () { yield* (await import('./zstd.js')).zstdChunks(src()); })();
     case '040202':
       return (async function* () { yield* (await import('./bzip2.js')).bunzip2Chunks(src(), { cutOff }); })();
     case PPMD:

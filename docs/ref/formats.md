@@ -183,13 +183,14 @@ compression method works under either one.
   (0), so the MAC is the only check; AE-1 has both.
 - **Off the page:** an encrypted entry of any method goes through the `zip`
   worker task with its keys (`crypt`), and is decrypted and decompressed
-  there. Decrypted data is a stream, which inflate, bzip2 and LZMA read as
-  it comes (`streamReader`). xz and zstd entries are decrypted whole into a
-  Blob first, because those decoders take a Blob.
+  there. Decrypted data is a stream, which every decoder reads as it comes
+  (`streamReader`): xz and zstd through `xzChunks` and `zstdChunks`, which
+  `unxz` and `unzstd` are built on. They read on to the end of the stream,
+  past their own last byte, so the MAC is always checked.
 - Not read: PKWARE strong encryption (flag bit 6, or an encrypted central
   directory), which is named in the error.
 - Tests: Info-ZIP `zip -P`; 7-Zip ZipCrypto (deflate, Deflate64, xz) and AES
-  (128 deflate, 192 bzip2, 256 deflate / store / LZMA); AE-1 made from an AE-2
+  (128 deflate, 192 bzip2, 256 deflate / store / LZMA / xz); AE-1 made from an AE-2
   zip (`ae1_from_ae2`), one with a bad CRC; a flipped byte in a stored AE-2
   entry (the MAC fails); by hand (`zipcrypto_encrypt`, which Python's zipfile
   reads back): ZipCrypto over zstd and store next to a plain entry, a

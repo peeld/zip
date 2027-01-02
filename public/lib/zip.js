@@ -483,11 +483,9 @@ async function decodePlain(plain, entry) {
     case 9: return toStream((await import('./inflate.js')).inflateChunks(streamReader(plain, cutOff), { deflate64: true, cutOff }));
     case 12: return toStream((await import('./bzip2.js')).bunzip2Chunks(streamReader(plain, cutOff), { cutOff }));
     case 14: return lzmaEntry(streamReader(plain, lzmaCutOff(entry)), entry);
+    case 93: return toStream((await import('./zstd.js')).zstdChunks(streamReader(plain, cutOff)));
+    case 95: return toStream((await import('./xz.js')).xzChunks(streamReader(plain, cutOff)));
   }
-  // xz and zstd read a Blob: decrypt the whole entry into one first.
-  const blob = await collect(plain);
-  if (entry.method === 93) return (await import('./zstd.js')).unzstd(blob);
-  if (entry.method === 95) return (await import('./xz.js')).unxz(blob);
   throw new Error(`${entry.name}: unsupported compression method ${entry.method}`);
 }
 

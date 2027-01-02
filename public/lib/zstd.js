@@ -648,24 +648,29 @@ export function unzstd(blob, { onBytes = () => {} } = {}) {
   const src = blobReader(blob, cutOff);
   let reported = 0;
   const progress = () => { onBytes(src.pos - reported); reported = src.pos; };
-  async function* all() {
-    for (let frames = 0; ; frames++) {
-      const m = await src.read(4);
-      if (!m.length && frames) return;
-      const magic = m.length === 4 ? le32(m, 0) : -1;
-      if (magic === MAGIC) {
-        for await (const c of frame(src)) { progress(); yield c; }
-      } else if (isSkippable(magic)) {
-        await src.skip(le32(await exact(src, 4), 0));
-      } else if (frames) {
-        throw new Error(`not zstd data after the end of the zstd frame (at byte ${src.pos - m.length})`);
-      } else {
-        throw new Error('not a zstd file');
-      }
-      progress();
+  return toStream(zstdChunks(src, { onPos: progress }));
+}
+
+/**
+ * The same from a lib/source.js reader, read once from front to back (decrypted data):
+ * an async iterator of chunks. onPos() is called as src.pos moves on.
+ */
+export async function* zstdChunks(src, { onPos = () => {} } = {}) {
+  for (let frames = 0; ; frames++) {
+    const m = await src.read(4);
+    if (!m.length && frames) return;
+    const magic = m.length === 4 ? le32(m, 0) : -1;
+    if (magic === MAGIC) {
+      for await (const c of frame(src)) { onPos(); yield c; }
+    } else if (isSkippable(magic)) {
+      await src.skip(le32(await exact(src, 4), 0));
+    } else if (frames) {
+      throw new Error(`not zstd data after the end of the zstd frame (at byte ${src.pos - m.length})`);
+    } else {
+      throw new Error('not a zstd file');
     }
+    onPos();
   }
-  return toStream(all());
 }
 
 /**

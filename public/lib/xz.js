@@ -278,29 +278,36 @@ export function unxz(blob, { onBytes = () => {} } = {}) {
   const progress = () => { onBytes(src.pos - reported); reported = src.pos; };
   async function* all() {
     const head = new Uint8Array(await blob.slice(0, 14).arrayBuffer());
-    if (!isXz(head)) {
-      if (!isLzmaAlone(head)) throw new Error('not an xz or lzma file');
-      for await (const c of lzmaAlone(src, { cutOff: () => new Error('lzma file is cut off') })) { progress(); yield c; }
-      return;
-    }
-    let header = await exact(src, 12);
-    for (;;) {
-      for await (const c of stream(src, header)) { progress(); yield c; }
-      progress();
-      // Stream padding (zeros, 4 at a time), then the end or another stream.
-      for (;;) {
-        const b = await src.read(4);
-        if (!b.length) return;
-        if (b.length === 4 && b.every((x) => x === 0)) continue;
-        const h = new Uint8Array(12);
-        h.set(b);
-        h.set(await src.read(8), 4);
-        if (b.length === 4 && isXz(h)) { header = h; break; }
-        throw new Error(`not xz data after the end of the xz stream (at byte ${src.pos - 12})`);
-      }
-    }
+    if (isXz(head)) { yield* xzChunks(src, { onPos: progress }); return; }
+    if (!isLzmaAlone(head)) throw new Error('not an xz or lzma file');
+    for await (const c of lzmaAlone(src, { cutOff: () => new Error('lzma file is cut off') })) { progress(); yield c; }
   }
   return toStream(all());
+}
+
+/**
+ * The same for xz data from a lib/source.js reader, read once from front to back (a decrypted
+ * zip entry): an async iterator of chunks. Not legacy .lzma. onPos() is called as src.pos moves on.
+ */
+export async function* xzChunks(src, { onPos = () => {} } = {}) {
+  let header = await src.read(12);
+  if (!isXz(header)) throw new Error('not an xz file');
+  if (header.length < 12) throw cutOff();
+  for (;;) {
+    for await (const c of stream(src, header)) { onPos(); yield c; }
+    onPos();
+    // Stream padding (zeros, 4 at a time), then the end or another stream.
+    for (;;) {
+      const b = await src.read(4);
+      if (!b.length) return;
+      if (b.length === 4 && b.every((x) => x === 0)) continue;
+      const h = new Uint8Array(12);
+      h.set(b);
+      h.set(await src.read(8), 4);
+      if (b.length === 4 && isXz(h)) { header = h; break; }
+      throw new Error(`not xz data after the end of the xz stream (at byte ${src.pos - 12})`);
+    }
+  }
 }
 
 /** Structure of a legacy .lzma Blob: { size (null if unknown), dictSize }. */

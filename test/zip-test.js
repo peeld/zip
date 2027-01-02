@@ -21,9 +21,9 @@ import { base32Encode, base32Decode, ascii85Encode, ascii85Decode, qpEncode, qpD
   ENCODINGS, detectEncoding, decodedTextName } from '../public/lib/textenc.js';
 import { brotli, unbrotli, canBrotli, canUnbrotli } from '../public/lib/brotli.js';
 import { zlib, unzlib, zlibInfo, isZlib, adler32, gitObject } from '../public/lib/zlib.js';
-import { unxz, xzInfo, crc64, unxzName, isXz, lzmaInfo } from '../public/lib/xz.js';
+import { unxz, xzChunks, xzInfo, crc64, unxzName, isXz, lzmaInfo } from '../public/lib/xz.js';
 import { isLzmaAlone } from '../public/lib/lzma.js';
-import { unzstd, zstdInfo, unzstdName, isZstd, xxh64 } from '../public/lib/zstd.js';
+import { unzstd, zstdChunks, zstdInfo, unzstdName, isZstd, xxh64 } from '../public/lib/zstd.js';
 import { unlz4, lz4, lz4Info, unlz4Name, isLz4, xxh32, lz4Block } from '../public/lib/lz4.js';
 import { uncompress, uncompressName, compressBits } from '../public/lib/compress.js';
 import { unlzop, lzopInfo, unlzopName } from '../public/lib/lzop.js';
@@ -42,6 +42,7 @@ import { NAME_PAGES, passwordBytes } from '../public/lib/codepage.js';
 import { bunzip2, bunzip2Name, isBzip2 } from '../public/lib/bzip2.js';
 import { inflate } from '../public/lib/inflate.js';
 import { readStart, countBytes, streamToBlob } from '../public/core/streams.js';
+import { streamReader, toStream } from '../public/lib/source.js';
 import { offload, offloadStats, setOffloadThreshold } from '../public/lib/offload.js';
 import { imageInfo, imageNotes, convertImage, canWrite, convertedName, tooBig, resizedSize, OUTPUTS, svgSize, sizedSvg, svgText, colourRgb, svgTooBig } from '../public/lib/image.js';
 import { tokenize, quote, parseArgs, formatArgs, defaults, sameValue, optionHelp, completeArg, optionsForm } from '../public/core/options.js';
@@ -56,6 +57,20 @@ const skip = (msg) => log.push(`SKIP ${msg}`);
 
 const bytes = async (b) => new Uint8Array(await b.arrayBuffer());
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** `data` as a lib/source.js reader that can only be read once, in pieces of odd sizes. taken(): the bytes it has handed over. */
+function onceReader(data) {
+  let p = 0, n = 1;
+  const stream = new ReadableStream({
+    pull(ctl) {
+      if (p >= data.length) { ctl.close(); return; }
+      ctl.enqueue(data.slice(p, p + n));
+      p += n;
+      n = (n * 3 + 1) % 5003;
+    },
+  }, { highWaterMark: 0 });
+  return { src: streamReader(stream, () => new Error('the stream is cut off')), taken: () => Math.min(p, data.length) };
+}
 
 const fx2 = async (n) => (await fetch(`/fixtures/${n}`)).blob();
 
@@ -238,6 +253,16 @@ async function run() {
       const te2 = (await readZip(t)).find((x) => x.name === 'hello.txt');
       const mt = await msg(entryBlob(t, te2, undefined, { password: 'secret' }));
       check(mt === ":hello.txt: the AES authentication code doesn't match: the archive is corrupt", `zip AE-2: a flipped byte fails the MAC (${mt})`);
+      // xz stops at its own end: the MAC after it must still be checked. Flip the MAC's last byte.
+      if (manifest.cryptZips.some((z) => z.file === 'cli-aes256-xz.zip')) {
+        const xz = await fx2('cli-aes256-xz.zip');
+        const x = (await readZip(xz)).find((f) => f.name === 'hello.txt');
+        const raw = await bytes(xz);
+        const lh = new DataView(raw.buffer, raw.byteOffset + x.offset, 30);
+        raw[x.offset + 30 + lh.getUint16(26, true) + lh.getUint16(28, true) + x.compressedSize - 1] ^= 1;
+        const mx = await msg(entryBlob(new Blob([raw]), x, undefined, { password: 'secret' }));
+        check(mx === ":hello.txt: the AES authentication code doesn't match: the archive is corrupt", `zip AES over xz: a wrong MAC is caught (${mx})`);
+      } else skip('zip AES over xz: this 7-Zip makes none');
       // In a worker: a big AES entry (over offload's threshold).
       const z = await fx2('cli-aes256.zip');
       const r = (await readZip(z)).find((x) => x.name === 'random.bin');
@@ -516,6 +541,24 @@ async function run() {
     check(m['junk.xz'].startsWith('not xz data after the end'), `unxz: junk after the end (${m['junk.xz']})`);
     check(m['unknown-filter.xz'] === 'unknown xz filter 0xc' && m['odd-start.xz'] === 'corrupt xz file: ARM properties',
       `unxz: an unknown filter, and one with a bad start (${m['unknown-filter.xz']} / ${m['odd-start.xz']})`);
+    // xzChunks: the same from a stream that can only be read once, in odd-sized pieces (decrypted data comes like that).
+    const wrong = [];
+    for (const x of manifest.xzs.filter((f) => f.size !== null)) {
+      const want = await bytes(await fx2(x.want));
+      const got = await read(toStream(xzChunks(onceReader(await bytes(await fx2(x.file))).src))).catch((e) => e.message);
+      if (typeof got === 'string' || !same(got, want)) wrong.push(`${x.file}: ${typeof got === 'string' ? got : 'differs'}`);
+    }
+    check(!wrong.length, `xzChunks: the fixtures from a stream (${wrong.join('; ') || 'all the same'})`);
+    for (const n of ['cut.xz', 'junk.xz']) {
+      const got = await err(async () => read(toStream(xzChunks(onceReader(await bytes(await fx2(n))).src))));
+      check(got === m[n], `xzChunks: ${n} gives the same error (${got})`);
+    }
+    {
+      const data = await bytes(await fx2('text.xz'));
+      const once = onceReader(data);
+      await xzChunks(once.src).next();
+      check(once.taken() < data.length / 2, `xzChunks: output starts before the input is all read (${once.taken()} of ${data.length} bytes)`);
+    }
     const cutInfo = await err(async () => xzInfo(await fx2('cut.xz')));
     const notXz = await err(async () => read(unxz(await fx2('src/random.bin'))));
     check(cutInfo === 'xz file is cut off' && notXz === 'not an xz or lzma file', `xzInfo: cut off; unxz: not xz (${cutInfo} / ${notXz})`);
@@ -589,6 +632,24 @@ async function run() {
     check(m['junk.zst'].startsWith('not zstd data after the end'), `unzstd: junk after the end (${m['junk.zst']})`);
     check(m['dict.zst'] === "this zstd file needs a dictionary (id 7), which isn't supported", `unzstd: dictionary named (${m['dict.zst']})`);
     check(m['bigwindow.zst'].startsWith('this zstd file needs a 2048 MB window'), `unzstd: window limit (${m['bigwindow.zst']})`);
+    // zstdChunks: the same from a stream that can only be read once, in odd-sized pieces (decrypted data comes like that).
+    const wrong = [];
+    for (const x of manifest.zstds) {
+      const want = await bytes(await fx2(x.want));
+      const got = await read(toStream(zstdChunks(onceReader(await bytes(await fx2(x.file))).src))).catch((e) => e.message);
+      if (typeof got === 'string' || !same(got, want)) wrong.push(`${x.file}: ${typeof got === 'string' ? got : 'differs'}`);
+    }
+    check(!wrong.length, `zstdChunks: the fixtures from a stream (${wrong.join('; ') || 'all the same'})`);
+    for (const n of ['cut.zst', 'junk.zst']) {
+      const got = await err(async () => read(toStream(zstdChunks(onceReader(await bytes(await fx2(n))).src))));
+      check(got === m[n], `zstdChunks: ${n} gives the same error (${got})`);
+    }
+    {
+      const data = await bytes(await fx2('text.zst'));
+      const once = onceReader(data);
+      await zstdChunks(once.src).next();
+      check(once.taken() < data.length / 2, `zstdChunks: output starts before the input is all read (${once.taken()} of ${data.length} bytes)`);
+    }
     const cutInfo = await err(async () => zstdInfo(await fx2('cut.zst')));
     const notZstd = await err(async () => read(unzstd(await fx2('src/random.bin'))));
     check(cutInfo === 'zstd file is cut off' && notZstd === 'not a zstd file', `zstdInfo: cut off; unzstd: not zstd (${cutInfo} / ${notZstd})`);
