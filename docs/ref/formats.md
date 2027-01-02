@@ -1484,6 +1484,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - A worker transfers each chunk to the page, so a decoder must copy any output it needs again.
 - Tests: `cab_file` and `LzxPacker` (a small LZX compressor) in `run_tests.py`, read back by 7-Zip and
   cabextract. 234 real cabs were also tried by hand (see [../done/2026-12-30-uncab.md](../done/2026-12-30-uncab.md)).
+- **Dates** are DOS ones (`lib/dostime.js`): two seconds apart, and read as local time, as nothing says which zone they were written in.
 
 ## LHA (`lib/lha.js`)
 - Our own, decode only, checked against lhasa and 7-Zip (there's no one spec). Each file is a header
@@ -1503,6 +1504,8 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - A damaged header stops the list there; the files before it can still be read.
 - Tests: `lha_entry` and `LhaPacker` (a small compressor for lh1 and lh4 to lh7) in `run_tests.py`. lhasa's own sample
   archives were tried by hand (see [../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)).
+- **Dates:** DOS's (local) at levels 0 and 1, Unix's (UTC) at 2 and 3. Unix LHA's own field at level 0, and the extended headers
+  0x41 (Windows FILETIMEs: made, changed, read) and 0x54 (Unix), go over them. Permissions come from 0x50, or the level 0 field.
 
 ## RAR (`lib/rar.js`, `lib/unrar.js`, `lib/rarcrypt.js`, `lib/ppmd.js`)
 - Our own, decode only. Headers are from RARLAB's technote (version 5) and the usual descriptions (4);
@@ -1539,6 +1542,9 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - Tests: `test/rar/` has archives made by RAR (see its README), and the MD5s `unrar` gives for them are in `RAR_FILES`. No
   sample has every filter, so `RarBits` in `run_tests.py` writes data with no matches and one filter; the CRC is of what `unrar` made
   of it. Encrypted sets are built by hand too (`make_rar_set_fixtures`), and checked with `unrar`. RAR's own programs aren't there either: `crc_forged` makes some with the same length and CRC.
+- **Dates:** version 4 has DOS's (local). Its extra field with the odd second and fractions isn't read, as a zip couldn't hold them.
+  Version 5 has Unix time in the header, or an extra field (type 3): Unix's or Windows' FILETIME, by its flags. Permissions are only kept from archives made on Unix.
+- p7zip 16.02 leaves version 5's Unix dates blank, and shows summer dates an hour out in winter. Check with `unrar lt`, or with `TZ=UTC`.
 
 ## pbzx (`lib/pbzx.js`)
 - What Apple wraps the cpio in a .pkg's `Payload` or a .xip's `Content` with. No spec: the

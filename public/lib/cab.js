@@ -17,6 +17,7 @@
 // A set of cabs can share a folder: its data, and even one file or one block, carries on in
 // the next cab. readCab takes several cabs end to end, with their sizes as `blob.partSizes`.
 // A file that's partly in a cab that isn't there is listed with `special`.
+import { dosDate } from './dostime.js';
 import { blobReader, streamReader, toStream } from './source.js';
 import { offload } from './offload.js';
 
@@ -98,6 +99,7 @@ async function readOne(blob, from) {
     files.push({
       name: decodeName(list.subarray(p + 16, end), l.getUint16(p + 14, true) & 0x80).replace(/\\/g, '/').replace(/^\/+/, ''),
       size: l.getUint32(p, true), folder, offset: l.getUint32(p + 4, true), fromPrev, toNext,
+      mtime: dosDate(l.getUint16(p + 10, true), l.getUint16(p + 12, true)),
     });
     p = end + 1;
   }
@@ -106,7 +108,7 @@ async function readOne(blob, from) {
 
 /**
  * List a .cab Blob, or several of a set end to end (their sizes in `blob.partSizes`):
- *   entries  [{ name, size, dir, folder, offset (in the folder's output), special }]
+ *   entries  [{ name, size, dir, mtime, folder, offset (in the folder's output), special }]
  *   folders  [{ method, window (LZX's, in bits), blocks, pieces (one for each cab it's in) }], for cabFolder
  *   methods  the names of the methods used
  *   problem  why some files can't be extracted (a method that isn't read), or null
@@ -154,9 +156,9 @@ export async function readCab(blob) {
 
   const bad = folders.find((f) => !['stored', 'MSZIP', 'LZX'].includes(f.method));
   return {
-    entries: files.map(({ name, size, folder, offset, fromPrev, toNext }) => {
+    entries: files.map(({ name, size, folder, offset, fromPrev, toNext, mtime }) => {
       const { headless } = folders[folder]; // it began in a cab that isn't here, so none of it can be decoded
-      return { name, size, dir: false, folder, offset,
+      return { name, size, dir: false, mtime, folder, offset,
         special: headless && fromPrev ? 'starts in another cab' : toNext ? 'continues in another cab' : headless ? 'needs the cab before' : null };
     }),
     folders, prev: first.prev, next: last.next,

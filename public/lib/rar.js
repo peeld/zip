@@ -14,6 +14,7 @@
 // The parts of a set (`set.part1.rar`, …) are archives of their own. Here they come joined into
 // one Blob, one after another; a file cut by the end of a part goes on in the next.
 // Unpacking is in lib/unrar.js, and what a password needs in lib/rarcrypt.js.
+import { dosDate, fileTime, unixDate } from './dostime.js';
 import { blobReader, streamReader, toStream } from './source.js';
 import { offload } from './offload.js';
 import { CRC_INIT, crc32Update, crc32Final } from './crc32.js';
@@ -96,8 +97,22 @@ class Fields {
   }
 }
 
-/** Some fields hold 64 bits that don't matter here, such as attributes. */
-function skipVint(f) { while (f.u8() & 128); }
+/** Attributes, which can take 64 bits: the lowest 14 of them, enough for a Unix mode's permissions. */
+function lowBits(f) {
+  let v = 0;
+  for (let i = 0; ; i += 7) {
+    const b = f.u8();
+    if (i < 14) v |= (b & 127) << i;
+    if (b < 128) return v;
+  }
+}
+
+/** The time a file was changed, from a version 5 header's extra field, or null. */
+function time5(f) {
+  const flags = f.vint();
+  if (!(flags & 2) || f.b.length - f.p < (flags & 1 ? 4 : 8)) return null;
+  return flags & 1 ? unixDate(f.u32()) : fileTime(f.u32(), f.u32());
+}
 
 /** The next block: { type, flags, f (its fields), extra, offset, packed, next }, or null where the data ends. */
 async function block5(from, a) {
@@ -132,11 +147,11 @@ async function block5(from, a) {
 
 function file5({ flags, f, extra, offset, packed }) {
   const kind = f.vint(), size = f.vint();
-  skipVint(f); // attributes
-  if (kind & 2) f.u32(); // time
+  const attributes = lowBits(f);
+  let mtime = kind & 2 ? unixDate(f.u32()) : null;
   const crc = kind & 4 ? f.u32() : null;
   const how = f.vint();
-  f.vint(); // the system
+  const unix = f.vint() === 1;
   let name = utf8(f.take(f.vint()));
   let link = null, copyOf = null, crypt = null, locked = null, blake = null;
   for (const e = new Fields(extra); e.p < extra.length;) {
@@ -149,6 +164,7 @@ function file5({ flags, f, extra, offset, packed }) {
         break;
       }
       case 2: if (field.vint() === 0) blake = field.take(32).slice(); break;
+      case 3: mtime = time5(field) ?? mtime; break;
       case 4: field.vint(); name += `;${field.vint()}`; break; // one of several versions of a file
       case 5: {
         const what = field.vint();
@@ -157,12 +173,12 @@ function file5({ flags, f, extra, offset, packed }) {
         if (what === 5) copyOf = to; else link = to.replace(/^\\\?\?\\/, '').replace(/\\/g, '/');
         break;
       }
-      default: // times, owners
+      default: // owners
     }
   }
   const version = how & 63;
   return {
-    name, size, dir: !!(kind & 1), link, copyOf, crypt, offset, packed,
+    name, size, dir: !!(kind & 1), mtime, mode: unix ? attributes & 0o7777 : null, link, copyOf, crypt, offset, packed,
     before: !!(flags & 8), after: !!(flags & 16),
     solid: !!(how & 64),
     method: (how >> 7) & 7,
@@ -293,7 +309,7 @@ async function list4(from, add, a) {
     } else if (type === 0x74) {
       let size = f.u32();
       const system = f.u8(), crc = f.u32();
-      f.u32(); // time
+      const time = f.u16(), date = f.u16();
       const version = f.u8(), method = f.u8() - 0x30, nameSize = f.u16(), mode = f.u32();
       if (flags & 0x100) { packed += f.u32() * 2 ** 32; size += f.u32() * 2 ** 32; }
       const raw = f.take(nameSize);
@@ -302,7 +318,7 @@ async function list4(from, add, a) {
       const offset = data;
       const entry = {
         name: (flags & 0x200 ? wideName(raw) : plainName(raw)).replace(/\\/g, '/'),
-        size, dir, link: null, copyOf: null, crypt: flags & 4 ? { salt } : null, offset, packed,
+        size, dir, mtime: dosDate(date, time), mode: system === 3 ? mode & 0o7777 : null, link: null, copyOf: null, crypt: flags & 4 ? { salt } : null, offset, packed,
         before: !!(flags & 1), after: !!(flags & 2),
         solid: !!(flags & 16),
         method,
@@ -333,7 +349,7 @@ async function list4(from, add, a) {
 /**
  * List a RAR Blob, or the parts of a set joined in one:
  *   version  4 or 5
- *   entries  [{ name, size, dir, link, encrypted, special (why it can't be extracted), data }]
+ *   entries  [{ name, size, dir, mtime, mode (Unix's, or null), link, encrypted, special (why it can't be extracted), data }]
  *   methods  the names of the methods used ('stored', 'normal', …)
  *   solid    files lean on the ones before them
  *   volume   for a set: { part (the first one here; 0: not known), count (how many are here), more (the next is missing) }, or null
@@ -376,7 +392,7 @@ export async function readRar(blob, { password = '' } = {}) {
   }
 
   function add(x, end) {
-    const e = { name: x.name.replace(/^\/+/, '') || 'unnamed', size: x.dir || x.link != null ? 0 : x.size, dir: x.dir, link: x.link, encrypted: false, special: null, data: null };
+    const e = { name: x.name.replace(/^\/+/, '') || 'unnamed', size: x.dir || x.link != null ? 0 : x.size, dir: x.dir, mtime: x.mtime, mode: x.mode, link: x.link, encrypted: false, special: null, data: null };
     a.entries.push(e);
     if (end > blob.size) a.missing = end - blob.size;
     if (e.dir || e.link != null) return;

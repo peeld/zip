@@ -15,6 +15,7 @@
 //
 // Methods: lh0 and lz4 (stored), lh1 (adaptive Huffman codes, 4 KB window), lh4 to
 // lh7 (Huffman codes sent with each block, 4 to 64 KB window), lhd (a folder).
+import { dosDate, fileTime, unixDate } from './dostime.js';
 import { blobReader, toStream } from './source.js';
 import { offload } from './offload.js';
 
@@ -105,6 +106,7 @@ async function readHeader(src) {
 
   let packed = u32(7), size = u32(11);
   let name = new Uint8Array(0), folder = null, mode = 0, system = '', crc;
+  let mtime = null;
   let ext; // where the extended headers start, if there are any
   const wide = level === 3 ? 4 : 2; // the bytes in an extended header's size
   if (level < 2) {
@@ -118,13 +120,18 @@ async function readHeader(src) {
     name = h.subarray(22, named);
     crc = u16(named);
     if (named + 2 < end) system = String.fromCharCode(h[named + 2]);
+    mtime = dosDate(u16(17), u16(15));
     // Unix LHA's extra fields at level 0: a minor version, the time, then the mode.
-    if (level === 0 && system === 'U' && end - named >= 14) mode = u16(named + 8);
+    if (level === 0 && system === 'U' && end - named >= 14) {
+      mtime = unixDate(u32(named + 4)) ?? mtime;
+      mode = u16(named + 8);
+    }
     if (level === 1) ext = end - 2;
   } else {
     await upTo(level === 2 ? 26 : 32);
     crc = u16(21);
     system = String.fromCharCode(h[23]);
+    mtime = unixDate(u32(15));
     ext = level === 2 ? 24 : 28;
     if (level === 3 && u16(0) !== 4) throw corrupt(`${u16(0)}-byte sizes in a header`);
     // LHA for OS-9/68K leaves the size's own two bytes out of it.
@@ -148,7 +155,10 @@ async function readHeader(src) {
         case 0x02: folder = data; break;
         case 0x42: if (data.length >= 16) { packed = u64(at + 1); size = u64(at + 9); } break; // files over 4 GB
         case 0x50: if (data.length >= 2) mode = u16(at + 1); break;
-        default: // times, owners, comments
+        // Windows' times: made, changed, read. Then Unix's.
+        case 0x41: if (data.length >= 16) mtime = fileTime(u32(at + 9), u32(at + 13)) ?? mtime; break;
+        case 0x54: if (data.length >= 4) mtime = unixDate(u32(at + 1)) ?? mtime; break;
+        default: // owners, comments
       }
       at += n;
       n = wide === 4 ? u32(at - wide) : u16(at - wide);
@@ -176,14 +186,14 @@ async function readHeader(src) {
   const lhark = method === 'lh7' && level === 1 && system === ' ';
   const offset = start + h.length;
   return {
-    entry: { name: path.replace(/^\/+/, '') || (dir ? '' : 'unnamed'), size: dir || link ? 0 : size, dir, link, special: lhark ? "LHARK's lh7: not supported" : null, offset, packed, data: { method, size, crc } },
+    entry: { name: path.replace(/^\/+/, '') || (dir ? '' : 'unnamed'), size: dir || link ? 0 : size, dir, link, mtime, mode, special: lhark ? "LHARK's lh7: not supported" : null, offset, packed, data: { method, size, crc } },
     next: offset + packed,
   };
 }
 
 /**
  * List an LHA Blob:
- *   entries  [{ name, size, dir, link, special (why it can't be extracted), offset, packed, data (for lhaData) }]
+ *   entries  [{ name, size, dir, link, mtime, mode (Unix's, or 0), special (why it can't be extracted), offset, packed, data (for lhaData) }]
  *   methods  the names of the methods used
  *   missing  bytes of the last file past the end of the blob
  *   problem  why the list stops early (a damaged header), or null

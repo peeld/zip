@@ -70,6 +70,7 @@ public/
     ar.js                         readAr, openArEntry, createAr, arNames, arName
     cpio.js                       readCpio, openCpioEntry, cpioWalk, createCpio, cpioName, cpioFormat, isCpio
     source.js                     blobReader, streamReader, toStream (byte sources for the tar/cpio parsers)
+    dostime.js                    fromDos, dosDate, unixDate, fileTime (the dates in zip, cab, LHA and RAR files)
     crc32.js                      CRC_INIT, crc32Update, crc32Final (slicing-by-8)
     hash.js                       ALGOS, hasher, hashStream, formatSums, parseSums, sumsFileAlgo, parseExpected
     magic.js                      sniffType (magic numbers -> { ext, mime }), extForMime, sniffFile (routing), decodedName, isSvg

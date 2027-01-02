@@ -2228,6 +2228,11 @@ def make_lha_fixtures(work: Path) -> list:
 
     # Names and the rest of what a header can say. `want`, in zip-test.js, has what each should come out as.
     hi = b"hi\n"
+    # Dates in extended headers, over the DOS one: Windows' three, Unix's, Windows' with nothing in them, and ones cut short.
+    ticks = lambda s: struct.pack("<Q", (s + 11644473600) * 10 ** 7)
+    (work / "dates.lzh").write_bytes(b"".join(lha_entry(1, "lh0", n, hi, hi, exts=e) for n, e in (
+        (b"windows", [(0x41, ticks(1) + ticks(1600000001) + ticks(2))]), (b"unix", [(0x54, struct.pack("<I", 1600000003))]),
+        (b"none", [(0x41, bytes(24)), (0x54, bytes(4))]), (b"short", [(0x41, b"abc"), (0x54, b"ab")]))) + b"\0")
     (work / "names.lzh").write_bytes(b"".join([
         lha_entry(0, "lh0", b"DIR\\DOS.TXT", hi, hi, system=b""),
         lha_entry(1, "lh0", "表.txt".encode("shift_jis"), hi, hi, folder="ソフト".encode("shift_jis") + b"\xff", system=b"M"),
@@ -2273,9 +2278,10 @@ def rar5_block(kind: int, body: bytes, data=b"", extra=b"", flags=0) -> bytes:
     return struct.pack("<I", zlib.crc32(h)) + h + data
 
 
-def rar5_file(name: str, packed: bytes, size=None, crc=None, method=0, kind=0, version=0, extra=(), flags=0, solid=False) -> bytes:
+def rar5_file(name: str, packed: bytes, size=None, crc=None, method=0, kind=0, version=0, extra=(), flags=0, solid=False, time=None) -> bytes:
     """One file of a version 5 archive. extra: [(type, bytes)]."""
-    body = vint(kind | 4) + vint(len(packed) if size is None else size) + vint(0o100644)
+    body = vint(kind | 4 | (time is not None) << 1) + vint(len(packed) if size is None else size) + vint(0o100644)
+    body += b"" if time is None else struct.pack("<I", time)
     body += struct.pack("<I", zlib.crc32(packed) if crc is None else crc)
     body += vint(version | solid << 6 | method << 7 | 5 << 10) + vint(1) + vint(len(name.encode())) + name.encode()
     return rar5_block(2, body, packed, b"".join(vint(len(vint(t) + b)) + vint(t) + b for t, b in extra), flags)
@@ -2491,6 +2497,14 @@ LONG_PASSWORD = "correct horse battery staple, and then some more words to go pa
 LONG_KEYS = ("4d0cad8a21529caa768d972c838f8bab", "cd96d369598c1f6fdece85a1deb35372")
 
 
+def make_rar_dates(work: Path):
+    """A version 5 archive with each way to date a file (unrar reads them the same), or none, and a field cut short."""
+    ticks = lambda s: struct.pack("<Q", (s + 11644473600) * 10 ** 7)
+    files = (("unix", [(3, vint(3) + struct.pack("<I", 1600000001))]), ("windows", [(3, vint(6) + ticks(1600000002) + ticks(5))]),
+             ("read-only", [(3, vint(9) + struct.pack("<I", 7))]), ("short", [(3, vint(2) + b"abc")]), ("none", []))
+    (work / "rar-dates5.rar").write_bytes(rar5(*(rar5_file(n, b"hi\n", extra=e) for n, e in files), rar5_file("header", b"hi\n", time=1600000003)))
+
+
 def make_rar_crypt_fixtures(work: Path, wave: bytes) -> list:
     """Encrypted archives by hand, as RAR's own samples are few and tiny. Each: { file, password, files: { name: MD5 }, locked (the list
     too), sure (a wrong password is known at once) }. unrar, if it's here, must agree."""
@@ -2704,6 +2718,7 @@ def make_rar_fixtures(work: Path) -> dict:
             assert r.returncode == 0, f"unrar: {name}: {r.returncode}"
             if len(files) == 1 and None not in files.values():
                 assert hashlib.md5(r.stdout).hexdigest() in files.values(), f"unrar: {name}"
+    make_rar_dates(work)
     return {"files": out, "locked": make_rar_crypt_fixtures(work, wave), "sets": make_rar_set_fixtures(work, wave)}
 
 

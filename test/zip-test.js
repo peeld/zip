@@ -1134,6 +1134,10 @@ async function run() {
       const none = [await set([f('lzx.cab', lz)]), await set([list[0], f('a.txt', new Blob(['hello']))]), await set([list[0], twin[0]]), await set([])];
       check(none.every((x) => x === null), `cabSet: not cabs of one set (${none.join(' | ')})`);
     }
+    {
+      const { entries } = await readCab(await fx2('lzx.cab'));
+      check(entries.every((e) => e.mtime?.getTime() === new Date(2024, 4, 6, 12, 53).getTime()), `cab: dates (${entries[0].mtime})`);
+    }
     const readAll = async (n) => { const b = await fx2(n); const c = await readCab(b); return read(openCabEntry(b, c, c.entries[0])); };
     const wrong = {
       'badsum.cab': 'cab checksum failed in block 1 of 1: the data is corrupt', 'cut.cab': 'cab file is cut off', 'cuthead.cab': 'cab file is cut off',
@@ -1185,6 +1189,13 @@ async function run() {
       check(!bad.length && a.methods.join() === x.methods && !a.problem && !a.missing, `readLha: ${x.file}: ${Object.keys(x.files).length} files match (${Math.round(performance.now() - t)} ms) ${bad.join(', ')}`);
     }
     const nb = await fx2('names.lzh');
+    {
+      // Level 2 has Unix time, level 1 DOS's, which is local; an extended header's goes over it.
+      const dated = async (n) => (await readLha(await fx2(n))).entries.map((e) => `${e.name} ${e.mtime?.getTime()}`);
+      const dos = new Date(2024, 4, 6).getTime();
+      const got = [(await dated('lh5.lzh'))[0], (await dated('lh7.lzh'))[0], (await dated('stored.lzh'))[0], ...await dated('dates.lzh')].join(', ');
+      check(got === `hello.txt 1715000000000, hello.txt ${dos}, a.txt 1715000000000, windows 1600000001000, unix 1600000003000, none ${dos}, short ${dos}`, `lha: dates (${got})`);
+    }
     const names = await readLha(nb);
     const got = [];
     for (const e of names.entries) got.push(`${e.name}${e.dir ? ' (folder)' : e.link ? ` -> ${e.link}` : e.special ? ` (${e.special})` : `=${new TextDecoder().decode(await read(openLhaEntry(nb, e))).trim()}`}`);
@@ -1300,6 +1311,15 @@ async function run() {
     for (const [n, w] of Object.entries(want)) {
       const got = await describe(n);
       check(got === w.join('|'), `readRar: ${n}: names, folders, links and what can't be read (${got})`);
+    }
+    {
+      // As unrar lists them. Version 4 has local time.
+      const dated = async (n) => (await readRar(await fx2(n))).entries.map((e) => `${e.name} ${e.mtime ? e.mtime.getTime() / 1000 : '-'} ${e.mode?.toString(8)}`);
+      const got = [(await dated('rar-solid5.rar'))[0], (await dated('rar-best4.rar'))[0], ...await dated('rar-dates5.rar')].join(', ');
+      check(got === `test.bin 1538021259 644, LibarchiveAddingTest.html ${new Date(2011, 5, 26, 22, 25, 44) / 1000} 644, `
+        + 'unix 1600000001 644, windows 1600000002 644, read-only - 644, short - 644, none - 644, header 1600000003 644', `rar: dates and permissions (${got})`);
+      const win = (await readRar(await fx2('rar-win5.rar'))).entries[0];
+      check(Math.floor(win.mtime / 1000) === 1556872382 && win.mode === null, `rar: a date from Windows (${win.name}, ${win.mtime?.toISOString()})`);
     }
     const readAll = async (n) => { const b = await fx2(n), a = await readRar(b); return read(openRarEntry(b, a, a.entries[0])); };
     const wrong = {
@@ -4304,6 +4324,7 @@ async function run() {
           const x = all.entries.find((f) => f.name === e.name);
           if (x && same(await bytes(await entryBlob(all.blob, x)), await bytes(await streamToBlob(await openRarEntry(file, rar, e))))) ok++;
         }
+        check(files.length && files.every((e) => Math.abs(all.entries.find((f) => f.name === e.name)?.lastModified - e.mtime) < 2000), 'unrar op: the zip keeps the dates');
         check(all.name === 'solid.zip' && ok === files.length && ok > 0, `unrar op: a solid archive as a zip, ${ok}/${files.length} files match (${all.status})`);
       }
       if (op.id === 'unpdf' && manifest.unpdf.files) {

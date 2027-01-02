@@ -16,6 +16,7 @@
 // implode, …), writing split archives.
 
 import { crc32Update } from './crc32.js';
+import { fromDos } from './dostime.js';
 import { offload } from './offload.js';
 
 const enc = new TextEncoder();
@@ -98,13 +99,6 @@ function dosDateTime(ms) {
     time: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1),
     date: ((y - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(),
   };
-}
-
-function fromDos(date, time) {
-  return new Date(
-    1980 + (date >> 9), ((date >> 5) & 15) - 1, date & 31,
-    time >> 11, (time >> 5) & 63, (time & 31) * 2
-  ).getTime();
 }
 
 async function readBytes(blob, start, end) {
