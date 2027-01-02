@@ -8,6 +8,7 @@ And PPMd: see [../done/2027-01-01-un7z-ppmd.md](../done/2027-01-01-un7z-ppmd.md)
 `un7z` and `unxz` undo the filters for every processor: see [../done/2027-01-01-bcj-filters.md](../done/2027-01-01-bcj-filters.md).
 Split files (.7z.001, …) open: see [../done/2027-01-01-split-files.md](../done/2027-01-01-split-files.md).
 `unzip` reads old file names and Windows passwords: see [../done/2027-01-01-zip-code-pages.md](../done/2027-01-01-zip-code-pages.md).
+`unzip -O shift-jis` picks the code page of the names, and of a password: see [../done/2027-01-01-unzip-names-option.md](../done/2027-01-01-unzip-names-option.md).
 Nothing is picked for next. The small things left for the archive commands are in [new-ops.md](new-ops.md), "Follow-ups".
 
 HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, `audio` and the archive commands up to `unrar` are done: see [../done/](../done/).
@@ -49,7 +50,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
 - [ ] Test ZIP64 writing with a file over 4 GB (only the >65535-entries path is tested now).
 - [ ] Multi-GB outputs: every op now builds its output as a Blob in the "made" list (`core/products.js`) before it's saved, so memory isn't flat any more. Options: a "make straight to a file" path when `showSaveFilePicker` exists and the input is large, or keep the product as a file handle instead of a Blob.
 - [ ] Fallback "Extract all" for Firefox/Safari (unzip, untar, unar, uncpio, `core/archive.js`): offer a single re-zipped download, or a warning, instead of many separate downloads.
-- [x] File names in CP437, CP850 or Windows-1252 ([../done/2027-01-01-zip-code-pages.md](../done/2027-01-01-zip-code-pages.md)). Follow-up: an option for the others (Shift-JIS, CP866).
+- [x] File names in CP437, CP850 or Windows-1252 ([../done/2027-01-01-zip-code-pages.md](../done/2027-01-01-zip-code-pages.md)). The others (Shift-JIS, CP866, …) with `-O` ([../done/2027-01-01-unzip-names-option.md](../done/2027-01-01-unzip-names-option.md)).
 - [ ] Web Workers: the JS decoders (unxz, unzstd, bunzip2, unlz4, unlzip, unlzop, uncompress, zip methods 12/14/93/95, 7z folders, one squashfs, xar or LHA file, RAR files, cab folders) run in one (`lib/offload.js`). Still on the page: hashing (`hash`, ~65 MB/s for SHA-512), the 7z header, squashfs metadata and "Extract all", peeks. A future wasm codec would go in a worker the same way (`lib/tasks.js`).
 - [ ] Optional: a service worker so the app works offline (supports the "nothing is uploaded" claim).
 

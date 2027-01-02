@@ -237,9 +237,12 @@ function utf8Name(bytes, flagged) {
 /**
  * List the entries of a zip archive. Only the central directory is read,
  * so this is fast even for very large archives.
+ * An entry has `codePage` ('CP437') when its name was read in an old code page.
  * @param {Blob} blob
+ * @param {{ names?: string }} [options]  names: the code page (a key of lib/codepage.js
+ *   NAME_PAGES) of the names that don't say they're UTF-8. Guessed if not given.
  */
-export async function readZip(blob) {
+export async function readZip(blob, { names: namePage } = {}) {
   const tailLen = Math.min(blob.size, 22 + MAX16 + 20);
   const tail = await readBytes(blob, blob.size - tailLen, blob.size);
   const tv = view(tail);
@@ -269,7 +272,7 @@ export async function readZip(blob) {
   const cd = await readBytes(blob, cdOffset, cdOffset + cdSize);
   const v = view(cd);
   const entries = [];
-  const oldNames = []; // { entry, bytes }: not UTF-8
+  const oldNames = []; // { entry, bytes }: to read in a code page
   const encryptedEntries = [];
   let q = 0;
   for (let i = 0; i < count; i++) {
@@ -288,7 +291,8 @@ export async function readZip(blob) {
     const cl = v.getUint16(q + 32, true);
     let offset = v.getUint32(q + 42, true);
     const nameBytes = cd.subarray(q + 46, q + 46 + nl);
-    let name = utf8Name(nameBytes, flags & FLAG_UTF8);
+    // A chosen page also goes for names that happen to be valid UTF-8, as a few short Shift-JIS or Cyrillic ones are.
+    let name = namePage && !(flags & FLAG_UTF8) && nameBytes.some((c) => c > 127) ? null : utf8Name(nameBytes, flags & FLAG_UTF8);
 
     let x = q + 46 + nl;
     const xEnd = x + xl;
@@ -339,8 +343,9 @@ export async function readZip(blob) {
     q = xEnd + cl;
   }
   if (oldNames.length) {
-    const { decodeDosNames } = await import('./codepage.js');
-    decodeDosNames(oldNames.map((x) => x.bytes)).forEach((name, i) => { oldNames[i].entry.name = name; });
+    const { decodeNames } = await import('./codepage.js');
+    const { names, label } = decodeNames(oldNames.map((x) => x.bytes), namePage);
+    oldNames.forEach(({ entry }, i) => { entry.name = names[i]; entry.codePage = label; });
   }
   return entries;
 }
@@ -352,10 +357,11 @@ export async function readZip(blob) {
  * @param {Blob} blob  the zip file
  * @param {object} entry  from readZip()
  * @param {(n: number) => void} [onBytes]  called with each chunk's byte count
- * @param {{password?: string}} [opts]
+ * @param {{password?: string, page?: string}} [opts]  page: the code page the user chose (a key of
+ *   lib/codepage.js NAME_PAGES), tried for a password that isn't ASCII
  * @returns {Promise<ReadableStream<Uint8Array>>}
  */
-export async function openEntry(blob, entry, onBytes, { password } = {}) {
+export async function openEntry(blob, entry, onBytes, { password, page } = {}) {
   if (entry.encryption === 'strong') throw new Error(`${entry.name}: PKWARE strong encryption isn't supported`);
   if (!(entry.method in METHODS)) {
     const name = OTHER_METHODS[entry.method];
@@ -366,7 +372,7 @@ export async function openEntry(blob, entry, onBytes, { password } = {}) {
   const start = entry.offset + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
   const tap = (stream, expected, mismatch) => stream.pipeThrough(crcTap({ crc: MAX32, size: 0 }, onBytes, expected, mismatch));
   if (entry.encrypted) {
-    const { data, crypt } = await decryption(blob, entry, start, password);
+    const { data, crypt } = await decryption(blob, entry, start, password, page);
     const decoded = offload('zip', data, { method: entry.method, size: entry.size, name: entry.name, crypt });
     // AE-2 leaves the CRC out (0): the MAC checks the data instead.
     return tap(decoded, entry.aes?.version === 2 ? undefined : entry.crc,
@@ -384,12 +390,12 @@ export async function openEntry(blob, entry, onBytes, { password } = {}) {
  * Check the password against an encrypted entry's header, and work out its
  * keys: { data (the encrypted bytes, Blob), crypt (for decodeEntryData) }.
  */
-async function decryption(blob, entry, start, password) {
+async function decryption(blob, entry, start, password, page) {
   if (!password) throw passwordError(`${entry.name} is encrypted (${entry.encryption}): it needs the password`, 'needed');
   const { zipCryptoInit, aesKeys, aesSaltSize, AES_MAC_SIZE } = await import('./zipcrypt.js');
   // UTF-8 first (Info-ZIP, 7-Zip on Linux), then what Windows programs may have used for é.
   const ways = [enc.encode(password)];
-  if (/[^\x00-\x7f]/.test(password)) ways.push(...(await import('./codepage.js')).passwordBytes(password));
+  if (/[^\x00-\x7f]/.test(password)) ways.push(...(await import('./codepage.js')).passwordBytes(password, page));
   const end = start + entry.compressedSize;
   const wrong = () => passwordError(`${entry.name}: wrong password`, 'wrong');
   const cut = () => new Error(`${entry.name}: the encrypted data is cut off`);

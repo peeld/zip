@@ -228,6 +228,13 @@ def make_name_zips(work: Path) -> list:
         (b"#U540d.txt", unicode_path(b"#U540d.txt", "名前.txt")),
         (b"b.txt", unicode_path(b"b.txt", "old ✓.txt", crc=1)),
         (b"c.txt", unicode_path(b"c.txt", "✓✓✓")[:-4])])
+    # Pages that are only read when chosen (--names). The Shift-JIS one has a backslash byte (表) and the last name is flagged as UTF-8.
+    for page, cp, names in (("cp852", "cp852", ["Łódź.txt", "Příliš/", "žluťoučký.txt"]), ("cp1250", "cp1250", ["Łódź.txt", "žluťoučký.txt"]),
+                            ("cp866", "cp866", ["Привет/", "Привет/мир.txt"]), ("cp1251", "cp1251", ["Привет.txt"]), ("koi8-r", "koi8-r", ["Привет.txt"]),
+                            ("shift-jis", "cp932", ["表示/", "表示/フォルダ.txt"]), ("gbk", "gbk", ["中文.txt"]), ("big5", "big5", ["中文.txt"]),
+                            ("euc-kr", "cp949", ["한국어.txt"])):
+        add(f"names-{page}.zip", [*names, "é.txt"], [*((n.encode(cp),) for n in names), ("é.txt",)])
+        zips[-1]["page"] = page
     with zipfile.ZipFile(work / "names-cp437.zip") as z:  # Python reads them as CP437 too
         assert z.namelist() == zips[0]["names"], z.namelist()
     return zips
@@ -236,13 +243,17 @@ def make_name_zips(work: Path) -> list:
 def make_codepage_crypt_zips(work: Path) -> list:
     """ZipCrypto zips with a password in an old code page. CP850's has 1000 files: the UTF-8 bytes pass a few files' check byte by chance."""
     zips = []
-    for cp, password, count in (("cp437", "Ñandú", 1), ("cp850", "Ángel", 1000), ("cp1252", "Ñandú", 1)):
+    # With a page: only opens when that one, or its DOS / Windows partner, is chosen.
+    for cp, password, count, page in (("cp437", "Ñandú", 1, None), ("cp850", "Ángel", 1000, None), ("cp1252", "Ñandú", 1, None),
+                                      ("cp866", "Пароль", 20, "cp866"), ("cp1251", "Пароль", 20, "cp866"), ("cp852", "žluť", 20, "cp1250"),
+                                      ("koi8-r", "Пароль", 20, "koi8-r"), ("cp932", "表示パスワード", 20, "shift-jis"), ("gbk", "密码", 20, "gbk"),
+                                      ("big5", "密碼十", 20, "big5"), ("cp949", "비밀번호", 20, "euc-kr")):
         raw, items = password.encode(cp), []
         for i in range(count):
             data = b"file %d\n" % i
             items.append((f"{i}.txt", data, 0, zipcrypto_encrypt(raw, data, zlib.crc32(data) >> 24, i), 1))
         hand_crypt_zip(work / f"hand-zc-{cp}.zip", items)
-        zips.append({"file": f"hand-zc-{cp}.zip", "password": password, "count": len(items)})
+        zips.append({"file": f"hand-zc-{cp}.zip", "password": password, "count": len(items), "page": page})
     return zips
 
 

@@ -429,7 +429,9 @@ the first page of a TIFF (or `-f`'s), the merged image of a layered file (or
   entries are tested. Single files over 4 GB follow the spec but haven't been
   tested yet.
 - File names that aren't UTF-8 are read as CP437, CP850 or Windows-1252,
-  whichever gives the fewest odd characters. Names in Shift-JIS, Cyrillic
-  or other code pages come out garbled.
+  whichever gives the fewest odd characters. If they come out garbled, pick
+  the code page: `unzip -O shift-jis`, `-O cp866` (`help unzip` lists them).
+  A password that isn't ASCII is tried in that page too.
+  Greek, Turkish, Hebrew, Arabic and Thai pages aren't there.
 - A created zip is built as a Blob before it is saved. Chrome spills large
   Blobs to disk; other browsers may run out of memory on archives of several GB.

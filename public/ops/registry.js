@@ -45,6 +45,12 @@ const TEXT_FORMATS = [['base32', 'base32'], ['base32hex', 'base32hex'], ['ascii8
 const textFormat = (help, remember = true) => ({ name: 'format', positional: true, type: 'choice', values: TEXT_FORMATS, default: 'base32',
   aliases: { b32: 'base32', a85: 'ascii85', 'quoted-printable': 'qp', urlenc: 'url' }, help, ...(remember ? {} : { remember: false }) });
 
+// The code pages of old file names in a zip (lib/codepage.js NAME_PAGES).
+const NAME_PAGES = [['auto', 'guess (Western European)'], ['cp437', 'CP437 (DOS, US)'], ['cp850', 'CP850 (DOS, Western European)'], ['cp1252', 'Windows-1252 (Western European)'],
+  ['cp852', 'CP852 (DOS, Central European)'], ['cp1250', 'Windows-1250 (Central European)'],
+  ['cp866', 'CP866 (DOS, Cyrillic)'], ['cp1251', 'Windows-1251 (Cyrillic)'], ['koi8-r', 'KOI8-R (Russian)'],
+  ['shift-jis', 'Shift-JIS (Japanese)'], ['gbk', 'GBK (Simplified Chinese)'], ['big5', 'Big5 (Traditional Chinese)'], ['euc-kr', 'EUC-KR (Korean)']];
+
 // The pack ops' archive name: `zip photos` makes photos.zip.
 const archiveName = { name: 'name', positional: true, type: 'text', placeholder: 'archive', remember: false, help: "the archive's name (the extension is added)" };
 const gzipOption = (on, ext) => ({ name: 'gzip', short: 'z', type: 'bool', default: on, help: `gzip it (${ext})` });
@@ -66,7 +72,12 @@ export const GROUPS = { general: 'any file', archive: 'archives', compress: 'com
 export const OPS = [
   { id: 'unzip', group: 'archive', title: 'Open a zip', description: 'View the files in a zip archive and extract them.',
     // An OpenRaster / Krita image is a zip too: convert reads it, unzip only while running.
-    input: { accept: '.zip,application/zip', sniff: ['zip'], running: ['ora', 'kra'] } },
+    input: { accept: '.zip,application/zip', sniff: ['zip'], running: ['ora', 'kra'] },
+    // -O as in Info-ZIP's unzip. Not remembered: it would garble the next zip's names.
+    options: [{ name: 'names', short: 'O', type: 'choice', values: NAME_PAGES, default: 'auto', remember: false,
+      aliases: { ibm437: 'cp437', ibm850: 'cp850', ibm852: 'cp852', ibm866: 'cp866', 'windows-1250': 'cp1250', 'windows-1251': 'cp1251', 'windows-1252': 'cp1252',
+        sjis: 'shift-jis', shift_jis: 'shift-jis', cp932: 'shift-jis', cp936: 'gbk', gb2312: 'gbk', gb18030: 'gbk', cp950: 'big5', cp949: 'euc-kr' },
+      help: "the code page of old file names, when they come out garbled (a password that isn't ASCII is tried in it too)" }] },
   // untar / uncpio before gunzip / unxz / unzstd / bunzip2 / unlz4 / unlzip / unlzop / uncompress, so a .tar.gz / .cpio.xz opens as an archive.
   // The decompressors still take one while they're the running command.
   { id: 'untar', group: 'archive', title: 'Open a tar', description: 'View the files in a .tar, .tar.gz, .tar.xz, .tar.zst, .tar.bz2, .tar.lz4, .tar.lz, .tar.lzo or .tar.Z and extract them.',

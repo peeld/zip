@@ -138,8 +138,10 @@ In this order:
   together in each, and the page with the fewest odd characters (lines and blocks, ¢, ¥, controls) wins.
   A draw goes to CP437, which the zip format names. So `CAMIÓN` from a CP850 Windows is still
   `CAMIαN` when no other name in the archive settles it: byte E0 is a letter in both.
+- `unzip --names` (`-O`) picks the page instead (`NAME_PAGES`; `readZip(blob, { names })`). It's used for every name without
+  the flag, valid UTF-8 or not; the flag and the Unicode path field still win. `entry.codePage` says which page a name was read in.
 - Shift-JIS isn't guessed, as `unlha` does: bytes like `83 74` are `ât` in `château` and `フ` in Shift-JIS.
-- `TextDecoder` has no CP437 or CP850, so the tables are ours. The module is loaded only when a name or a password needs it.
+- `TextDecoder` has no CP437, CP850 or CP852, so the tables are ours. The module is loaded only when a name or a password needs it.
 - Tests: zips by hand in each page (Python's zipfile reads the CP437 one the same way), UTF-8 without the flag,
   and 0x7075 fields: a good one, one with a wrong CRC, and one cut off.
 
@@ -157,6 +159,8 @@ compression method works under either one.
   check is one byte, so the wrong one passes for 1 file in 256. When two
   pass, `bestFit` tries both on up to 8 other files of the archive.
   With no other file to ask, UTF-8 goes first.
+  A page chosen with `-O` is tried right after UTF-8, then its partner (`also` in `NAME_PAGES`: CP866 and Windows-1251, CP852 and Windows-1250).
+  `encoderOf` makes the reverse table from `TextDecoder`. Where a character has two codes it gives the one Windows writes.
 - **Checked before any data:** `openEntry` throws an error with
   `password: 'needed'` or `'wrong'`, which the panel answers by focusing the
   field (and Enter there retries). ZipCrypto has one check byte (the CRC's

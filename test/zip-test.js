@@ -38,6 +38,7 @@ import { read7z, open7zEntry, sevenZipWalk, folderStream, is7z } from '../public
 import { readIso, openIsoEntry, isIso } from '../public/lib/iso.js';
 import { readSquashfs, squashfsFile, appImageOffset, isSquashfs, unpackBlock } from '../public/lib/squashfs.js';
 import { lzo1xDecode } from '../public/lib/lzo.js';
+import { NAME_PAGES, passwordBytes } from '../public/lib/codepage.js';
 import { bunzip2, bunzip2Name, isBzip2 } from '../public/lib/bzip2.js';
 import { inflate } from '../public/lib/inflate.js';
 import { readStart, countBytes, streamToBlob } from '../public/core/streams.js';
@@ -92,11 +93,20 @@ async function run() {
     // Names without the UTF-8 flag (lib/codepage.js).
     for (const z of manifest.nameZips) {
       const zip = await fx2(z.file);
-      const entries = await readZip(zip);
+      const entries = await readZip(zip, { names: z.page });
       const got = entries.map((e) => e.name);
       check(JSON.stringify(got) === JSON.stringify(z.names) && entries.every((e) => e.dir === e.name.endsWith('/')),
         `${z.file}: names (${got.join(', ')})`);
       check(new TextDecoder().decode(await bytes(await entryBlob(zip, entries.at(-1)))) === 'x\n', `${z.file}: the last entry extracts`);
+    }
+
+    {
+      // A chosen page beats valid UTF-8 without the flag, but not the flag or Info-ZIP's Unicode field.
+      const names = async (f, page) => (await readZip(await fx2(f), { names: page })).map((e) => e.name).join();
+      check(await names('names-utf8-noflag.zip', 'cp1252') === 'cafÃ© âœ“.txt,å\u0090\u008då‰\u008d.txt', 'readZip: a chosen page is used for names without the UTF-8 flag');
+      check((await names('names-7075.zip', 'cp866')).startsWith('名前.txt,'), "readZip: Info-ZIP's Unicode name beats a chosen page");
+      const ids = OPS.find((o) => o.id === 'unzip').options[0].values.map(([id]) => id);
+      check(ids.join() === ['auto', ...Object.keys(NAME_PAGES)].join(), 'unzip: the code pages in the registry are those in lib/codepage.js');
     }
 
     // 2. Corrupt data must be detected.
@@ -191,11 +201,21 @@ async function run() {
         const entries = await readZip(old);
         let ok = 0;
         for (const [i, x] of entries.entries()) {
-          const got = await entryBlob(old, x, undefined, { password: z.password }).then((b) => b.text(), (err) => err.message);
+          const got = await entryBlob(old, x, undefined, { password: z.password, page: z.page ?? undefined }).then((b) => b.text(), (err) => err.message);
           if (got === `file ${i}\n`) ok++;
         }
         check(ok === z.count && await msg(entryBlob(old, entries[0], undefined, { password: 'Ünrecht' })) === 'wrong:0.txt: wrong password',
           `${z.file}: ${ok}/${z.count} files open with a non-ASCII password`);
+        if (z.page) {
+          const open = await Promise.all(entries.map((x) => entryBlob(old, x, undefined, { password: z.password }).then(() => 1, () => 0)));
+          check(!open.includes(1), `${z.file}: the password needs the code page`);
+        }
+      }
+      // Characters only the Windows version of a page has, or that have two codes in it (checked against Python's cp949, cp950, and Microsoft's cp932).
+      for (const [page, ch, want] of [['cp1252', 'Œ', '8c'], ['euc-kr', '갂', '8141'], ['euc-kr', '€', 'a2e6'], ['big5', '十', 'a451'],
+        ['shift-jis', '髙', 'fbfc'], ['shift-jis', 'ｱ', 'b1'], ['gbk', '€', '80']]) {
+        const got = Array.from(passwordBytes(ch, page)[0] ?? [], (c) => c.toString(16).padStart(2, '0')).join('');
+        check(got === want, `passwordBytes: ${ch} in ${page} is ${want} (${got})`);
       }
       const strong = await fx2('strong.zip');
       const [s] = await readZip(strong);
@@ -3843,8 +3863,36 @@ async function run() {
         await api.addFiles([{ path: 'python.zip', file: new File([await fx2('python.zip')], 'python.zip') }]);
         check(root.querySelectorAll('tbody tr').length === manifest.sources.length && root.textContent.includes('python.zip: 7 files'),
           'unzip op: lists the files');
+        // --names: the file opens again in the chosen page.
+        const old = new File([await fx2('names-cp866.zip')], 'old.zip');
+        const shows = (s) => root.textContent.includes(s);
+        await api.addFiles([{ path: old.name, file: old }]);
+        check(!shows('Привет') && /Old file names, read as (CP437|CP850|Windows-1252) \(a guess/.test(root.textContent), 'unzip op: a guessed code page is named');
+        const { values } = parseArgs(op, tokenize('-O IBM866'));
+        await api.setOptions(values);
+        check(values.names === 'cp866' && shows('Привет/мир.txt') && shows('read as CP866') && !shows('a guess'), 'unzip op: -O cp866 reads the names again');
+        await api.addFiles([{ path: 'python.zip', file: new File([await fx2('python.zip')], 'python.zip') }]);
+        check(shows("The code page isn't used"), 'unzip op: says when no name needs the code page');
+        await api.setOptions({ names: 'auto' });
+        check(!shows('code page') && !shows('Old file names'), 'unzip op: back to guessing, a plain zip has no note');
         const pwRow = () => root.querySelector('input[type=password]')?.closest('p');
         check(pwRow()?.hidden === true, 'unzip op: no password field for a plain zip');
+        {
+          // A password from a Russian Windows: wrong until -O cp866 is given.
+          await api.addFiles([{ path: 'ru.zip', file: new File([await fx2('hand-zc-cp1251.zip')], 'ru.zip') }]);
+          const input = root.querySelector('input[type=password]');
+          const view = async (want) => {
+            input.value = 'Пароль';
+            [...root.querySelectorAll('tbody button')].find((b) => b.textContent === 'view').click();
+            for (let i = 0; i < 30 && !root.querySelector('.viewer')?.textContent.includes(want); i++) await sleep(100);
+            return root.querySelector('.viewer')?.textContent.includes(want);
+          };
+          check(await view('wrong password'), 'unzip op: a Cyrillic password is wrong without the code page');
+          await api.setOptions({ names: 'cp866' });
+          check(shows('The code page is only used for the password') && await view('file 0'), 'unzip op: -O cp866 opens it, though the program wrote CP1251');
+          await api.setOptions({ names: 'auto' });
+          input.value = '';
+        }
         await api.addFiles([{ path: 'hand-zc.zip', file: new File([await fx2('hand-zc.zip')], 'hand-zc.zip') }]);
         const field = root.querySelector('input[type=password]');
         check(!pwRow().hidden && /encrypted \(ZipCrypto\)/.test(root.textContent), `unzip op: a password field for an encrypted zip (${root.querySelector('.status')?.textContent ?? ''})`);

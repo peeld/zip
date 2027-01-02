@@ -28,7 +28,7 @@ public/
   lib/                            format/processing libraries shared by several ops
     zip.js                        createZip, readZip, openEntry, peekEntry, entryBlob
     zipcrypt.js                   ZipCrypto and WinZip AES decryption for zip.js (AES-CTR, HMAC-SHA1, PBKDF2)
-    codepage.js                   decodeDosNames, passwordBytes: CP437, CP850 and Windows-1252 for zip.js
+    codepage.js                   decodeNames, NAME_PAGES, passwordBytes: the old code pages, for zip.js
     gzip.js                       gzip, gunzip, parseHeader, gunzipName, isGzip
     xz.js                         unxz, xzInfo, lzmaInfo, unxzName, isXz, crc64 (.xz and legacy .lzma, decode only)
     lzma.js                       LzmaDecoder, lzma2Chunks, lzmaAlone, lzmaRaw, isLzmaAlone (the LZMA core, for xz and 7z)
