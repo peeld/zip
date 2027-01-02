@@ -958,6 +958,9 @@ def make_xz_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
     # Two streams with stream padding between them and after (like `cat a.xz b.xz` plus padding).
     add("multi.xz", lzma.compress(b"part one\n") + b"\0" * 8 + lzma.compress(b"part two\n") + b"\0" * 4,
         "multi.txt", b"part one\npart two\n")
+    # A 4 KB window goes round all the time; the repeats are long enough for copyWithin, some with the distance shorter than the length.
+    wrap = b"".join(big[i:i + 700] * 3 + b"ab" * (i % 90) + bytes(i % 300) for i in range(0, 200_000, 700))
+    add("wrap.xz", lzma.compress(wrap, filters=[{"id": lzma.FILTER_LZMA2, "dict_size": 4096}]), "wrap.bin", wrap)
     add("picture.xz", lzma.compress(png), "png.bin", png)
     # Legacy .lzma: size unknown + end marker (what xz --format=lzma writes), and the same with the size filled in.
     add("text.lzma", lzma.compress(big, format=lzma.FORMAT_ALONE), "text.txt", big, xz=False)

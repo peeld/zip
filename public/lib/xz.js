@@ -29,7 +29,8 @@ const CHECK_NAMES = { 0: 'no check', 1: 'CRC32', 4: 'CRC64', 10: 'SHA-256' };
 const CHECK_SIZE = [0, 4, 4, 4, 8, 8, 8, 16, 16, 16, 32, 32, 32, 64, 64, 64];
 
 // CRC64 (ECMA-182, reflected, as xz uses), with the 64 bits as two 32-bit halves.
-const CRC64_LO = new Uint32Array(256), CRC64_HI = new Uint32Array(256);
+// Eight tables of 256, to take 8 bytes at a time: table k is the effect of a byte with k more after it.
+const CRC64_LO = new Int32Array(8 * 256), CRC64_HI = new Int32Array(8 * 256);
 for (let i = 0; i < 256; i++) {
   let lo = i, hi = 0;
   for (let k = 0; k < 8; k++) {
@@ -41,22 +42,39 @@ for (let i = 0; i < 256; i++) {
   CRC64_LO[i] = lo;
   CRC64_HI[i] = hi;
 }
+for (let i = 256; i < 8 * 256; i++) {
+  const lo = CRC64_LO[i - 256], hi = CRC64_HI[i - 256], t = lo & 0xff;
+  CRC64_LO[i] = ((lo >>> 8) | (hi << 24)) ^ CRC64_LO[t];
+  CRC64_HI[i] = (hi >>> 8) ^ CRC64_HI[t];
+}
 
 /** CRC64 as xz computes it. Returns { update(bytes), digest() -> 8 bytes little-endian }. */
 export function crc64() {
-  let lo = 0xffffffff, hi = 0xffffffff;
+  let crcLo = -1, crcHi = -1;
   return {
     update(b) {
-      for (let i = 0; i < b.length; i++) {
+      const L = CRC64_LO, H = CRC64_HI, n = b.length;
+      const v = new DataView(b.buffer, b.byteOffset, n);
+      let lo = crcLo, hi = crcHi, i = 0;
+      for (; i + 8 <= n; i += 8) {
+        const x = lo ^ v.getInt32(i, true), y = hi ^ v.getInt32(i + 4, true);
+        const a0 = 1792 + (x & 0xff), a1 = 1536 + ((x >>> 8) & 0xff), a2 = 1280 + ((x >>> 16) & 0xff), a3 = 1024 + (x >>> 24);
+        const a4 = 768 + (y & 0xff), a5 = 512 + ((y >>> 8) & 0xff), a6 = 256 + ((y >>> 16) & 0xff), a7 = y >>> 24;
+        lo = L[a0] ^ L[a1] ^ L[a2] ^ L[a3] ^ L[a4] ^ L[a5] ^ L[a6] ^ L[a7];
+        hi = H[a0] ^ H[a1] ^ H[a2] ^ H[a3] ^ H[a4] ^ H[a5] ^ H[a6] ^ H[a7];
+      }
+      for (; i < n; i++) {
         const t = (lo ^ b[i]) & 0xff;
         lo = ((lo >>> 8) | (hi << 24)) ^ CRC64_LO[t];
         hi = (hi >>> 8) ^ CRC64_HI[t];
       }
+      crcLo = lo;
+      crcHi = hi;
     },
     digest() {
       const out = new Uint8Array(8), v = new DataView(out.buffer);
-      v.setUint32(0, ~lo >>> 0, true);
-      v.setUint32(4, ~hi >>> 0, true);
+      v.setUint32(0, ~crcLo >>> 0, true);
+      v.setUint32(4, ~crcHi >>> 0, true);
       return out;
     },
   };

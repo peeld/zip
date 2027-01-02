@@ -30,6 +30,7 @@ const LITERAL = REP_LEN + LEN_SIZE;              // 0x300 per literal context
 
 const END_POS_MODEL = 14; // slots below this use DIST_SPECIAL; above use direct bits + DIST_ALIGN
 const MIN_DICT = 4096;
+const NATIVE_COPY = 64; // matches from this long are quicker through copyWithin
 
 /** lc / lp / pb from an LZMA properties byte. */
 export function parseProps(d) {
@@ -90,67 +91,12 @@ export class LzmaDecoder {
     this.code = ((buf[pos + 1] << 24) | (buf[pos + 2] << 16) | (buf[pos + 3] << 8) | buf[pos + 4]) >>> 0;
   }
 
+  /** Take in the next byte when the range has run low. decode() does the same in place. */
   normalize() {
     if (this.range < 0x1000000) {
       this.range = (this.range << 8) >>> 0;
-      this.code = ((this.code << 8) | (this.buf[this.ipos++] | 0)) >>> 0;
+      this.code = ((this.code << 8) | this.buf[this.ipos++]) >>> 0;
     }
-  }
-
-  bit(i) {
-    this.normalize();
-    const p = this.probs[i];
-    const bound = (this.range >>> 11) * p;
-    if (this.code < bound) {
-      this.range = bound;
-      this.probs[i] = p + ((2048 - p) >>> 5);
-      return 0;
-    }
-    this.range -= bound;
-    this.code -= bound;
-    this.probs[i] = p - (p >>> 5);
-    return 1;
-  }
-
-  tree(base, bits) {
-    let s = 1;
-    for (let i = 0; i < bits; i++) s = (s << 1) | this.bit(base + s);
-    return s - (1 << bits);
-  }
-
-  reverseTree(base, bits) {
-    let s = 1, r = 0;
-    for (let i = 0; i < bits; i++) {
-      const b = this.bit(base + s);
-      s = (s << 1) | b;
-      r |= b << i;
-    }
-    return r;
-  }
-
-  direct(bits) {
-    let r = 0;
-    for (let i = 0; i < bits; i++) {
-      this.normalize();
-      this.range >>>= 1;
-      if (this.code >= this.range) { this.code -= this.range; r = r * 2 + 1; } else r *= 2;
-    }
-    return r;
-  }
-
-  length(base, posState) {
-    if (!this.bit(base)) return 2 + this.tree(base + 2 + posState * 8, 3);
-    if (!this.bit(base + 1)) return 10 + this.tree(base + 2 + POS_STATES * 8 + posState * 8, 3);
-    return 18 + this.tree(base + 2 + POS_STATES * 16, 8);
-  }
-
-  distance(len) {
-    const slot = this.tree(DIST_SLOT + Math.min(len - 2, 3) * 64, 6);
-    if (slot < 4) return slot;
-    const n = (slot >>> 1) - 1;
-    const d = (2 | (slot & 1)) * 2 ** n;
-    if (slot < END_POS_MODEL) return d + this.reverseTree(DIST_SPECIAL + d - slot - 1, n);
-    return d + this.direct(n - 4) * 16 + this.reverseTree(DIST_ALIGN, 4);
   }
 
   /** Hand out what's been written since the last flush (the window is about to be reused). */
@@ -198,73 +144,305 @@ export class LzmaDecoder {
   /**
    * Decode until this.total reaches `limit`, or (between symbols) the input
    * position passes `inLimit`. Returns true if an end marker was read.
+   *
+   * All the time goes here, so the state is in local variables while it runs (an
+   * engine keeps those in registers, and `this.x` not), and reading one bit is
+   * written out in each place. It's always the same step:
+   *   take in a byte if the range is low (normalize); split the range by the
+   *   bit's probability `p`; the half the code falls in is the bit, `p` moves towards it.
    */
   decode(limit, inLimit = Infinity) {
-    const { dict, dsize, probs } = this;
-    const pbMask = (1 << this.pb) - 1, lpMask = (1 << this.lp) - 1, lc = this.lc;
     if (this.pending) this.pending = this.copy(this.rep0, this.pending, limit);
-    while (this.total < limit && this.ipos <= inLimit) {
-      const posState = this.total & pbMask;
-      const state = this.state;
-      if (!this.bit(IS_MATCH + state * POS_STATES + posState)) {
+    const { dict, dsize, probs, buf, lc } = this;
+    const pbMask = (1 << this.pb) - 1, lpMask = (1 << this.lp) - 1;
+    const start = this.total, count = limit - start; // `done` stays a small integer, and this.total needn't be
+    const low = start & 0xffff;                      // enough of it for pbMask and lpMask
+    let { range, code, ipos, dpos, state, rep0, rep1, rep2, rep3 } = this;
+    let done = 0, ended = false;
+    let p = 0, i = 0, b = 0, bound = 0;
+    while (done < count && ipos <= inLimit) {
+      const posState = (low + done) & pbMask;
+      if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+      p = probs[i = IS_MATCH + state * POS_STATES + posState];
+      bound = (range >>> 11) * p;
+      if (code < bound) {
+        range = bound;
+        probs[i] = p + ((2048 - p) >>> 5);
+        b = 0;
+      } else {
+        range -= bound;
+        code -= bound;
+        probs[i] = p - (p >>> 5);
+        b = 1;
+      }
+      if (!b) {
         // Literal: 8 bits, in the context of the previous byte (and, after a match, the byte at rep0).
-        const prev = this.total ? dict[(this.dpos || dsize) - 1] : 0;
-        const base = LITERAL + 0x300 * (((this.total & lpMask) << lc) + (prev >>> (8 - lc)));
+        const prev = done || start ? dict[(dpos || dsize) - 1] : 0;
+        const base = LITERAL + 0x300 * ((((low + done) & lpMask) << lc) + (prev >>> (8 - lc)));
         let s = 1;
-        if (state < 7) {
-          while (s < 0x100) s = (s << 1) | this.bit(base + s);
-        } else {
-          let m = this.dpos - this.rep0 - 1;
+        if (state >= 7) {
+          const m = dpos - rep0 - 1;
           let match = dict[m < 0 ? m + dsize : m];
           let offset = 0x100;
-          while (s < 0x100) {
+          // Until a bit differs from the matched byte's: from then on it's an ordinary literal.
+          while (s < 0x100 && offset) {
             match <<= 1;
             const mb = match & offset;
-            if (this.bit(base + offset + mb + s)) { s = (s << 1) | 1; offset = mb; }
-            else { s <<= 1; offset ^= mb; }
+            if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+            p = probs[i = base + offset + mb + s];
+            bound = (range >>> 11) * p;
+            if (code < bound) {
+              range = bound;
+              probs[i] = p + ((2048 - p) >>> 5);
+              s <<= 1;
+              offset ^= mb;
+            } else {
+              range -= bound;
+              code -= bound;
+              probs[i] = p - (p >>> 5);
+              s = (s << 1) | 1;
+              offset = mb;
+            }
           }
         }
-        dict[this.dpos++] = s & 0xff;
-        this.total++;
-        if (this.dpos === dsize) { this.flush(); this.dpos = this.from = 0; }
-        this.state = state < 4 ? 0 : state < 10 ? state - 3 : state - 6;
+        while (s < 0x100) {
+          if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+          p = probs[i = base + s];
+          bound = (range >>> 11) * p;
+          if (code < bound) {
+            range = bound;
+            probs[i] = p + ((2048 - p) >>> 5);
+            s <<= 1;
+          } else {
+            range -= bound;
+            code -= bound;
+            probs[i] = p - (p >>> 5);
+            s = (s << 1) | 1;
+          }
+        }
+        dict[dpos++] = s;
+        done++;
+        if (dpos === dsize) { this.dpos = dpos; this.flush(); dpos = this.from = 0; }
+        state = state < 4 ? 0 : state < 10 ? state - 3 : state - 6;
         continue;
       }
-      let len;
-      if (!this.bit(IS_REP + state)) {
-        // A new match: length, then distance.
-        len = this.length(MATCH_LEN, posState);
-        const dist = this.distance(len);
-        if (dist === 0xffffffff) { this.normalize(); return true; } // end marker
-        this.rep3 = this.rep2; this.rep2 = this.rep1; this.rep1 = this.rep0; this.rep0 = dist;
-        this.state = state < 7 ? 7 : 10;
+
+      let len = 0, lens = MATCH_LEN;
+      if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+      p = probs[i = IS_REP + state];
+      bound = (range >>> 11) * p;
+      if (code < bound) {
+        range = bound;
+        probs[i] = p + ((2048 - p) >>> 5);
+        b = 0;
       } else {
-        // A repeat of one of the last four distances.
-        if (!this.bit(IS_REP0 + state)) {
-          if (!this.bit(IS_REP0_LONG + state * POS_STATES + posState)) {
-            this.state = state < 7 ? 9 : 11;
-            if (this.total === 0 || this.rep0 >= Math.min(this.total, dsize)) throw corrupt();
-            this.copy(this.rep0, 1, limit);
-            continue;
-          }
-        } else {
-          let dist;
-          if (!this.bit(IS_REP1 + state)) dist = this.rep1;
-          else {
-            if (!this.bit(IS_REP2 + state)) dist = this.rep2;
-            else { dist = this.rep3; this.rep3 = this.rep2; }
-            this.rep2 = this.rep1;
-          }
-          this.rep1 = this.rep0;
-          this.rep0 = dist;
-        }
-        len = this.length(REP_LEN, posState);
-        this.state = state < 7 ? 8 : 11;
+        range -= bound;
+        code -= bound;
+        probs[i] = p - (p >>> 5);
+        b = 1;
       }
-      if (this.rep0 >= Math.min(this.total, dsize)) throw corrupt();
-      this.pending = this.copy(this.rep0, len, limit);
+      const fresh = !b;
+      if (b) {
+        // A repeat of one of the last four distances.
+        lens = REP_LEN;
+        if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+        p = probs[i = IS_REP0 + state];
+        bound = (range >>> 11) * p;
+        if (code < bound) {
+          range = bound;
+          probs[i] = p + ((2048 - p) >>> 5);
+          b = 0;
+        } else {
+          range -= bound;
+          code -= bound;
+          probs[i] = p - (p >>> 5);
+          b = 1;
+        }
+        if (!b) {
+          if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+          p = probs[i = IS_REP0_LONG + state * POS_STATES + posState];
+          bound = (range >>> 11) * p;
+          if (code < bound) {
+            range = bound;
+            probs[i] = p + ((2048 - p) >>> 5);
+            b = 0;
+          } else {
+            range -= bound;
+            code -= bound;
+            probs[i] = p - (p >>> 5);
+            b = 1;
+          }
+          if (!b) len = 1;
+        } else {
+          let dist = rep1;
+          if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+          p = probs[i = IS_REP1 + state];
+          bound = (range >>> 11) * p;
+          if (code < bound) {
+            range = bound;
+            probs[i] = p + ((2048 - p) >>> 5);
+            b = 0;
+          } else {
+            range -= bound;
+            code -= bound;
+            probs[i] = p - (p >>> 5);
+            b = 1;
+          }
+          if (b) {
+            if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+            p = probs[i = IS_REP2 + state];
+            bound = (range >>> 11) * p;
+            if (code < bound) {
+              range = bound;
+              probs[i] = p + ((2048 - p) >>> 5);
+              b = 0;
+            } else {
+              range -= bound;
+              code -= bound;
+              probs[i] = p - (p >>> 5);
+              b = 1;
+            }
+            if (b) { dist = rep3; rep3 = rep2; } else dist = rep2;
+            rep2 = rep1;
+          }
+          rep1 = rep0;
+          rep0 = dist;
+        }
+        state = len ? (state < 7 ? 9 : 11) : state < 7 ? 8 : 11;
+      }
+
+      if (!len) {
+        // The length: 2 to 9, 10 to 17 or 18 to 273, each with a tree of its own.
+        let base = lens + 2 + posState * 8, size = 8;
+        len = 2;
+        if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+        p = probs[i = lens];
+        bound = (range >>> 11) * p;
+        if (code < bound) {
+          range = bound;
+          probs[i] = p + ((2048 - p) >>> 5);
+          b = 0;
+        } else {
+          range -= bound;
+          code -= bound;
+          probs[i] = p - (p >>> 5);
+          b = 1;
+        }
+        if (b) {
+          base += POS_STATES * 8;
+          len = 10;
+          if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+          p = probs[i = lens + 1];
+          bound = (range >>> 11) * p;
+          if (code < bound) {
+            range = bound;
+            probs[i] = p + ((2048 - p) >>> 5);
+            b = 0;
+          } else {
+            range -= bound;
+            code -= bound;
+            probs[i] = p - (p >>> 5);
+            b = 1;
+          }
+          if (b) { base = lens + 2 + POS_STATES * 16; len = 18; size = 256; }
+        }
+        let s = 1;
+        while (s < size) {
+          if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+          p = probs[i = base + s];
+          bound = (range >>> 11) * p;
+          if (code < bound) {
+            range = bound;
+            probs[i] = p + ((2048 - p) >>> 5);
+            s <<= 1;
+          } else {
+            range -= bound;
+            code -= bound;
+            probs[i] = p - (p >>> 5);
+            s = (s << 1) | 1;
+          }
+        }
+        len += s - size;
+      }
+
+      if (fresh) {
+        // A new distance: a 6-bit slot says how many bits follow, and the highest two.
+        const slots = DIST_SLOT + (len < 6 ? len - 2 : 3) * 64;
+        let s = 1;
+        while (s < 64) {
+          if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+          p = probs[i = slots + s];
+          bound = (range >>> 11) * p;
+          if (code < bound) {
+            range = bound;
+            probs[i] = p + ((2048 - p) >>> 5);
+            s <<= 1;
+          } else {
+            range -= bound;
+            code -= bound;
+            probs[i] = p - (p >>> 5);
+            s = (s << 1) | 1;
+          }
+        }
+        const slot = s - 64;
+        let dist = slot;
+        if (slot >= 4) {
+          let n = (slot >>> 1) - 1, base = DIST_ALIGN;
+          dist = ((2 | (slot & 1)) << n) >>> 0;
+          if (slot < END_POS_MODEL) base = DIST_SPECIAL + dist - slot - 1;
+          else {
+            // The middle bits are written as they are, without probabilities; the last four have a tree.
+            let r = 0;
+            for (n -= 4; n > 0; n--) {
+              if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+              range >>>= 1;
+              if (code >= range) { code -= range; r = (r << 1) | 1; } else r <<= 1;
+            }
+            dist += r * 16;
+            n = 4;
+          }
+          s = 1;
+          for (let k = 0; k < n; k++) { // lowest bit first
+            if (range < 0x1000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[ipos++]) >>> 0; }
+            p = probs[i = base + s];
+            bound = (range >>> 11) * p;
+            if (code < bound) {
+              range = bound;
+              probs[i] = p + ((2048 - p) >>> 5);
+              s <<= 1;
+            } else {
+              range -= bound;
+              code -= bound;
+              probs[i] = p - (p >>> 5);
+              s = (s << 1) | 1;
+              dist += 1 << k;
+            }
+          }
+        }
+        if (dist === 0xffffffff) { ended = true; break; } // end marker
+        rep3 = rep2; rep2 = rep1; rep1 = rep0; rep0 = dist;
+        state = state < 7 ? 7 : 10;
+      }
+
+      if (rep0 >= dsize || rep0 >= start + done) throw corrupt();
+      let src = dpos - rep0 - 1;
+      if (src >= 0 && dpos + len < dsize && len <= count - done) {
+        done += len;
+        if (len >= NATIVE_COPY && rep0 >= len - 1) { // (a shorter distance repeats what it's just written)
+          dict.copyWithin(dpos, src, src + len);
+          dpos += len;
+        } else for (const end = dpos + len; dpos < end;) dict[dpos++] = dict[src++];
+      } else { // round the end of the window, or past the limit
+        this.dpos = dpos;
+        this.total = start + done;
+        this.pending = this.copy(rep0, len, limit);
+        dpos = this.dpos;
+        done = this.total - start;
+      }
     }
-    return false;
+    Object.assign(this, { range, code, ipos, dpos, state, rep0, rep1, rep2, rep3, total: start + done });
+    if (ended) this.normalize();
+    return ended;
   }
 }
 

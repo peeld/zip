@@ -290,14 +290,14 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   (`LzmaDecoder`: range decoder, LZMA state, dictionary), written from the
   format as xz-embedded and the LZMA SDK describe it: `lzma2Chunks` for LZMA2
   (xz blocks, later 7z) and `lzmaAlone` for legacy `.lzma`. `lib/xz.js` is the
-  container. Written rather than vendored: the core is ~350 lines, it can be
+  container. Written rather than vendored: the core is ~550 lines, it can be
   tested like the other formats, and 7z will reuse it. (Existing JS ports
   weren't surveyed.)
 - **Container:** several streams end to end with stream padding, any number
   of blocks, block-header sizes checked against the data, the index compared
   with the blocks, the footer's backward size and flags checked. Junk after the
   last stream is an error (like `xz -d`).
-- **Checks:** none, CRC32 (`lib/crc32.js`), CRC64 (`crc64()`, table-based with
+- **Checks:** none, CRC32 (`lib/crc32.js`), CRC64 (`crc64()`, eight tables, with
   two 32-bit halves) and SHA-256 (`lib/hash.js`), all verified. An unknown
   check id is skipped (its size comes from the spec's table).
 - **Filters:** LZMA2 plus delta and BCJ, in `lib/filters.js`, shared with 7z. BCJ filters turn the
@@ -318,8 +318,9 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   Unknown size needs the end marker; a stored size stops there. There's no
   magic number: `isLzmaAlone` accepts a props byte < 225, a 2^n or 3·2^n
   dictionary, a plausible size and the range coder's leading zero byte.
-- **Speed** (headless Firefox, 3 MB of text): about 15 MB/s of output.
-  Fine for packages and source tarballs. A 1 GB image would take a minute;
+- **Speed** (headless Firefox, 30 MB files): about 70 MB/s of output for text, 45 for programs.
+  `decode` keeps its state in local variables and writes out the reading of a bit in each place: with methods and
+  `this.x` it was half as fast. CRC64 takes 8 bytes at a time. A 1 GB image takes about 20 seconds;
   it runs in a Web Worker (see "Web Workers" above), so the page stays usable.
 - `.tar.xz` and `.cpio.xz` go through `lib/decompress.js`: `compression(blob)`
   says `'gzip'` / `'xz'` / `'zstd'` / null and `decompress(blob, kind)` gives the
@@ -441,8 +442,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - `.tar.lz` / `.cpio.lz` go through `lib/decompress.js` (`'lzip'`).
   `.tlz` stays unxz's by name (tar.lzma, its older meaning); a `.tlz` that is
   lzip goes by content. `.tlz` -> `.tar` either way.
-- Speed: the LZMA decoder's, ~15 MB/s of output in Firefox (2 MB of text in
-  ~135 ms). Runs in a Web Worker.
+- Speed: the LZMA decoder's (see xz, above). Runs in a Web Worker.
 - Tests: members built by hand with Python's `lzma` (raw LZMA1, which
   writes the same bytes as lzip 1.23 and always an end marker): 1 MB and
   4 KB dictionaries, random data, empty, a picture, three members (one

@@ -81,9 +81,7 @@ and add their content type to the registry `sniff` list (see
   streams (only Firefox 153 was checked). `.tar.br` isn't opened by untar
   (no magic number to sniff; would go by name).
 - [x] unxz, un7z: the other BCJ filters ([../done/2027-01-01-bcj-filters.md](../done/2027-01-01-bcj-filters.md)).
-- [ ] unxz: speed (~15 MB/s output). The decoder keeps its range-coder state
-  in `this.*`; local variables in the hot loop should help a lot. It runs in
-  a Web Worker now, so it's only slow, not blocking.
+- [x] unxz: speed, about twice what it was ([../done/2027-01-01-unxz-speed.md](../done/2027-01-01-unxz-speed.md)).
 - [ ] uncpio: an initramfs with more than one compressed part (the kernel
   allows several end to end). Needs the decoders to report where their input
   ended. (An lz4 part, the kernel's legacy format, is read now.)
@@ -122,7 +120,7 @@ and add their content type to the registry `sniff` list (see
 - [x] unzip: encrypted xz / zstd entries are decoded as they're decrypted, and zstd in an encrypted .7z too ([../done/2027-01-01-unzip-stream-xz-zstd.md](../done/2027-01-01-unzip-stream-xz-zstd.md)).
 - [ ] unzlib: a git object could also be saved without its `blob <size>\0`
   header (what `git cat-file -p` shows), or a tree object listed.
-- [ ] unsquashfs: squashfs 3 (big-endian, old firmware) and xattrs aren't read; "Extract all" decodes on the page (xz images are slow there: ~15 MB/s). A `.lzo` (lzop) op could reuse `lib/lzo.js`.
+- [ ] unsquashfs: squashfs 3 (big-endian, old firmware) and xattrs aren't read; "Extract all" decodes on the page (so a big xz image makes it stutter). A `.lzo` (lzop) op could reuse `lib/lzo.js`.
 - [ ] unlzip: lzip's own recovery tricks (`lziprecover`) aren't done; a damaged member is an error.
 - [ ] uncab: several cabs of a set opened together; the cab inside an .msi (an OLE2 file) or a self-extracting .exe; Quantum.
 - [ ] unlha: self-extracting archives (the headers start somewhere in the program); LArc's lz5 and lzs (small); MacBinary headers taken off; a choice of charset for names.

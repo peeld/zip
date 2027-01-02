@@ -534,6 +534,15 @@ async function run() {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
     const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+    {
+      // 8 bytes at a time, or not: the pieces it comes in don't matter.
+      const data = await bytes(await fx2('src/random.bin'));
+      const whole = crc64(), pieces = crc64(), single = crc64();
+      whole.update(data);
+      for (let p = 0, n = 1; p < data.length; p += n, n = (n * 3 + 1) % 97) pieces.update(data.subarray(p, p + n));
+      for (let p = 0; p < data.length; p++) single.update(data.subarray(p, p + 1));
+      check(same(whole.digest(), single.digest()) && same(pieces.digest(), single.digest()), 'crc64: whole, in odd pieces and byte by byte are the same');
+    }
     const c = crc64();
     c.update(new TextEncoder().encode('123456789'));
     check(hex([...c.digest()].reverse()) === '995dc9bbdf1939fa', 'crc64: check value of "123456789"');
