@@ -237,6 +237,33 @@ export async function aesKeys(password, salt, strength) {
   return { key: d.slice(0, n), macKey: d.slice(n, 2 * n), verifier: d.slice(2 * n) };
 }
 
+/** The longest password, in bytes: 7-Zip and WinZip take no more. */
+export const AES_PASSWORD_MAX = 99;
+
+/** For a new AES-256 entry: { head (salt and password verifier, goes before the data), key, macKey }. */
+export async function newAesKeys(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(aesSaltSize(3)));
+  const { key, macKey, verifier } = await aesKeys(password, salt, 3);
+  const head = new Uint8Array(salt.length + 2);
+  head.set(salt);
+  head.set(verifier, salt.length);
+  return { head, key, macKey };
+}
+
+/** Encrypts an entry's data, with the MAC after it: what aesStream undoes. Never use a key twice: CTR gives the data away. */
+export function aesSealStream(key, macKey) {
+  const xor = aesCtr(key);
+  const h = hmacSha1(macKey);
+  return new TransformStream({
+    transform(chunk, ctl) {
+      const out = xor(chunk);
+      h.update(out);
+      ctl.enqueue(out);
+    },
+    flush(ctl) { ctl.enqueue(h.digest().slice(0, AES_MAC_SIZE)); },
+  });
+}
+
 /**
  * Decrypts an entry's data (between the password verifier and the MAC). The
  * MAC (HMAC-SHA1 of the encrypted data, first 10 bytes) is checked at the end:

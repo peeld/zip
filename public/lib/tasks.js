@@ -26,6 +26,8 @@ export const TASKS = {
   lz4: async (blob, args, onBytes) => (await import('./lz4.js')).lz4(blob, { ...args, onBytes }),
   /** A zip entry's compressed bytes; args { method, size, name } from the entry. */
   zip: async (blob, entry) => (await import('./zip.js')).decodeEntryData(blob, entry),
+  /** A new zip entry's data, encrypted; args { key, macKey } from lib/zipcrypt.js newAesKeys. */
+  zipseal: async (blob, { key, macKey }) => blob.stream().pipeThrough((await import('./zipcrypt.js')).aesSealStream(key, macKey)),
   /** One file in a squashfs image; `blob` is the image, args the entry's `data` from readSquashfs. */
   squashfs: async (blob, data) => (await import('./squashfs.js')).squashfsFile(blob, data),
   /** One file in a xar archive; `blob` is the archive, args the entry's `data` from readXar. */

@@ -9,7 +9,9 @@
 //     option: { name: 'compress', label: 'Compress', checked: true },   // optional: no checkbox without it
 //     fixName: (name, option) => …,       // the archive's file name, e.g. adds .zip
 //     save: (option) => ({ mime }),      // the download's content type
-//     make: (items, { name, option, options, onProgress }) => Blob or ReadableStream, or [{ name, data }] for several files,
+//     password: { option: 'encrypt', label: 'Encrypt', note: (password) => 'text' },  // optional: a checkbox for a bool registry option, with
+//                                        // two password fields while it's on. make() gets { password }. note: a line under the fields
+//     make: (items, { name, option, options, password, onProgress }) => Blob or ReadableStream, or [{ name, data }] for several files,
 //     note: (options) => 'ustar',        // optional: said after the size in "Created …"
 //     defaultName: 'archive',            // the name box's own name
 //     choice: { option: 'to', label: 'As', options: [[value, text], …] },  // optional: a select that sets a registry option (the first is the default)
@@ -36,13 +38,14 @@ import { products } from './products.js';
 
 const PREVIEW_WAIT = 250; // ms without a change before a preview is drawn
 
-export function packOp({ verb, option, fixName: named, save, make, note, defaultName = 'archive', choice, inspect, describe, preview }) {
+export function packOp({ verb, option, fixName: named, save, make, note, defaultName = 'archive', choice, password: lock, inspect, describe, preview }) {
   return function mount(root, { options = {}, openOptions } = {}) {
     let sources = []; // [{ path, file }]
     let busy = false;
     let found = null, looking = 0; // what inspect() said of `sources` (null: not yet), and which look is the latest
     const extra = { ...options }; // every option; name and option.name are read from the fields
     if (option) extra[option.name] ??= !!option.checked;
+    if (lock) extra[lock.option] = !!extra[lock.option];
     if (choice) extra[choice.option] ??= choice.options[0][0];
     const fixName = (name, on) => named(name, on, extra);
     const t = task();
@@ -63,6 +66,28 @@ export function packOp({ verb, option, fixName: named, save, make, note, default
         render();
       };
     }
+    // The password is kept in these fields only (not an option): never in the URL, the history or storage.
+    const field = () => el('input', { type: 'password', autocomplete: 'off', spellcheck: false, size: 20 });
+    const lockBox = lock && el('input', { type: 'checkbox', checked: extra[lock.option] });
+    const pw = lock && field(), again = lock && field();
+    const lockNote = el('div', { className: 'muted' });
+    const lockRow = lock && el('div', { hidden: true }, row(el('label', {}, 'Password ', pw), el('label', {}, 'Again ', again)), lockNote);
+    if (lock) {
+      lockBox.onchange = () => {
+        extra[lock.option] = lockBox.checked;
+        render();
+        if (lockBox.checked) pw.focus();
+      };
+      pw.oninput = render;
+      for (const f of [pw, again]) {
+        f.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter') return;
+          e.preventDefault();
+          if (f === pw && !again.value) again.focus();
+          else if (!go.disabled) create();
+        });
+      }
+    }
     const go = button(verb, create, { primary: true, disabled: true });
     const made = products();
     const shown = preview && previewPane();
@@ -70,7 +95,9 @@ export function packOp({ verb, option, fixName: named, save, make, note, default
 
     root.append(
       summary,
-      row(...(pick ? [el('label', {}, `${choice.label} `, pick)] : []), el('label', {}, 'Name ', nameInput), ...(option ? [el('label', {}, opt, ` ${option.label}`)] : []), go, optionsBtn),
+      row(...(pick ? [el('label', {}, `${choice.label} `, pick)] : []), el('label', {}, 'Name ', nameInput), ...(option ? [el('label', {}, opt, ` ${option.label}`)] : []),
+        ...(lock ? [el('label', {}, lockBox, ` ${lock.label}`)] : []), go, optionsBtn),
+      ...(lock ? [lockRow] : []),
       t.el,
       made.el,
       ...(shown ? [shown.el] : []),
@@ -87,6 +114,7 @@ export function packOp({ verb, option, fixName: named, save, make, note, default
         Object.assign(extra, values);
         if (pick && values[choice.option] != null) pick.value = values[choice.option];
         if (option && values[option.name] != null) opt.checked = !!values[option.name];
+        if (lock) lockBox.checked = extra[lock.option] = !!extra[lock.option];
         const name = values.name != null ? values.name || defaultName : nameInput.value;
         nameInput.value = fixName(name, opt.checked);
         render();
@@ -119,6 +147,10 @@ export function packOp({ verb, option, fixName: named, save, make, note, default
     }
 
     function render() {
+      if (lock) {
+        lockRow.hidden = !lockBox.checked;
+        lockNote.textContent = lock.note?.(pw.value) ?? '';
+      }
       if (inspect && sources.length) {
         const { text, error } = found ? describe(found, extra) : { text: 'looking at the files…' };
         summary.textContent = error || text;
@@ -204,7 +236,19 @@ export function packOp({ verb, option, fixName: named, save, make, note, default
       };
     }
 
+    /** What's wrong with the password fields, said and pointed at; true if something is. */
+    function badPassword() {
+      const [f, text] = !pw.value ? [pw, `Type a password first, or turn ${lock.label} off`]
+        : pw.value !== again.value ? [again, again.value ? "The two passwords aren't the same" : 'Type the password again, to be sure of it'] : [];
+      if (!f) return false;
+      t.status(text, true);
+      f.focus();
+      f.select();
+      return true;
+    }
+
     async function create() {
+      if (lock && lockBox.checked && badPassword()) return;
       const on = opt.checked;
       const name = fixName(nameInput.value, on);
       nameInput.value = name;
@@ -213,7 +257,7 @@ export function packOp({ verb, option, fixName: named, save, make, note, default
       t.status('Creating…');
       try {
         const items = sources.map(({ path, file }) => ({ name: path, file }));
-        const data = await make(items, { name, option: on, options: { ...extra }, found, onProgress: (done, total) => t.progress(done, total) });
+        const data = await make(items, { name, option: on, options: { ...extra }, found, ...(lock && lockBox.checked ? { password: pw.value } : {}), onProgress: (done, total) => t.progress(done, total) });
         const files = Array.isArray(data) ? data : [{ name, data }];
         const type = save(on, { ...extra });
         let size = 0;

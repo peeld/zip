@@ -111,7 +111,7 @@ loading the op. The ops with options:
 | `video` | `[to]` (`png`, `jpeg`, `webp`: a saved frame), `-t <time>` (`1:23.5`), `-e <seconds>` (a frame every so often), `-q <1-100>`; for a copy: `-m video\|sound`, `-f <time>`, `-u <time>`, `--no-sound`, `--no-metadata` |
 | `audio` | `[to]` (`wav`, `flac`, `mp3`, `aiff`), `-c keep\|mono\|split`, `-k all\|active\|1,3-4` (channels), `-r <Hz>`, `-b 16\|24\|32\|float`, `-q <kb/s>` (MP3), `--no-tags` |
 | `encode` / `decode` | `[format]` |
-| `zip` | `[name]`, `--compress` / `-0` (store) |
+| `zip` | `[name]`, `--compress` / `-0` (store), `--encrypt` / `-e` (the password is typed into the panel) |
 | `tar` | `[name]`, `-z` / `--no-gzip`, `-H` / `--format pax\|ustar\|gnu` |
 | `cpio` | `[name]`, `-z` / `--no-gzip` |
 | `ar` | `[name]` |

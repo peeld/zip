@@ -11,6 +11,7 @@ Split files (.7z.001, …) open: see [../done/2027-01-01-split-files.md](../done
 `unzip -O shift-jis` picks the code page of the names, and of a password: see [../done/2027-01-01-unzip-names-option.md](../done/2027-01-01-unzip-names-option.md).
 A password that isn't ASCII and fails gets a hint about `-O`: see [../done/2027-01-01-unzip-password-hint.md](../done/2027-01-01-unzip-password-hint.md).
 Encrypted xz and zstd entries are decoded as they're decrypted, not gathered first: see [../done/2027-01-01-unzip-stream-xz-zstd.md](../done/2027-01-01-unzip-stream-xz-zstd.md).
+`zip -e` writes encrypted zips (AES-256): see [../done/2027-01-01-zip-encrypt.md](../done/2027-01-01-zip-encrypt.md).
 Nothing is picked for next. The small things left for the archive commands are in [new-ops.md](new-ops.md), "Follow-ups".
 
 HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, `audio` and the archive commands up to `unrar` are done: see [../done/](../done/).

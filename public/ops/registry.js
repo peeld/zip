@@ -136,7 +136,9 @@ export const OPS = [
     options: [textFormat('guessed from each file; set it to change', false)] },
   { id: 'zip', group: 'archive', title: 'Create a zip', description: 'Pack files and folders into a zip archive.',
     input: { multiple: true, folders: true },
-    options: [archiveName, { name: 'compress', shortOff: '0', type: 'bool', default: true, help: 'deflate the files (-0: store them as they are)' }] },
+    options: [archiveName, { name: 'compress', shortOff: '0', type: 'bool', default: true, help: 'deflate the files (-0: store them as they are)' },
+      // -e as in Info-ZIP's zip. The password is typed into the panel: options go into the URL and the history.
+      { name: 'encrypt', short: 'e', type: 'bool', default: false, remember: false, help: 'AES-256, with a password you type into the panel' }] },
   // These take any files, but only while they're the running command: zip
   // comes first for drops.
   { id: 'tar', group: 'archive', title: 'Create a tar', description: 'Pack files and folders into a .tar or .tar.gz.',

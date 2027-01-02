@@ -146,10 +146,15 @@ In this order:
   and 0x7075 fields: a good one, one with a wrong CRC, and one cut off.
 
 ### Encryption (`lib/zipcrypt.js`)
-Read only. Both kinds people meet: traditional PKWARE ("ZipCrypto": `zip
+Both kinds people meet are read: traditional PKWARE ("ZipCrypto": `zip
 -e`, Windows' compressed folders, 7-Zip's default for .zip) and WinZip AES
 (AE-1 and AE-2, 128 / 192 / 256-bit: WinZip, 7-Zip `-mem=AES256`). Any
 compression method works under either one.
+- **Writing** (`createZip(items, { password })`, `zip -e`): AE-2 with AES-256 only, as ZipCrypto is weak. Each entry
+  has its own random salt, so no key stream is used twice. The CRC field is 0: a CRC would say something about a small
+  file's contents. The data is compressed first, then encrypted in a worker (the `zipseal` task, `aesSealStream`), with the
+  MAC over the encrypted bytes. The password goes in as UTF-8, up to 99 bytes (7-Zip's limit). Names, sizes and dates aren't hidden:
+  the format has no common way to do that.
 - **The password** is typed into a field in the unzip panel
   (`archiveOp`'s `encrypted`), not passed as an option. Options go into
   the URL, the saved settings and the history, and a password must not.

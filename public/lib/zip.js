@@ -9,8 +9,8 @@
 // Deflate64 (9: Windows Explorer, 7-Zip), bzip2 (12), LZMA (14), zstd (93) and
 // xz (95) entries (7-Zip, WinZip, Python's zipfile write them): their decoders
 // (lib/inflate.js, bzip2.js, lzma.js, zstd.js, xz.js) are only downloaded when
-// such an entry is opened. Encrypted entries (ZipCrypto and WinZip AES, read
-// only: lib/zipcrypt.js) take a password.
+// such an entry is opened. Encrypted entries (ZipCrypto and WinZip AES:
+// lib/zipcrypt.js) take a password; writing makes AES-256 ones.
 // Not supported: PKWARE strong encryption, split/spanned archives, other
 // compression methods (PPMd, implode, …).
 
@@ -120,16 +120,54 @@ function zip64Extra(values) {
   return new Uint8Array(v.buffer);
 }
 
+const join = (a, b) => { const out = new Uint8Array(a.length + b.length); out.set(a); out.set(b, a.length); return out; };
+
 // ---------------------------------------------------------------- writer
+
+/** The 0x9901 extra field: AE-2, AES-256, and the compression method (the header's own says 99). */
+function aesExtra(method) {
+  const v = new DataView(new ArrayBuffer(11));
+  v.setUint16(0, 0x9901, true);
+  v.setUint16(2, 7, true);
+  v.setUint16(4, 2, true);
+  v.setUint16(6, 0x4541, true); // 'AE'
+  v.setUint8(8, 3);
+  v.setUint16(9, method, true);
+  return new Uint8Array(v.buffer);
+}
+
+/** An entry's data encrypted, with its own salt: salt, verifier, data, MAC. tick() adds up to `size`. */
+async function seal(crypt, secret, data, size, tick) {
+  const { head, key, macKey } = await crypt.newAesKeys(secret);
+  let done = 0, told = 0;
+  const count = new TransformStream({
+    transform(chunk, ctl) {
+      done += chunk.length;
+      const now = data.size ? Math.min(size, Math.floor(size * done / data.size)) : size;
+      tick(now - told);
+      told = now;
+      ctl.enqueue(chunk);
+    },
+  });
+  return new Blob([head, await collect(offload('zipseal', data, { key, macKey }).pipeThrough(count))]);
+}
 
 /**
  * Build a zip archive.
  * @param {{name: string, file: Blob}[]} items  name = path inside the zip ("dir/a.txt")
- * @param {{compress?: boolean, onProgress?: (done: number, total: number) => void}} opts
+ * @param {{compress?: boolean, password?: string, onProgress?: (done: number, total: number) => void}} opts
+ *   password: encrypt the files with AES-256 (WinZip's AE-2). Names, sizes and dates stay readable.
  * @returns {Promise<Blob>}
  */
-export async function createZip(items, { compress = true, onProgress } = {}) {
-  const total = items.reduce((n, it) => n + it.file.size, 0);
+export async function createZip(items, { compress = true, password, onProgress } = {}) {
+  const crypt = password === undefined ? null : await import('./zipcrypt.js');
+  const secret = crypt && enc.encode(password);
+  if (secret && !secret.length) throw new Error('the password is empty');
+  if (secret && secret.length > crypt.AES_PASSWORD_MAX) {
+    throw new Error(`the password is too long: ${secret.length} bytes, and zip programs take up to ${crypt.AES_PASSWORD_MAX}`);
+  }
+  // Each file is read once, and encrypted in a second pass.
+  const total = items.reduce((n, it) => n + it.file.size, 0) * (crypt ? 2 : 1);
   let done = 0;
   const tick = (n) => { done += n; if (onProgress) onProgress(done, total); };
 
@@ -154,16 +192,22 @@ export async function createZip(items, { compress = true, onProgress } = {}) {
       await file.stream().pipeThrough(crcTap(st, tick)).pipeTo(new WritableStream());
     }
 
-    const crc = (st.crc ^ MAX32) >>> 0;
+    if (crypt) data = await seal(crypt, secret, data, file.size, tick);
+
+    // AE-2 leaves the CRC out: it would say something about what's in a small file. The MAC checks the data.
+    const crc = crypt ? 0 : (st.crc ^ MAX32) >>> 0;
+    const aes = crypt ? aesExtra(method) : new Uint8Array(0);
+    const flags = FLAG_UTF8 | (crypt ? FLAG_ENCRYPTED : 0);
+    if (crypt) method = METHOD_AES;
     const size = file.size;
     const csize = data.size;
     const big = size >= MAX32 || csize >= MAX32;
 
-    const localExtra = big ? zip64Extra([size, csize]) : new Uint8Array(0);
+    const localExtra = join(big ? zip64Extra([size, csize]) : new Uint8Array(0), aes);
     const lh = new DataView(new ArrayBuffer(30));
     lh.setUint32(0, SIG_LOCAL, true);
-    lh.setUint16(4, big ? 45 : 20, true);
-    lh.setUint16(6, FLAG_UTF8, true);
+    lh.setUint16(4, crypt ? 51 : big ? 45 : 20, true);
+    lh.setUint16(6, flags, true);
     lh.setUint16(8, method, true);
     lh.setUint16(10, time, true);
     lh.setUint16(12, date, true);
@@ -174,7 +218,7 @@ export async function createZip(items, { compress = true, onProgress } = {}) {
     lh.setUint16(28, localExtra.length, true);
     parts.push(lh, nameBytes, localExtra, data);
 
-    central.push({ nameBytes, method, time, date, crc, size, csize, offset, big });
+    central.push({ nameBytes, method, time, date, crc, size, csize, offset, big, aes, flags });
     offset += 30 + nameBytes.length + localExtra.length + csize;
   }
 
@@ -182,15 +226,15 @@ export async function createZip(items, { compress = true, onProgress } = {}) {
   let cdSize = 0;
   for (const e of central) {
     const bigOffset = e.offset >= MAX32;
-    const extra = zip64Extra([
+    const extra = join(zip64Extra([
       ...(e.big ? [e.size, e.csize] : []),
       ...(bigOffset ? [e.offset] : []),
-    ]);
+    ]), e.aes);
     const ch = new DataView(new ArrayBuffer(46));
     ch.setUint32(0, SIG_CENTRAL, true);
-    ch.setUint16(4, (3 << 8) | 45, true); // made by: UNIX, spec 4.5
-    ch.setUint16(6, e.big || bigOffset ? 45 : 20, true);
-    ch.setUint16(8, FLAG_UTF8, true);
+    ch.setUint16(4, (3 << 8) | (crypt ? 51 : 45), true); // made by: UNIX, spec 4.5 (5.1 has AES)
+    ch.setUint16(6, crypt ? 51 : e.big || bigOffset ? 45 : 20, true);
+    ch.setUint16(8, e.flags, true);
     ch.setUint16(10, e.method, true);
     ch.setUint16(12, e.time, true);
     ch.setUint16(14, e.date, true);

@@ -826,6 +826,27 @@ def verify_cpio(work: Path, results: list):
         check(int(mt) == 1715000000, f"{name}: mtime kept ({int(mt)})")
 
 
+def verify_sealed(path: Path, password: str, method: str, results: list):
+    """An AES-256 zip from createZip, read by 7-Zip."""
+    def check(ok, msg):
+        results.append(f"{'PASS' if ok else 'FAIL'} {path.name}: {msg}")
+
+    tool = find_7z()
+    if not path.exists() or not tool:
+        results.append(f"SKIP {path.name}: needs the 7-Zip command line" if path.exists() else f"FAIL {path.name} was not uploaded")
+        return
+    run = lambda *a: subprocess.run([tool, *a], capture_output=True, text=True)
+    out = path.with_suffix(".out")
+    r = run("x", f"-p{password}", "-y", f"-o{out}", str(path))
+    same = [n for n, d in SOURCES.items() if (out / n).is_file() and (out / n).read_bytes() == d]
+    check(r.returncode == 0 and len(same) == len(SOURCES), f"7-Zip extracts {len(same)}/{len(SOURCES)} files ({r.stderr.strip()[:200]})")
+    r = run("t", "-pwrong", "-y", str(path))
+    check(r.returncode != 0, "7-Zip refuses a wrong password")
+    r = run("l", "-slt", str(path))
+    methods = set(re.findall(r"^Method = (.+)$", r.stdout, re.M))
+    check(any(f"AES-256 {method}" in m for m in methods) and all("AES-256" in m for m in methods), f"7-Zip's methods ({', '.join(sorted(methods))})")
+
+
 def verify_written(path: Path, label: str, results: list):
     def check(ok, msg):
         results.append(f"{'PASS' if ok else 'FAIL'} {label}: {msg}")
@@ -5883,6 +5904,8 @@ def main():
                 verify_written(p, name, results)
             else:
                 results.append(f"FAIL {name} was not uploaded")
+        for name, password, method in (("sealed.zip", "secret", "Deflate"), ("sealed-stored.zip", "sécret ✓", "Store")):
+            verify_sealed(work / name, password, method, results)
 
     # What the browser wrote, checked here: the area that uploads it, and its checks.
     for area, *verifies in (

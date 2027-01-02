@@ -41,7 +41,7 @@ without the empty channels (`-k active`). Run it first, as with `convert`, or us
 `frames` (or `layers`) lists the layers of an OpenRaster or Photoshop file,
 even a PSD saved without "Maximize compatibility". The viewer plays sound and video files (what the browser can decode), and in it an animated GIF / APNG / WebP plays,
 with Pause and ◀ / ▶ under it to step through its frames. Commands with
-settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `lz4 -9`, `hash md5 sha1`), or type the
+settings take them as flags (`convert webp -q 80 -w 50%`, `convert jpeg -b black`, `zip photos -0`, `zip photos -e`, `lz4 -9`, `hash md5 sha1`), or type the
 command and a space to pick them in a popup under the prompt. The usual names
 work too: `sha256sum`, `md5sum`, `xxd`, `base32`, `unlzma`, `topng`. Settings and
 the command history are kept in the browser for the next visit (`reset`
@@ -424,7 +424,10 @@ the first page of a TIFF (or `-f`'s), the merged image of a layered file (or
 - Encrypted entries (ZipCrypto and WinZip AES-128 / 192 / 256) are read
   with the password typed into the unzip panel. It isn't an option, so it
   never goes into the URL, the saved settings or the history. PKWARE's
-  strong encryption isn't read, and zips are never written encrypted.
+  strong encryption isn't read.
+- `zip -e` (the Encrypt box) writes AES-256 entries; the password is typed twice into the panel. File names, sizes
+  and dates stay readable. 7-Zip and WinZip open such a zip; Windows' own zip folders and Info-ZIP's `unzip` don't.
+  The older ZipCrypto, which they do open, is weak and isn't written.
 - ZIP64 is supported for reading and writing. Zips with more than 65535
   entries are tested. Single files over 4 GB follow the spec but haven't been
   tested yet.

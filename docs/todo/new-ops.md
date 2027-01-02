@@ -114,10 +114,7 @@ and add their content type to the registry `sniff` list (see
 - [ ] un7z: lz4 is a codec of the 7-Zip-zstd fork (check its id and
   whether it stores plain lz4 frames; then `unlz4`'s reader would fit).
   Rare outside that fork.
-- [ ] zip: write encrypted zips (`zip -e`). AES-256 (AE-2) is the safe one,
-  and `lib/zipcrypt.js` has AES-CTR and HMAC already; Windows Explorer only
-  opens ZipCrypto, which is weak. Needs a password field in the pack panel
-  (not an option: options go into the URL and history).
+- [x] zip: write encrypted zips, AES-256 (`zip -e`, [../done/2027-01-01-zip-encrypt.md](../done/2027-01-01-zip-encrypt.md)).
 - [x] unzip: non-ASCII passwords from Windows, in an old code page ([../done/2027-01-01-zip-code-pages.md](../done/2027-01-01-zip-code-pages.md)).
 - [x] unzip: an option for the code page of names ([../done/2027-01-01-unzip-names-option.md](../done/2027-01-01-unzip-names-option.md)).
 - [x] unzip: the chosen code page is tried for the password too (a Cyrillic one set on Windows; same file).

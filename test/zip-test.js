@@ -56,6 +56,7 @@ const check = (ok, msg) => { log.push(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok
 const skip = (msg) => log.push(`SKIP ${msg}`);
 
 const bytes = async (b) => new Uint8Array(await b.arrayBuffer());
+const hexOf = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** `data` as a lib/source.js reader that can only be read once, in pieces of odd sizes. taken(): the bytes it has handed over. */
@@ -291,6 +292,32 @@ async function run() {
     }
     const stored = await createZip(items, { compress: false });
     await post('/upload/stored.zip', stored);
+
+    // Encrypted (AES-256, AE-2): run_tests.py has 7-Zip read these.
+    for (const [file, password, compress] of [['sealed.zip', 'secret', true], ['sealed-stored.zip', 'sécret ✓', false]]) {
+      const seen = [];
+      const z = await createZip(items, { compress, password, onProgress: (done, all) => seen.push([done, all]) });
+      await post(`/upload/${file}`, z);
+      const list = await readZip(z);
+      let ok = 0;
+      for (const it of items) {
+        const x = list.find((f) => f.name === it.name);
+        if (x?.encryption === 'AES-256' && x.crc === 0 && same(await bytes(await entryBlob(z, x, undefined, { password })), await bytes(it.file))) ok++;
+      }
+      check(ok === items.length, `${file}: ${ok}/${items.length} files decrypt and match`);
+      const no = await entryBlob(z, list[0], undefined, { password: 'Secret' }).then(() => 'opened', (err) => err.password);
+      check(no === 'wrong', `${file}: a wrong password is refused (${no})`);
+      const all = 2 * items.reduce((n, it) => n + it.file.size, 0);
+      check(seen.at(-1).join() === `${all},${all}` && seen.every(([d], i) => !i || d >= seen[i - 1][0]), `${file}: progress ends at the total (${seen.at(-1)})`);
+    }
+    {
+      const twice = await createZip([1, 2].map((n) => ({ name: `${n}.txt`, file: new Blob(['the same text']) })), { password: 'x' });
+      const raw = await bytes(twice), [a, b] = (await readZip(twice)).map((x) => hexOf(raw.subarray(x.offset + 30 + 5 + 11, x.offset + 30 + 5 + 11 + x.compressedSize)));
+      check(a.length === b.length && a.slice(0, 32) !== b.slice(0, 32) && a.slice(36) !== b.slice(36), 'createZip: each file has its own salt, so the same text looks different');
+      const err = (password) => createZip([], { password }).then(() => '', (e) => e.message);
+      check(await err('') === 'the password is empty' && await err('é'.repeat(50)) === 'the password is too long: 100 bytes, and zip programs take up to 99'
+        && await err('x'.repeat(99)) === '', 'createZip: an empty or too long password is refused');
+    }
 
     // 4. >65535 entries forces the ZIP64 end-of-central-directory path.
     const many = [];
@@ -3520,6 +3547,41 @@ async function run() {
         check(api.products.items.length === 1, 'zip op: Create zip again after clear');
         await make(root);
         check(api.products.items.length === 1, 'zip op: the same name replaces the older product');
+
+        // zip -e
+        document.body.append(root);
+        const [pw, again] = root.querySelectorAll('input[type=password]');
+        const box = [...root.querySelectorAll('label')].find((l) => l.textContent.trim() === 'Encrypt').querySelector('input');
+        check(pw.offsetParent === null && !box.checked && !api.getOptions().encrypt, 'zip op: no password fields until Encrypt is on');
+        box.click();
+        check(pw.offsetParent && document.activeElement === pw && api.getOptions().encrypt && root.textContent.includes('sizes stay readable'), 'zip op: Encrypt shows them, and what it does');
+        btnIn(root, 'clear').click();
+        const go = root.querySelector('button.primary');
+        const tries = [];
+        for (const [a, b] of [['', ''], ['secret', ''], ['secret', 'secert']]) {
+          pw.value = a; again.value = b;
+          go.click();
+          tries.push(`${root.querySelector('.error')?.textContent} ${document.activeElement === pw ? 'first' : document.activeElement === again ? 'second' : 'none'}`);
+        }
+        check(tries.join(' | ') === "Type a password first, or turn Encrypt off first | Type the password again, to be sure of it second | The two passwords aren't the same second"
+          && !api.products.items.length, `zip op: nothing is made until the passwords agree (${tries.join(' | ')})`);
+        again.value = 'secret';
+        again.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+        for (let i = 0; i < 50 && (!api.products.items.length || go.disabled); i++) await sleep(100);
+        const sealed = api.products.items[0]?.blob;
+        const inside = sealed ? await readZip(sealed) : [];
+        check(inside.length === 2 && inside.every((e) => e.encryption === 'AES-256') && root.textContent.includes(', encrypted)')
+          && await (await entryBlob(sealed, inside[1], undefined, { password: 'secret' })).text() === 'yy', 'zip op: Enter makes an encrypted zip');
+        check(!JSON.stringify(api.getOptions()).includes('secret'), "zip op: the password isn't among the options");
+        pw.value = 'é'; pw.dispatchEvent(new Event('input'));
+        check(root.textContent.includes("isn't all ASCII"), 'zip op: warns about a password that is not ASCII');
+        api.setOptions({ encrypt: false });
+        check(pw.offsetParent === null && !box.checked, 'zip op: --no-encrypt hides the fields');
+        api.products.items.length = 0;
+        go.click();
+        for (let i = 0; i < 50 && !api.products.items.length; i++) await sleep(100);
+        check(!(await readZip(api.products.items[0].blob)).some((e) => e.encrypted), 'zip op: with Encrypt off, a password left in the field is not used');
+        root.remove();
       }
       if (op.id === 'file') {
         const gz = new File([await fx2('named.txt.gz')], 'x.gz'), txt = new File(['plain text\n'], 'a.txt');
@@ -4791,7 +4853,7 @@ async function optionsTests() {
   const zh = optionHelp(zipOp);
   check(/^\[name\] +the archive's name/.test(zh[0]) && /^-0, --no-compress +deflate the files .*\(on by default\)$/.test(zh[1]),
     `optionHelp: a text positional and a -0 flag (${zh.join(' | ')})`);
-  check(completeArg(zipOp, [], '--').join() === '--compress,--no-compress' && completeArg(zipOp, [], 'x').length === 0, 'completeArg: zip');
+  check(completeArg(zipOp, [], '--').join() === '--compress,--no-compress,--encrypt,--no-encrypt' && completeArg(zipOp, [], 'x').length === 0, 'completeArg: zip');
 
   // A set (hash algorithms): several words, or a comma list, kept in the list's order.
   const hashOp = OPS.find((o) => o.id === 'hash');
@@ -5074,7 +5136,7 @@ async function optionsTests() {
     let o = 0;
     const zapi = (await import('../public/ops/zip/op.js')).mount(r, { options: { name: 'photos', compress: false }, openOptions: () => o++ });
     const [nameBox, box] = r.querySelectorAll('input');
-    check(nameBox.value === 'photos.zip' && !box.checked && JSON.stringify(zapi.getOptions()) === '{"name":"photos.zip","compress":false}',
+    check(nameBox.value === 'photos.zip' && !box.checked && JSON.stringify(zapi.getOptions()) === '{"name":"photos.zip","compress":false,"encrypt":false}',
       `packOp: starts from the given options (${JSON.stringify(zapi.getOptions())})`);
     press(r, 'options');
     check(o === 1, 'packOp: [options] opens the popup');
@@ -5084,7 +5146,7 @@ async function optionsTests() {
     const [e] = await readZip(zapi.products.items[0].blob);
     check(zapi.products.items[0].name === 'photos.zip' && e.method === 0, `zip -0: stored, not deflated (method ${e?.method})`);
     zapi.setOptions({ compress: true, name: '' });
-    check(nameBox.value === 'archive.zip' && box.checked && JSON.stringify(zapi.getOptions()) === '{"name":"","compress":true}',
+    check(nameBox.value === 'archive.zip' && box.checked && JSON.stringify(zapi.getOptions()) === '{"name":"","compress":true,"encrypt":false}',
       'packOp: setOptions; the default name reports as none');
     const t = document.createElement('div');
     const tapi = (await import('../public/ops/tar/op.js')).mount(t, { options: { name: 'backup', gzip: true } });

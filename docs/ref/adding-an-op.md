@@ -205,6 +205,8 @@ Rules:
    checkbox the bool option `option.name` (`tar backup --no-gzip`). Any other
    options (`tar -H ustar`) have no field in the panel: they reach `make` as
    `options`, and `note(options)` can add a word to the "Created" line. See `ops/tar/op.js`.
+   `password` adds a checkbox for a bool option and, while it's on, two password fields; `make` gets `{ password }`
+   (`ops/zip/op.js`). A password is never an option: those go into the URL and the history.
    `choice` adds a select for a format, `inspect(files)` looks at the list when
    it changes, and `describe(found, options)` says what will be made, or the
    `error` that stops it. `make` can return several files, `[{ name, data }]`.

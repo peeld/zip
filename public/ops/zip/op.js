@@ -10,5 +10,13 @@ export const mount = packOp({
     return /\.zip$/i.test(name) ? name : `${name}.zip`;
   },
   save: () => ({ description: 'Zip archive', mime: 'application/zip', ext: '.zip' }),
-  make: (items, { option, onProgress }) => createZip(items, { compress: option, onProgress }),
+  password: {
+    option: 'encrypt',
+    label: 'Encrypt',
+    note: (password) => "AES-256. The files' names and sizes stay readable, and there's no way in without the password. "
+      + "Opens in unzip here, 7-Zip and WinZip, but not in Windows' own zip folders or the Linux unzip command."
+      + (/[^\x00-\x7f]/.test(password) ? " This password isn't all ASCII: some programs, on Windows above all, may not take it." : ''),
+  },
+  note: (options) => (options.encrypt ? 'encrypted' : ''),
+  make: (items, { option, password, onProgress }) => createZip(items, { compress: option, password, onProgress }),
 });
