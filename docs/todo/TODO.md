@@ -7,6 +7,7 @@ It reads BCJ2 too, which 7-Zip picks for some .exe and .dll files: see [../done/
 And PPMd: see [../done/2027-01-01-un7z-ppmd.md](../done/2027-01-01-un7z-ppmd.md).
 `un7z` and `unxz` undo the filters for every processor: see [../done/2027-01-01-bcj-filters.md](../done/2027-01-01-bcj-filters.md).
 Split files (.7z.001, …) open: see [../done/2027-01-01-split-files.md](../done/2027-01-01-split-files.md).
+`unzip` reads old file names and Windows passwords: see [../done/2027-01-01-zip-code-pages.md](../done/2027-01-01-zip-code-pages.md).
 Nothing is picked for next. The small things left for the archive commands are in [new-ops.md](new-ops.md), "Follow-ups".
 
 HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, `audio` and the archive commands up to `unrar` are done: see [../done/](../done/).
@@ -15,8 +16,9 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
 - Work is on `main`, one commit per feature (the `zlib` branch is older work, all of it
   in `main`). Run `git status` first: a finished feature waits there, uncommitted, until
   someone asks for the commit.
-- The last full test run, with `video`'s stills in: 2540 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
-  What came after it has only had runs by area.
+- The last run of every test, with split files in (2027-01-01): about 2640 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
+  It was all 36 areas in four runs side by side, on new fixtures, in under two minutes. One run of everything in one page
+  was last done with `video`'s stills in.
   Now and then a `cli-zc*.zip: no password / a wrong one` check fails by chance: 1 wrong ZipCrypto password in 256
   gets past its check byte, and 7-Zip salts those zips afresh each run. Run it again. Use a Python with a recent Pillow; see the README, "Test".
 - A quicker loop than the full run (a few minutes): `python3 test/run_tests.py <area or command>`, see the README.
@@ -28,7 +30,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
   `unlha` was compared with lhasa on 233 of them ([../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)),
   and `unrar` with the `unrar` tool on libarchive's and rarfile's. Small ones can go in `test/` (`test/rar/`, `test/audio/`), with a README saying whose they are.
 - Pillow isn't always right (BC6H, one kind of `.icns`): when it disagrees, find a second opinion before changing our code.
-- Still to try by hand: a .cr3 taken with the camera turned (or from another camera than an EOS 250D), a real block-compressed (BC1 to BC7) .dds, a real .exr with tiles, parts or chroma, or in PIZ, PXR24, B44 or DWA from another program, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a large encrypted .rar made by RAR 4 and 5, a real macOS .xip and a .pkg with a pbzx payload, and the
+- Still to try by hand: a .cr3 taken with the camera turned (or from another camera than an EOS 250D), a real block-compressed (BC1 to BC7) .dds, a real .exr with tiles, parts or chroma, or in PIZ, PXR24, B44 or DWA from another program, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a large encrypted .rar made by RAR 4 and 5, a .zip with accented names or an accented password made on Windows, a real macOS .xip and a .pkg with a pbzx payload, and the
   commands the README's browser table marks "untested" in Chrome and Safari.
 
 ## Home page
@@ -47,7 +49,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
 - [ ] Test ZIP64 writing with a file over 4 GB (only the >65535-entries path is tested now).
 - [ ] Multi-GB outputs: every op now builds its output as a Blob in the "made" list (`core/products.js`) before it's saved, so memory isn't flat any more. Options: a "make straight to a file" path when `showSaveFilePicker` exists and the input is large, or keep the product as a file handle instead of a Blob.
 - [ ] Fallback "Extract all" for Firefox/Safari (unzip, untar, unar, uncpio, `core/archive.js`): offer a single re-zipped download, or a warning, instead of many separate downloads.
-- [ ] Decode CP437 file names when the UTF-8 flag isn't set.
+- [x] File names in CP437, CP850 or Windows-1252 ([../done/2027-01-01-zip-code-pages.md](../done/2027-01-01-zip-code-pages.md)). Follow-up: an option for the others (Shift-JIS, CP866).
 - [ ] Web Workers: the JS decoders (unxz, unzstd, bunzip2, unlz4, unlzip, unlzop, uncompress, zip methods 12/14/93/95, 7z folders, one squashfs, xar or LHA file, RAR files, cab folders) run in one (`lib/offload.js`). Still on the page: hashing (`hash`, ~65 MB/s for SHA-512), the 7z header, squashfs metadata and "Extract all", peeks. A future wasm codec would go in a worker the same way (`lib/tasks.js`).
 - [ ] Optional: a service worker so the app works offline (supports the "nothing is uploaded" claim).
 

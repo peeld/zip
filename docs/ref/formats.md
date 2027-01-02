@@ -130,6 +130,19 @@ doesn't check the CRC.
   zips built by hand for xz and zstd (`hand_zip` in `test/run_tests.py`).
   A corrupt bzip2 entry and a PPMd one. 7-Zip's `-mm=Deflate64` too.
 
+### Names (`lib/codepage.js`)
+In this order:
+- The Unicode path field (0x7075, Info-ZIP), if its CRC matches the plain name.
+- UTF-8, if flag bit 11 is set, or if the bytes are valid UTF-8 (many tools don't set the flag).
+- CP437, CP850 or Windows-1252: nothing in the file says which. The archive's names are decoded
+  together in each, and the page with the fewest odd characters (lines and blocks, ¢, ¥, controls) wins.
+  A draw goes to CP437, which the zip format names. So `CAMIÓN` from a CP850 Windows is still
+  `CAMIαN` when no other name in the archive settles it: byte E0 is a letter in both.
+- Shift-JIS isn't guessed, as `unlha` does: bytes like `83 74` are `ât` in `château` and `フ` in Shift-JIS.
+- `TextDecoder` has no CP437 or CP850, so the tables are ours. The module is loaded only when a name or a password needs it.
+- Tests: zips by hand in each page (Python's zipfile reads the CP437 one the same way), UTF-8 without the flag,
+  and 0x7075 fields: a good one, one with a wrong CRC, and one cut off.
+
 ### Encryption (`lib/zipcrypt.js`)
 Read only. Both kinds people meet: traditional PKWARE ("ZipCrypto": `zip
 -e`, Windows' compressed folders, 7-Zip's default for .zip) and WinZip AES
@@ -138,8 +151,12 @@ compression method works under either one.
 - **The password** is typed into a field in the unzip panel
   (`archiveOp`'s `encrypted`), not passed as an option. Options go into
   the URL, the saved settings and the history, and a password must not.
-  It stays in that field only, and is sent as UTF-8 (what Info-ZIP on
-  Linux / macOS and 7-Zip use; see the todo for Windows code pages).
+  It stays in that field only.
+- **Non-ASCII passwords** are tried as UTF-8 (Info-ZIP on Linux / macOS, 7-Zip),
+  then as CP437, CP850 and Windows-1252, for zips made on Windows. ZipCrypto's
+  check is one byte, so the wrong one passes for 1 file in 256. When two
+  pass, `bestFit` tries both on up to 8 other files of the archive.
+  With no other file to ask, UTF-8 goes first.
 - **Checked before any data:** `openEntry` throws an error with
   `password: 'needed'` or `'wrong'`, which the panel answers by focusing the
   field (and Enter there retries). ZipCrypto has one check byte (the CRC's
@@ -171,7 +188,7 @@ compression method works under either one.
   zip (`ae1_from_ae2`), one with a bad CRC; a flipped byte in a stored AE-2
   entry (the MAC fails); by hand (`zipcrypto_encrypt`, which Python's zipfile
   reads back): ZipCrypto over zstd and store next to a plain entry, a
-  non-ASCII password, strong encryption. FIPS-197 and RFC 6070 vectors, and
+  non-ASCII password (UTF-8, and each code page; CP850's has 1000 files, and 5 of them fail without `bestFit`), strong encryption. FIPS-197 and RFC 6070 vectors, and
   `crypto.subtle`'s PBKDF2 against ours.
 
 ## Deflate64 (`lib/inflate.js`)

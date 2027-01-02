@@ -93,6 +93,7 @@ def make_fixtures(work: Path) -> dict:
 
     zips += make_method_zips(work, src, names)
     crypt_zips = make_crypt_zips(work, src, names)
+    name_zips, codepage_zips = make_name_zips(work), make_codepage_crypt_zips(work)
 
     # Flip a byte inside the compressed data of the only entry.
     with zipfile.ZipFile(work / "corrupt.zip", "w", zipfile.ZIP_DEFLATED) as z:
@@ -162,18 +163,20 @@ def make_fixtures(work: Path) -> dict:
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
                                                     "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "cabs": cabs, "lhas": lhas, "rars": rars, "compresses": compresses, "squashfs": sqfs,
-                                                    "images": images, "isos": isos, "cryptZips": crypt_zips, "zlibs": zlibs}))
+                                                    "images": images, "isos": isos, "cryptZips": crypt_zips, "nameZips": name_zips, "codepageZips": codepage_zips, "zlibs": zlibs}))
     return {"zips": zips}
 
 
 def hand_zip(path: Path, items: list):
-    """A zip built by hand, for methods Python's zipfile can't write. items: [(name, data, method, packed bytes)]."""
+    """A zip built by hand, for methods Python's zipfile can't write. items: [(name, data, method, packed bytes[, extra field])].
+    A name given as bytes is written as it is, without the UTF-8 flag."""
     out, cd = bytearray(), bytearray()
-    for name, data, method, packed in items:
-        n, crc = name.encode(), zlib.crc32(data)
-        cd += struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 63, 63, 0x800, method, 0, 0x21, crc, len(packed), len(data),
-                          len(n), 0, 0, 0, 0, 0, len(out)) + n
-        out += struct.pack("<IHHHHHIIIHH", 0x04034B50, 63, 0x800, method, 0, 0x21, crc, len(packed), len(data), len(n), 0) + n + packed
+    for name, data, method, packed, *extra in items:
+        flags = 0x800 if isinstance(name, str) else 0
+        n, crc, x = name.encode() if flags else name, zlib.crc32(data), b"".join(extra)
+        cd += struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 63, 63, flags, method, 0, 0x21, crc, len(packed), len(data),
+                          len(n), len(x), 0, 0, 0, 0, len(out)) + n + x
+        out += struct.pack("<IHHHHHIIIHH", 0x04034B50, 63, flags, method, 0, 0x21, crc, len(packed), len(data), len(n), 0) + n + packed
     path.write_bytes(bytes(out + cd + struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, len(items), len(items), len(cd), len(out), 0)))
 
 
@@ -202,6 +205,44 @@ def make_method_zips(work: Path, src: Path, names: list) -> list:
     bad = bytearray(bz2.compress(SOURCES["hello.txt"]))
     bad[len(bad) // 2] ^= 0x55
     hand_zip(work / "corrupt-bzip2.zip", [("hello.txt", SOURCES["hello.txt"], 12, bytes(bad))])
+    return zips
+
+
+def make_name_zips(work: Path) -> list:
+    """Names without the UTF-8 flag: [{file, names}]. The names are what the reader should give."""
+    def unicode_path(raw: bytes, name: str, crc=None) -> bytes:
+        body = struct.pack("<BI", 1, zlib.crc32(raw) if crc is None else crc) + name.encode()
+        return struct.pack("<HH", 0x7075, len(body)) + body
+    zips = []
+
+    def add(file, names, items):
+        hand_zip(work / file, [(raw, b"x\n", 0, b"x\n", *extra) for raw, *extra in items])
+        zips.append({"file": file, "names": names})
+    for cp, names in (("cp437", ["Ñandú/", "Ñandú/café.txt", "Größe ½.txt", "plain.txt"]),
+                      ("cp850", ["CAFÉ.txt", "Ágata.txt", "Søren.txt", "São João/", "Ýmir.txt"]),
+                      ("cp1252", ["Ágata.txt", "Ärger.txt", "über.txt"])):
+        add(f"names-{cp}.zip", names, [(n.encode(cp),) for n in names])
+    add("names-utf8-noflag.zip", ["café ✓.txt", "名前.txt"], [("café ✓.txt".encode(),), ("名前.txt".encode(),)])
+    # Info-ZIP's Unicode path field, one whose CRC is wrong (the entry was renamed), and one that is cut off.
+    add("names-7075.zip", ["名前.txt", "b.txt", "c.txt"], [
+        (b"#U540d.txt", unicode_path(b"#U540d.txt", "名前.txt")),
+        (b"b.txt", unicode_path(b"b.txt", "old ✓.txt", crc=1)),
+        (b"c.txt", unicode_path(b"c.txt", "✓✓✓")[:-4])])
+    with zipfile.ZipFile(work / "names-cp437.zip") as z:  # Python reads them as CP437 too
+        assert z.namelist() == zips[0]["names"], z.namelist()
+    return zips
+
+
+def make_codepage_crypt_zips(work: Path) -> list:
+    """ZipCrypto zips with a password in an old code page. CP850's has 1000 files: the UTF-8 bytes pass a few files' check byte by chance."""
+    zips = []
+    for cp, password, count in (("cp437", "Ñandú", 1), ("cp850", "Ángel", 1000), ("cp1252", "Ñandú", 1)):
+        raw, items = password.encode(cp), []
+        for i in range(count):
+            data = b"file %d\n" % i
+            items.append((f"{i}.txt", data, 0, zipcrypto_encrypt(raw, data, zlib.crc32(data) >> 24, i), 1))
+        hand_crypt_zip(work / f"hand-zc-{cp}.zip", items)
+        zips.append({"file": f"hand-zc-{cp}.zip", "password": password, "count": len(items)})
     return zips
 
 

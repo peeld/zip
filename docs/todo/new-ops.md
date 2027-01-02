@@ -118,9 +118,8 @@ and add their content type to the registry `sniff` list (see
   and `lib/zipcrypt.js` has AES-CTR and HMAC already; Windows Explorer only
   opens ZipCrypto, which is weak. Needs a password field in the pack panel
   (not an option: options go into the URL and history).
-- [ ] unzip: ZipCrypto passwords with non-ASCII characters from Windows,
-  which encodes them in the OEM code page (CP437 / CP850), not UTF-8. Could
-  try those bytes when the UTF-8 ones fail the check byte.
+- [x] unzip: non-ASCII passwords from Windows, in an old code page ([../done/2027-01-01-zip-code-pages.md](../done/2027-01-01-zip-code-pages.md)).
+- [ ] unzip: an option for the code page of names (Shift-JIS, CP866), as they can't be told apart safely.
 - [ ] unzip: encrypted xz / zstd entries are decrypted whole into a Blob
   before decoding (those decoders take a Blob). Let `unxz` / `unzstd` take a
   source, like `inflateChunks`.

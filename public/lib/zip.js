@@ -3,7 +3,8 @@
 // Uses the browser's native CompressionStream / DecompressionStream ('deflate-raw'),
 // so no compression library is needed to write or to read the usual zips.
 //
-// Supported: stored + deflate entries, UTF-8 names, ZIP64 (read and write, >4 GB
+// Supported: stored + deflate entries, UTF-8 names (older ones
+// are read too: lib/codepage.js), ZIP64 (read and write, >4 GB
 // files / >65535 entries), CRC-32 verification on extract. Reading also takes
 // Deflate64 (9: Windows Explorer, 7-Zip), bzip2 (12), LZMA (14), zstd (93) and
 // xz (95) entries (7-Zip, WinZip, Python's zipfile write them): their decoders
@@ -18,6 +19,7 @@ import { offload } from './offload.js';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
 const MAX16 = 0xffff;
 const MAX32 = 0xffffffff;
 
@@ -223,6 +225,15 @@ export async function createZip(items, { compress = true, onProgress } = {}) {
 
 // ---------------------------------------------------------------- reader
 
+// An encrypted entry -> every encrypted entry of its archive (see bestFit).
+const encryptedPeers = new WeakMap();
+
+/** A name's text, or null when it isn't UTF-8. Many tools write UTF-8 without setting the flag. */
+function utf8Name(bytes, flagged) {
+  if (flagged) return dec.decode(bytes);
+  try { return strictUtf8.decode(bytes); } catch { return null; }
+}
+
 /**
  * List the entries of a zip archive. Only the central directory is read,
  * so this is fast even for very large archives.
@@ -258,6 +269,8 @@ export async function readZip(blob) {
   const cd = await readBytes(blob, cdOffset, cdOffset + cdSize);
   const v = view(cd);
   const entries = [];
+  const oldNames = []; // { entry, bytes }: not UTF-8
+  const encryptedEntries = [];
   let q = 0;
   for (let i = 0; i < count; i++) {
     if (q + 46 > cd.length || v.getUint32(q, true) !== SIG_CENTRAL) {
@@ -274,7 +287,8 @@ export async function readZip(blob) {
     const xl = v.getUint16(q + 30, true);
     const cl = v.getUint16(q + 32, true);
     let offset = v.getUint32(q + 42, true);
-    const name = dec.decode(cd.subarray(q + 46, q + 46 + nl));
+    const nameBytes = cd.subarray(q + 46, q + 46 + nl);
+    let name = utf8Name(nameBytes, flags & FLAG_UTF8);
 
     let x = q + 46 + nl;
     const xEnd = x + xl;
@@ -290,6 +304,10 @@ export async function readZip(blob) {
       } else if (id === 0x9901 && len >= 7 && x + 11 <= xEnd) {
         // WinZip AES: version (1 = AE-1, 2 = AE-2: no CRC), 'AE', strength (1-3), the real method.
         aes = { version: v.getUint16(x + 4, true), strength: v.getUint8(x + 8), method: v.getUint16(x + 9, true) };
+      } else if (id === 0x7075 && len > 5 && x + 4 + len <= xEnd && v.getUint8(x + 4) === 1
+        && v.getUint32(x + 5, true) === (crc32Update(MAX32, nameBytes) ^ MAX32) >>> 0) {
+        // Info-ZIP's Unicode path: the name in UTF-8. Its CRC is the plain name's: if it's wrong, the entry was renamed since.
+        name = dec.decode(cd.subarray(x + 9, x + 4 + len));
       }
       x += 4 + len;
     }
@@ -298,7 +316,7 @@ export async function readZip(blob) {
     const isAes = encrypted && method === METHOD_AES && aes && aes.strength >= 1 && aes.strength <= 3;
     const entry = {
       name,
-      dir: name.endsWith('/'),
+      dir: nameBytes[nl - 1] === 0x2f,
       size,
       compressedSize,
       method: isAes ? aes.method : method,
@@ -313,9 +331,16 @@ export async function readZip(blob) {
         : isAes ? `AES-${64 * (aes.strength + 1)}` : method === METHOD_AES ? 'AES' : 'ZipCrypto';
       if (isAes) entry.aes = { version: aes.version, strength: aes.strength };
       else entry.check = flags & FLAG_DESCRIPTOR ? [time >> 8, crc >>> 24] : [crc >>> 24];
+      encryptedEntries.push(entry);
+      encryptedPeers.set(entry, encryptedEntries);
     }
+    if (name === null) oldNames.push({ entry, bytes: nameBytes });
     entries.push(entry);
     q = xEnd + cl;
+  }
+  if (oldNames.length) {
+    const { decodeDosNames } = await import('./codepage.js');
+    decodeDosNames(oldNames.map((x) => x.bytes)).forEach((name, i) => { oldNames[i].entry.name = name; });
   }
   return entries;
 }
@@ -362,7 +387,9 @@ export async function openEntry(blob, entry, onBytes, { password } = {}) {
 async function decryption(blob, entry, start, password) {
   if (!password) throw passwordError(`${entry.name} is encrypted (${entry.encryption}): it needs the password`, 'needed');
   const { zipCryptoInit, aesKeys, aesSaltSize, AES_MAC_SIZE } = await import('./zipcrypt.js');
-  const pw = enc.encode(password);
+  // UTF-8 first (Info-ZIP, 7-Zip on Linux), then what Windows programs may have used for é.
+  const ways = [enc.encode(password)];
+  if (/[^\x00-\x7f]/.test(password)) ways.push(...(await import('./codepage.js')).passwordBytes(password));
   const end = start + entry.compressedSize;
   const wrong = () => passwordError(`${entry.name}: wrong password`, 'wrong');
   const cut = () => new Error(`${entry.name}: the encrypted data is cut off`);
@@ -372,16 +399,37 @@ async function decryption(blob, entry, start, password) {
     const head = await readBytes(blob, start, at);
     const mac = await readBytes(blob, end - AES_MAC_SIZE, end);
     if (head.length < at - start || mac.length < AES_MAC_SIZE) throw cut();
-    const k = await aesKeys(pw, head.subarray(0, -2), entry.aes.strength);
-    if (k.verifier[0] !== head[head.length - 2] || k.verifier[1] !== head[head.length - 1]) throw wrong();
-    return { data: blob.slice(at, end - AES_MAC_SIZE), crypt: { aes: true, key: k.key, macKey: k.macKey, mac } };
+    for (const pw of ways) {
+      const k = await aesKeys(pw, head.subarray(0, -2), entry.aes.strength);
+      if (k.verifier[0] !== head[head.length - 2] || k.verifier[1] !== head[head.length - 1]) continue;
+      return { data: blob.slice(at, end - AES_MAC_SIZE), crypt: { aes: true, key: k.key, macKey: k.macKey, mac } };
+    }
+    throw wrong();
   }
   if (entry.encryption !== 'ZipCrypto') throw new Error(`${entry.name}: unsupported encryption (${entry.encryption})`);
   const head = await readBytes(blob, start, start + 12);
   if (head.length < 12 || entry.compressedSize < 12) throw cut();
-  const z = zipCryptoInit(pw, head);
-  if (!entry.check.includes(z.check)) throw wrong();
-  return { data: blob.slice(start + 12, end), crypt: { keys: z.keys } };
+  let fits = ways.map((pw) => ({ pw, z: zipCryptoInit(pw, head) })).filter(({ z }) => entry.check.includes(z.check));
+  if (!fits.length) throw wrong();
+  if (fits.length > 1) fits = await bestFit(blob, entry, fits, zipCryptoInit);
+  return { data: blob.slice(start + 12, end), crypt: { keys: fits[0].z.keys } };
+}
+
+/**
+ * ZipCrypto's check is one byte, so the wrong way to write a password passes for 1 file
+ * in 256. Then the archive's other files settle it: the way that fits most of them goes first.
+ */
+async function bestFit(blob, entry, fits, zipCryptoInit) {
+  const others = (encryptedPeers.get(entry) ?? []).filter((e) => e !== entry && e.encryption === 'ZipCrypto').slice(0, 8);
+  const scores = fits.map(() => 0);
+  for (const e of others) {
+    const lh = await readBytes(blob, e.offset, e.offset + 30);
+    if (lh.length < 30) continue;
+    const at = e.offset + 30 + view(lh).getUint16(26, true) + view(lh).getUint16(28, true);
+    const head = await readBytes(blob, at, at + 12);
+    if (head.length === 12) fits.forEach(({ pw }, i) => { if (e.check.includes(zipCryptoInit(pw, head).check)) scores[i]++; });
+  }
+  return fits.map((f, i) => [f, scores[i]]).sort((a, b) => b[1] - a[1]).map(([f]) => f);
 }
 
 /**

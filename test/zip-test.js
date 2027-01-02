@@ -89,6 +89,16 @@ async function run() {
     // 1. Read zips made by Info-ZIP and Python.
     for (const z of manifest.zips) await readerTests(`/fixtures/${z.file}`, z.file, z);
 
+    // Names without the UTF-8 flag (lib/codepage.js).
+    for (const z of manifest.nameZips) {
+      const zip = await fx2(z.file);
+      const entries = await readZip(zip);
+      const got = entries.map((e) => e.name);
+      check(JSON.stringify(got) === JSON.stringify(z.names) && entries.every((e) => e.dir === e.name.endsWith('/')),
+        `${z.file}: names (${got.join(', ')})`);
+      check(new TextDecoder().decode(await bytes(await entryBlob(zip, entries.at(-1)))) === 'x\n', `${z.file}: the last entry extracts`);
+    }
+
     // 2. Corrupt data must be detected.
     {
       const zip = await (await fetch('/fixtures/corrupt.zip')).blob();
@@ -175,6 +185,18 @@ async function run() {
       const [e] = await readZip(zip);
       check(same(await bytes(await entryBlob(zip, e, undefined, { password: 'sécret ✓' })), await bytes(await fx2('src/hello.txt'))),
         'zip: a non-ASCII ZipCrypto password (UTF-8)');
+      // The same kind of password from Windows, in an old code page.
+      for (const z of manifest.codepageZips) {
+        const old = await fx2(z.file);
+        const entries = await readZip(old);
+        let ok = 0;
+        for (const [i, x] of entries.entries()) {
+          const got = await entryBlob(old, x, undefined, { password: z.password }).then((b) => b.text(), (err) => err.message);
+          if (got === `file ${i}\n`) ok++;
+        }
+        check(ok === z.count && await msg(entryBlob(old, entries[0], undefined, { password: 'Ünrecht' })) === 'wrong:0.txt: wrong password',
+          `${z.file}: ${ok}/${z.count} files open with a non-ASCII password`);
+      }
       const strong = await fx2('strong.zip');
       const [s] = await readZip(strong);
       check(s.encryption === 'strong' && await msg(entryBlob(strong, s, undefined, { password: 'x' })) === ":a.txt: PKWARE strong encryption isn't supported",
