@@ -153,7 +153,7 @@ export function isSvg(b) {
 /**
  * Content type of a file for routing: sniffType's ext ('zip', 'gz', 'png', …),
  * 'ora' / 'kra' for an OpenRaster / Krita image (a zip that says so first),
- * 'iso' for an ISO 9660 image (read at byte 32769), 'uu' for text that starts with a uuencode `begin` line, 'hex' for an
+ * 'iso' for an ISO 9660 or UDF image (read at byte 32769), 'uu' for text that starts with a uuencode `begin` line, 'hex' for an
  * xxd or hexdump -C dump, 'svg' for an SVG document (and 'svgz' gzipped), 'zlib' for zlib
  * data that inflates (a git object, a .zz),
  * 'tar.gz' / 'cpio.gz' (likewise .xz, .zst, .bz2, .lz4, .lz, .lzo, .Z, .pbzx) for a compressed file whose content
@@ -165,11 +165,11 @@ export async function sniffFile(file) {
   const head = new Uint8Array(await file.slice(0, HEAD).arrayBuffer());
   const t = sniffType(head);
   if (!t) {
-    // ISO 9660: "CD001" in the first volume descriptor, at sector 16 (the
+    // ISO 9660: "CD001" in the first volume descriptor (or "BEA01", UDF alone), at sector 16 (the
     // start is a zeroed system area, or a boot sector on a hybrid image).
     // Before the .lzma check, which a block of zeros could pass.
     const vd = new Uint8Array(await file.slice(ISO_ID, ISO_ID + 5).arrayBuffer());
-    if (String.fromCharCode(...vd) === 'CD001') return 'iso';
+    if (['CD001', 'BEA01'].includes(String.fromCharCode(...vd))) return 'iso';
     // A program: a self-extracting one goes by the archive in it.
     if (isProgram(head)) {
       const inside = await (await import('./sfx.js')).archiveInside(file);

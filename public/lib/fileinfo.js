@@ -251,9 +251,19 @@ function arDescribe(b) {
 }
 
 async function iso(file) {
+  const { hasUdf, readUdf } = await import('./udf.js');
+  let udf = '';
+  if (await hasUdf(file)) {
+    udf = 'UDF disc image';
+    try {
+      const d = await readUdf(file, { list: false });
+      udf = `UDF ${d.revision} disc image${d.volume ? `, volume ${quoted(d.volume)}` : ''}`;
+    } catch (e) { udf += ` (${e.message})`; }
+  }
   const pvd = new Uint8Array(await file.slice(16 * 2048, 16 * 2048 + 2048).arrayBuffer());
+  if (latin1(pvd.subarray(1, 6)) !== 'CD001') return udf || 'disc image of an unknown kind';
   const label = latin1(pvd.subarray(40, 72)).trim();
-  return `ISO 9660 CD / DVD image${label ? `, volume ${quoted(label)}` : ''}`;
+  return `ISO 9660 CD / DVD image${label ? `, volume ${quoted(label)}` : ''}${udf ? `; also a ${udf}` : ''}`;
 }
 
 async function zlibDescribe(file, b) {

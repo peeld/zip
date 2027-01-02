@@ -89,8 +89,8 @@ export const OPS = [
     input: { accept: '.cpio,.cpio.gz,.cpgz,.cpio.xz,.cpio.zst,.cpio.bz2,.cpio.lz4,.cpio.lz,.cpio.lzo,.cpio.z,.rpm,application/x-cpio,application/x-rpm', sniff: ['cpio', 'cpio.gz', 'cpio.xz', 'cpio.zst', 'cpio.bz2', 'cpio.lz4', 'cpio.lz', 'cpio.lzo', 'cpio.Z', 'cpio.pbzx', 'rpm'] } },
   { id: 'un7z', group: 'archive', title: 'Open a 7z archive', description: 'View the files in a .7z archive and extract them.',
     input: { programs: true, accept: '.7z,application/x-7z-compressed', sniff: ['7z'], split: 'numbers' } },
-  { id: 'uniso', group: 'archive', title: 'Open an ISO image', description: 'View the files in a CD / DVD image (.iso: ISO 9660, Joliet, Rock Ridge) and extract them.',
-    input: { accept: '.iso,application/x-iso9660-image', sniff: ['iso'] } },
+  { id: 'uniso', group: 'archive', title: 'Open an ISO image', description: 'View the files in a CD, DVD or Blu-ray image (.iso: ISO 9660, Joliet, Rock Ridge, UDF) and extract them.',
+    input: { accept: '.iso,.udf,application/x-iso9660-image', sniff: ['iso'] } },
   { id: 'unsquashfs', group: 'archive', title: 'Open a squashfs image', description: 'View the files in a squashfs image (.sqfs, a .snap, the inside of an AppImage) and extract them.',
     input: { accept: '.sqfs,.squashfs,.sfs,.snap,.appimage,application/vnd.squashfs,application/vnd.appimage', sniff: ['squashfs', 'appimage'] } },
   // By name too, but a FreeBSD or Arch .pkg is a tar, and goes to untar by content.

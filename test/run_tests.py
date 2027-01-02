@@ -155,17 +155,18 @@ def make_fixtures(work: Path) -> dict:
         xars = pool.submit(make_xar_fixtures, work, src)
         bzip2s = pool.submit(make_bzip2_fixtures, work, src, text, png)
         isos = pool.submit(make_iso_fixtures, work, src)
+        udfs = pool.submit(make_udf_fixtures, work, src)
         sqfs = pool.submit(make_squashfs_fixtures, work)
         images = pool.submit(make_image_fixtures, work)
     lhas, xzs, cabs, inflates, zstds, sevenzips, compresses, lz4s, \
-        lzips, lzops, xars, bzip2s, isos, sqfs, images, rars = (f.result() for f in (
+        lzips, lzops, xars, bzip2s, isos, udfs, sqfs, images, rars = (f.result() for f in (
             lhas, xzs, cabs, inflates, zstds, sevenzips, compresses, lz4s,
-            lzips, lzops, xars, bzip2s, isos, sqfs, images, rars))
+            lzips, lzops, xars, bzip2s, isos, udfs, sqfs, images, rars))
     sfx = make_sfx_fixtures(work)
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
                                                     "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "cabs": cabs, "lhas": lhas, "rars": rars, "compresses": compresses, "squashfs": sqfs,
-                                                    "images": images, "isos": isos, "cryptZips": crypt_zips, "splitZips": split_zips, "nameZips": name_zips, "codepageZips": codepage_zips, "sfx": sfx, "zlibs": zlibs}))
+                                                    "images": images, "isos": isos, "udfs": udfs, "cryptZips": crypt_zips, "splitZips": split_zips, "nameZips": name_zips, "codepageZips": codepage_zips, "sfx": sfx, "zlibs": zlibs}))
     return {"zips": zips}
 
 
@@ -3204,10 +3205,10 @@ def make_7z_fixtures(work: Path, src: Path) -> list:
     return out
 
 
-def hand_iso(files: list, loop=False) -> bytes:
+def hand_iso(files: list, loop=False, root=18) -> bytes:
     """A small ISO 9660 image built by hand, for what genisoimage won't write: files in several extents
     (flag 0x80), an extended attribute record before the data, an interleaved file, a folder loop.
-    files: [(name, [extent bytes, ...], {"xar": blocks, "interleaved": bool})]."""
+    files: [(name, [extent bytes, ...], {"xar": blocks, "interleaved": bool})]. root: the root folder's block."""
     B = 2048
     b16 = lambda n: struct.pack("<H", n) + struct.pack(">H", n)
     b32 = lambda n: struct.pack("<I", n) + struct.pack(">I", n)
@@ -3217,8 +3218,8 @@ def hand_iso(files: list, loop=False) -> bytes:
         return (bytes([33 + len(name) + len(pad), xar]) + b32(extent) + b32(size) + bytes([124, 5, 6, 7, 8, 9, 0])
                 + bytes([flags, unit, gap]) + b16(1) + bytes([len(name)]) + name + pad)
 
-    root, sub = 18, 19
-    nxt = 20 if loop else 19
+    sub = root + 1
+    nxt = root + (2 if loop else 1)
     records, data = [], {}
     for name, extents, opt in files:
         xar = opt.get("xar", 0)
@@ -3322,6 +3323,232 @@ def make_squashfs_fixtures(work: Path) -> dict:
     badcomp[20] = 9
     (work / "badcomp.sqfs").write_bytes(badcomp)
     return {"images": images, "entries": entries, "appimage": (work / "tool.AppImage").exists()}
+
+
+def hand_udf(kind: str, rev: int, block: int, files: dict, simple=False) -> tuple:
+    """A UDF image built by hand (ECMA-167), for what genisoimage won't write. kind: "plain", "virtual" (CD-R: a table at
+    the end), "sparable" (CD-RW: packets moved elsewhere) or "metadata" (Blu-ray: the folders in a file of their own).
+    files: { "split", "holes", "many", "nested": bytes }. simple: only what 7-Zip reads (no links, FIFOs, loops,
+    lists of extents that go on elsewhere, or older volume descriptors). Returns (image, what each file must read as)."""
+    PART, PACKET, MOVED, SPARE = 300, 32, (32, 224), 2400
+    meta_ref = 1 if kind in ("virtual", "metadata") else 0
+    img = {}     # sector: bytes, for what isn't in the partition
+    part = {}    # block of the partition: bytes
+    meta = {}    # address of a folder or a file entry: bytes
+    nxt = [10, 0]
+    regid = lambda s, suffix=b"": b"\0" + s.ljust(23, b"\0") + suffix.ljust(8, b"\0")
+    osta = regid(b"*OSTA UDF Compliant", struct.pack("<H", rev))
+
+    def crc(b):
+        c = 0
+        for x in b:
+            c ^= x << 8
+            for _ in range(8):
+                c = (c << 1) ^ 0x1021 if c & 0x8000 else c << 1
+            c &= 0xffff
+        return c
+
+    def tagged(ident, body, loc):
+        t = bytearray(struct.pack("<HHBBHHHI", ident, 3 if rev >= 0x200 else 2, 0, 0, 1, crc(body), len(body), loc))
+        t[4] = sum(t) & 255
+        return bytes(t) + body
+
+    def cs0(s):
+        return b"\x08" + s.encode("latin-1") if all(ord(c) < 256 for c in s) else b"\x10" + s.encode("utf-16-be")
+
+    dstr = lambda s, n: cs0(s).ljust(n - 1, b"\0") + bytes([len(cs0(s))])
+    stamp = struct.pack("<HhBBBBBBBB", 0x1000 | (-300 & 0xfff), 2024, 5, 6, 7, 8, 9, 0, 0, 0)  # 07:08:09, 5 hours behind UTC
+
+    def put(data, gap=0):
+        """Data in the partition, `gap` blocks after the last; its first block."""
+        at = nxt[0] + gap
+        for i in range(0, max(len(data), 1), block):
+            part[at + i // block] = data[i:i + block]
+        nxt[0] = at + -(-max(len(data), 1) // block)
+        return at
+
+    def new_meta():
+        nxt[1] += 1
+        return nxt[1] + 40 - 1 if kind in ("plain", "sparable") else nxt[1]
+
+    if kind in ("plain", "sparable"):
+        nxt[0] = 200  # the entries and folders are in blocks 40 to 199
+    long_ad = lambda n, at, ref=0, state=0: struct.pack("<IIH6x", n | state << 30, at, ref)
+    short_ad = lambda n, at, ref=0, state=0: struct.pack("<II", n | state << 30, at)
+
+    def entry(at, ftype, size, ads, alloc, flags=0, perms=0x1084, extended=False):  # r--r--r--
+        icb = struct.pack("<IHHHBB", 0, 4, 0, 1, 0, ftype) + bytes(6) + struct.pack("<H", alloc | flags)
+        own = struct.pack("<IIIHBBI", 0, 0, perms, 1, 0, 0, 0)
+        if extended:
+            body = (icb + own + struct.pack("<QQQ", size, size, 0) + stamp * 4 + struct.pack("<II", 1, 0) + bytes(32)
+                    + regid(b"*hand") + struct.pack("<QII", 0, 0, len(ads)) + ads)
+            return tagged(266, body, at)
+        body = (icb + own + struct.pack("<QQ", size, 0) + stamp * 3 + struct.pack("<I", 1) + bytes(16) + regid(b"*hand")
+                + struct.pack("<QII", 0, 0, len(ads)) + ads)
+        return tagged(261, body, at)
+
+    def name(s, icb, what=0):
+        raw = cs0(s) if s else b""
+        body = struct.pack("<HBB", 1, what, len(raw)) + long_ad(block, icb, meta_ref) + struct.pack("<H", 0) + raw
+        out = tagged(257, body, 0)
+        return out + bytes(-len(out) % 4)
+
+    def split(data, sizes, gap):
+        """Extents of data, each `gap` blocks after the last."""
+        out, o = [], 0
+        for n in sizes:
+            out.append((n, put(data[o:o + n], gap)))
+            o += n
+        assert o == len(data)
+        return out
+
+    fsd, root = new_meta(), new_meta()
+    at = {n: new_meta() for n in ["hello.txt", "split.bin", "holes.bin", "many.bin", "\u65e5\u672c.txt", "caf\u00e9.txt", "link", "pipe",
+                                  "gone.txt", "empty", "sub", "sub/nested.csv"]}
+    want = {"hello.txt": b"inside its entry\n", "split.bin": files["split"], "many.bin": files["many"], "sub/nested.csv": files["nested"],
+            "\u65e5\u672c.txt": b"16-bit name\n", "caf\u00e9.txt": b"8-bit name\n", "empty": b""}
+    for n in ("hello.txt", "\u65e5\u672c.txt", "caf\u00e9.txt"):
+        meta[at[n]] = entry(at[n], 5, len(want[n]), want[n], 3, extended=rev >= 0x200)
+    meta[at["empty"]] = entry(at["empty"], 5, 0, b"", 1)
+    # Extents in one piece each, with gaps between them; short ones when the entry is in the same partition as the data.
+    d, ad, alloc = files["split"], *((short_ad, 0) if meta_ref == 0 else (long_ad, 1))
+    sizes = [3 * block, 40 * block, len(d) - 43 * block]
+    meta[at["split.bin"]] = entry(at["split.bin"], 5, len(d), b"".join(ad(n, a) for n, a in split(d, sizes, 2)), alloc, perms=0x1ce7)
+    # Data, a hole never allocated, one allocated but never written (full of junk), data.
+    h = files["holes"]
+    a = put(h[:block])
+    junk = put(b"junk" * (block // 4))
+    b = put(h[block:])
+    want["holes.bin"] = h[:block] + bytes(70 * block) + bytes(block) + h[block:]
+    meta[at["holes.bin"]] = entry(at["holes.bin"], 5, len(want["holes.bin"]), long_ad(block, a) + long_ad(70 * block, 0, 0, 2)
+                                  + long_ad(block, junk, 0, 1) + long_ad(len(h) - block, b), 1)
+    # So many extents that the list goes on in another block.
+    m = files["many"]
+    ads = [long_ad(n, x) for n, x in split(m, [block] * (len(m) // block) + [len(m) % block], 1)]
+    rest = b"".join(ads[9:])
+    more = new_meta()
+    meta[more] = tagged(258, struct.pack("<II", 0, len(rest)) + rest, more)
+    meta[at["many.bin"]] = entry(at["many.bin"], 5, len(m), b"".join(ads[:9]) + long_ad(block, more, meta_ref, 3), 1)
+    link = b"\x03\0\0\0" + bytes([5, 4, 0, 0]) + cs0("sub") + bytes([5, 11, 0, 0]) + cs0("nested.csv")
+    meta[at["link"]] = entry(at["link"], 12, len(link), link, 3)
+    meta[at["pipe"]] = entry(at["pipe"], 9, 0, b"", 3)
+    nested = split(files["nested"], [len(files["nested"])], 0)
+    meta[at["sub/nested.csv"]] = entry(at["sub/nested.csv"], 5, len(files["nested"]), b"".join(long_ad(*x) for x in nested), 1)
+    sub = name("", root, 10) + name("nested.csv", at["sub/nested.csv"]) + name("back", root, 2)  # a folder that is the root again
+    meta[at["sub"]] = entry(at["sub"], 4, len(sub), sub, 3)
+    if simple:
+        sub = name("", root, 10) + name("nested.csv", at["sub/nested.csv"])
+        meta[at["sub"]] = entry(at["sub"], 4, len(sub), sub, 3)
+        for n in ("many.bin", "link", "pipe", "gone.txt"):
+            del at[n]
+    top = name("", root, 10) + b"".join(name(n, a, 2 if n == "sub" else 4 if n == "gone.txt" else 1 if n == "empty" else 0)
+                                        for n, a in at.items() if "/" not in n)
+    dirs = [new_meta() for _ in range(-(-len(top) // block))]
+    for i, x in enumerate(dirs):
+        meta[x] = top[i * block:(i + 1) * block]
+    meta[root] = entry(root, 4, len(top), b"".join(ad(min(block, len(top) - i * block), x, meta_ref) if ad is short_ad
+                                                   else long_ad(min(block, len(top) - i * block), x, meta_ref) for i, x in enumerate(dirs)), alloc)
+    meta[fsd] = tagged(256, stamp + struct.pack("<HHIIII", 3, 3, 1, 1, 0, 0) + bytes(64) + dstr("HAND", 128) + bytes(64) + dstr("HAND", 32)
+                       + bytes(64) + long_ad(block, root, meta_ref) + osta + bytes(64), fsd)
+
+    one = struct.pack("<BBHH", 1, 6, 1, 0)
+    two = lambda ident, rest=b"": (struct.pack("<BBH", 2, 64, 0) + regid(ident, struct.pack("<H", rev)) + struct.pack("<HH", 1, 0) + rest).ljust(64, b"\0")
+    if kind == "plain":
+        part.update(meta)
+        maps = [one]
+    elif kind == "sparable":
+        part.update(meta)
+        maps = [two(b"*UDF Sparable Partition", struct.pack("<HBBIII", PACKET, 2, 0, 56 + 24, SPARE, SPARE + 1))]
+        table = b""
+        for i, p in enumerate(MOVED):  # what's left where they were is junk
+            to = SPARE + PACKET * (i + 1)
+            assert any(p + k in part for k in range(PACKET))
+            for k in range(PACKET):
+                img[to + k] = part.get(p + k, b"")
+                part[p + k] = b"\xee" * block
+            table += struct.pack("<II", p, to)
+        table += struct.pack("<II", 0xffffffff, SPARE + PACKET * 4)
+        t = regid(b"*UDF Sparing Table") + struct.pack("<HHI", 3, 0, 1) + table
+        img[SPARE] = b"\xee" * block  # the first copy is spoilt
+        img[SPARE + 1] = tagged(0, t, SPARE + 1)
+    elif kind == "metadata":
+        # The metadata file, in two pieces, and its copy. The first one's entry is spoilt.
+        n = max(meta) + 1
+        flat = b"".join(meta.get(i, b"").ljust(block, b"\0") for i in range(n))
+        first = 5 * block
+        pieces = [(first, put(flat[:first], 3)), (len(flat) - first, put(flat[first:], 3))]
+        main, mirror = put(b""), put(b"")
+        part[main] = b"\xee" * block
+        part[mirror] = entry(mirror, 251, len(flat), b"".join(short_ad(*x) for x in pieces), 0, extended=True)
+        maps = [one, two(b"*UDF Metadata Partition", struct.pack("<IIIIHB", main, mirror, 0xffffffff, 32, 1, 0))]
+    else:
+        places = [put(meta[i], i % 3) if i in meta else 0xffffffff for i in range(max(meta) + 1)]
+        table = b"".join(struct.pack("<I", x) for x in places)
+        if rev < 0x200:
+            table += regid(b"*UDF Virtual Alloc Tbl") + struct.pack("<I", 0xffffffff)
+        else:
+            table = struct.pack("<HH", 152, 0) + dstr("HAND", 128) + struct.pack("<IIIHHHH", 0xffffffff, 1, 1, rev, rev, rev, 0) + table
+        where = put(table, 1)
+        last = put(b"", 1)
+        part[last] = entry(last, 248 if rev >= 0x200 else 0, len(table), short_ad(len(table), where), 0)
+        maps = [one, two(b"*UDF Virtual Partition")]
+
+    size = nxt[0]
+    vds = [tagged(1, struct.pack("<II", 1, 0) + dstr("OTHER", 32) + bytes(440), 0),
+           tagged(5, struct.pack("<IHH", 2, 1, 0) + regid(b"+NSR03") + bytes(128) + struct.pack("<III", 1, PART, size) + bytes(300), 0),
+           tagged(6, struct.pack("<I", 3) + bytes(64) + dstr("HAND UDF", 128) + struct.pack("<I", block) + osta + long_ad(block, fsd, meta_ref)
+                  + struct.pack("<II", sum(map(len, maps)), len(maps)) + bytes(168) + b"".join(maps), 0),
+           tagged(6, struct.pack("<I", 2) + bytes(64) + dstr("OLD NAME", 128) + struct.pack("<I", block) + osta + bytes(16) + struct.pack("<II", 0, 0)
+                  + bytes(168), 0),
+           tagged(8, bytes(496), 0)]
+    if simple:
+        del vds[3]
+    for start in (100, 120):  # the descriptors, and their copy
+        for i, x in enumerate(vds):
+            img[start + i] = x
+    img[256] = tagged(2, struct.pack("<IIII", 16 * block, 100, 16 * block, 120) + bytes(480), 256)
+    out = bytearray((max([PART + size - 1, *img]) + 1) * block)
+    for i, n in enumerate([b"BEA01", b"NSR03" if rev >= 0x200 else b"NSR02", b"TEA01"]):
+        out[32768 + i * 2048 + 1:32768 + i * 2048 + 7] = n + b"\1"
+    for s, x in [*img.items(), *((PART + k, v) for k, v in part.items())]:
+        assert len(x) <= block, (kind, s, len(x))
+        out[s * block:s * block + len(x)] = x
+    return bytes(out), want
+
+
+def make_udf_fixtures(work: Path, src: Path) -> dict:
+    """UDF images by hand, one for each kind of partition, and one with a stub ISO 9660 tree as Windows install discs have.
+    7-Zip reads only plain partitions, and must agree on a simpler one of those."""
+    r = random.Random(29)
+    out = []
+    for name, kind, rev, block in [("plain", "plain", 0x102, 2048), ("plain512", "plain", 0x201, 512), ("virtual150", "virtual", 0x150, 2048),
+                                   ("virtual201", "virtual", 0x201, 2048), ("sparable", "sparable", 0x201, 2048), ("metadata", "metadata", 0x250, 2048)]:
+        files = {"split": r.randbytes(60 * block + 123), "holes": r.randbytes(2 * block + 7), "many": r.randbytes(23 * block + 45),
+                 "nested": (src / "dir/sub/nested.csv").read_bytes()}
+        img, want = hand_udf(kind, rev, block, files)
+        (work / f"udf-{name}.udf").write_bytes(img)
+        wanted = {}
+        for i, (n, data) in enumerate(want.items()):
+            (work / f"udf-{name}-{i}.bin").write_bytes(data)
+            wanted[n] = f"udf-{name}-{i}.bin"
+        out.append({"file": f"udf-{name}.udf", "files": wanted, "revision": f"{rev >> 8}.{rev & 255:02x}", "block": block})
+        tool = find_7z()
+        if tool and name == "plain":
+            (work / "udf-simple.udf").write_bytes(hand_udf(kind, rev, block, files, simple=True)[0])
+            for n in ("hello.txt", "split.bin", "caf\u00e9.txt", "\u65e5\u672c.txt", "sub/nested.csv"):
+                got = subprocess.run([tool, "e", "-so", str(work / "udf-simple.udf"), n], capture_output=True)
+                assert got.stdout == want[n], f"7-Zip reads {n} in udf-simple.udf differently: {got.stderr[-300:]}"
+    # Both: an ISO 9660 tree with just a README in front of the UDF one.
+    both = bytearray((work / "udf-plain.udf").read_bytes())
+    stub = hand_iso([("README.TXT", [b"This disc contains a UDF file system\n"], {})], root=30)
+    assert len(stub) <= 100 * 2048
+    for i, n in enumerate([b"BEA01", b"NSR02", b"TEA01"]):  # after the ISO 9660 descriptors
+        at = (18 + i) * 2048
+        both[at + 1:at + 7] = n + b"\1"
+    both[16 * 2048:18 * 2048] = stub[16 * 2048:18 * 2048]
+    both[30 * 2048:len(stub)] = stub[30 * 2048:]
+    (work / "udf-stub.iso").write_bytes(both)
+    return {"images": out}
 
 
 def make_iso_fixtures(work: Path, src: Path) -> list:

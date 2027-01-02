@@ -12,7 +12,7 @@ The page is a terminal-style prompt (`>`); files can be dropped anywhere on it. 
 list commands, then a command such as `unzip` or `zip`. Or just drop files: with no
 command running, the page lists the ones that can take them, and the one you click (or type) gets them.
 Once a command is running, files it takes go to it, and others go to the command for them:
-a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz / .tar.lzo / .tar.Z in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz / .cpio.lzo / .cpio.Z or an .rpm in `uncpio` (and the `Payload` of a macOS .pkg), a .7z in `un7z`, an .iso in `uniso`, a squashfs image (.sqfs, a .snap, an AppImage) in `unsquashfs`, a .xar or a macOS .pkg / .xip in `unxar`, a Windows .cab / .msu in `uncab`, a .lzh / .lha in `unlha`, a .rar / .cbr in `unrar` (a self-extracting .exe in the one for the archive in it), a .gz in
+a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz / .tar.lzo / .tar.Z in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz / .cpio.lzo / .cpio.Z or an .rpm in `uncpio` (and the `Payload` of a macOS .pkg), a .7z in `un7z`, an .iso (a CD, DVD or Blu-ray image) in `uniso`, a squashfs image (.sqfs, a .snap, an AppImage) in `unsquashfs`, a .xar or a macOS .pkg / .xip in `unxar`, a Windows .cab / .msu in `uncab`, a .lzh / .lha in `unlha`, a .rar / .cbr in `unrar` (a self-extracting .exe in the one for the archive in it), a .gz in
 `gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .lz in `unlzip`, a .lzo in `unlzop`, a .Z in `uncompress`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. Run `open` first and a dropped (or clicked) file goes to
 the command that reads it whatever is running, images to `convert` too, a layered Photoshop / OpenRaster file to `frames`; for a file with several pictures in it (frames, pages, layers) it offers the other of the two. `open <name>` does that for a file on the list. The numbered parts of a split file
 (`backup.7z.001`, `backup.7z.002`, …, a .zip or .tar cut up the same way too), of a RAR set (`a.part1.rar`, …) of a split zip (`a.z01`, …, `a.zip`), and the cabs of a set, whatever they're called, open as the one file they make: drop them all. `file`
@@ -67,7 +67,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, about, wasm, player, stills, sound, decode-audio)
-  lib/               shared processing libraries (fileinfo.js, sfx.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, 7zcrypt.js, bcj2.js, cr3.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, codepage.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, b44.js, dwa.js, half.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, boxes.js, video.js, mp4.js, mkv.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
+  lib/               shared processing libraries (fileinfo.js, sfx.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, 7zcrypt.js, bcj2.js, cr3.js, iso.js, udf.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, codepage.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, b44.js, dwa.js, half.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, boxes.js, video.js, mp4.js, mkv.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (lame: MP3 writing)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -315,12 +315,14 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 - `unzip`, `un7z`, `unrar`, `unlha` and `uncab` open the archive in a self-extracting Windows, DOS or Linux program. The program isn't run.
 - Installers with a format of their own (NSIS, Inno Setup, InstallShield) aren't read, and neither are shell scripts with an archive at the end.
 
-## Limits of lib/iso.js
+## Limits of lib/iso.js and lib/udf.js
 
 - Reads ISO 9660 with Rock Ridge or Joliet names, files over 4 GB (several
-  extents) and zisofs. UDF isn't read: a DVD image that's UDF only shows
-  just its ISO 9660 stub (the status line says UDF is there). The boot
-  image of a bootable CD isn't listed.
+  extents) and zisofs. The boot image of a bootable CD isn't listed.
+- Reads UDF 1.02 to 2.60 (Windows install ISOs, DVDs, Blu-rays, CD-RWs), but not
+  chained entries (strategy 4096, write-once optical discs) or named streams.
+  Of an image with both, the UDF files are shown, unless the others have Rock Ridge.
+- Films on DVD and Blu-ray are usually encrypted, and are saved as they are.
 
 ## Limits of lib/ar.js
 

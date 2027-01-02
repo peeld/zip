@@ -9,7 +9,7 @@ and a .deb's `data.tar.zst`), `bunzip2` (.bz2; also .tar.bz2 / .cpio.bz2),
 `zlib` / `unzlib` (.zz, git objects), `lz4` / `unlz4` (.lz4 frames and the kernel's legacy format; also .tar.lz4 /
 .cpio.lz4 and an lz4 initramfs), `unlzip` (.lz; also .tar.lz / .cpio.lz), `uncompress` (.Z), `unlzop` (.lzo, and an lzo initramfs), `un7z` (.7z: LZMA, LZMA2, Deflate, Deflate64, BZip2, Copy, zstd, with BCJ x86 /
 Delta). unzip also reads Deflate64 / bzip2 / LZMA / zstd / xz entries and encrypted
-zips (ZipCrypto, WinZip AES), and uncpio reads a whole initramfs and .rpm packages. Tier 1 is done. `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs) is done, and `unsquashfs` (squashfs 4, every compressor, AppImages), and `unxar` (.xar, macOS .pkg and .xip) and `uncab` (.cab: MSZIP, LZX) and `unlha` (.lzh: lh0, lh1, lh4 to lh7)
+zips (ZipCrypto, WinZip AES), and uncpio reads a whole initramfs and .rpm packages. Tier 1 is done. `uniso` (.iso: ISO 9660, Joliet, Rock Ridge, zisofs, UDF) is done, and `unsquashfs` (squashfs 4, every compressor, AppImages), and `unxar` (.xar, macOS .pkg and .xip) and `uncab` (.cab: MSZIP, LZX) and `unlha` (.lzh: lh0, lh1, lh4 to lh7)
 and `unrar` (.rar 4 and 5, compressed too). Tier 2 is done. How the built ones behave, and the decisions they settled:
 [../ref/formats.md](../ref/formats.md).
 
@@ -35,9 +35,7 @@ and add their content type to the registry `sniff` list (see
 
 ## Follow-ups on built ops
 
-- [ ] uniso: UDF (DVD / Blu-ray images, Windows install ISOs are UDF with a
-  stub ISO 9660 tree). A UDF reader is medium-large (partitions, file
-  entries, allocation descriptors, metadata partition in 2.50+).
+- [x] uniso: UDF, for DVD and Blu-ray images and Windows install ISOs ([../done/2027-01-01-uniso-udf.md](../done/2027-01-01-uniso-udf.md)).
 - [ ] uniso: list the El Torito boot image as `[BOOT]/…` like 7-Zip.
 - [ ] uniso: multi-session images (a later session's descriptors replace
   the first's); HFS on Mac hybrids.

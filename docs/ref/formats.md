@@ -1572,8 +1572,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   `mkzftree` tree): the size is the real one, and reading inflates each
   block (zlib, native `DecompressionStream('deflate')`); an empty block is
   zeros.
-- Not read: UDF (a UDF-only image shows its ISO 9660 stub, usually a
-  README; the status line says UDF is there), the El Torito boot image
+- UDF is read by `lib/udf.js` (next section). Not read: the El Torito boot image
   (7-Zip shows it as `[BOOT]`), HFS on Mac hybrids, path tables (the
   directory tree has the same data), multi-session images (the first
   session's descriptors are read).
@@ -1586,6 +1585,23 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   extents, an extended attribute record, an interleaved file, a folder
   loop); cut-off images. CI installs genisoimage and zisofs-tools.
 
+## UDF (`lib/udf.js`)
+- Our own reader (ECMA-167, OSTA UDF 1.02 to 2.60). `readDisc` in `lib/iso.js` picks between the two when an image has
+  both: UDF, unless the ISO 9660 part has Rock Ridge and holds as much data. Counting files doesn't work: genisoimage's UDF has links as empty files.
+- **Finding it:** `NSR02` / `NSR03` from byte 32768 (after any `CD001` descriptors), then an anchor at block 256, or near the end, for blocks of
+  2048, 512, 4096 and 1024 bytes. The anchor has two copies of the volume descriptors; the second is read when the first is damaged. Of descriptors
+  written again, the highest number counts. Every descriptor's checksum and CRC are checked.
+- **Partitions** each have a function that turns a block number into places in the image. *Virtual*: a table in the file whose entry is the
+  last block of the disc (1.50 has a signature after the table, 2.00 a header before it). *Sparable*: a table of packets that were moved.
+  *Metadata*: folders and entries are in a file, with a mirror that's used when the first is damaged.
+- **Files:** extents (short, long, or the data inside the entry), continued in another block when there are many. Extents never written are
+  zeros, whatever is in the image there. Files of 2 GB and more are several extents, joined with `Blob.slice`, so nothing is copied.
+- **Names** are Latin-1 or UTF-16. Deleted ones are skipped, and so is `Non-Allocatable Space`, a CD-RW's list of bad spots. Times have a zone.
+- Listing reads an entry per file, through 64 KB windows, as entries are usually next to each other.
+- Not read: strategy 4096 (chained entries; refused), named streams, extended attributes.
+- 7-Zip 21.07 reads only plain partitions and version 1.02 style entries, and refuses an image with links. `mkudffs` (udftools) makes empty images of each kind.
+- Tests: `hand_udf` in `run_tests.py`.
+
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
 webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), cr3 (`ftypcrx `, before mp4), icns, dds, exr, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, lzh (an LHA method such as `-lh5-` at byte 2, and a header level up to 3), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
@@ -1593,8 +1609,8 @@ ogg, flac, wav, aiff, au, heic and heif (by brand), mov (`ftypqt  `), m4a (`ftyp
 extension. `sniffFile(file)` is the routing type: sniffType's ext,
 `tar.gz` / `cpio.gz` (or `.xz`, `.zst`, `.bz2`, `.lz4`, `.lz`, `.lzo`, `.Z`, `.pbzx`) for a gzip (or xz, zstd, bzip2, lz4, lzip, lzop, compress, pbzx) whose first decompressed
 bytes are a tar / cpio header, `lzma` for a legacy .lzma header (see xz above), `uu`
-for text starting with a uuencode `begin` line, `iso` for an ISO 9660
-image (`CD001` at byte 32769), `zlib` for zlib data that inflates, `svg` /
+for text starting with a uuencode `begin` line, `iso` for an ISO 9660 or UDF
+image (`CD001` or `BEA01` at byte 32769), `zlib` for zlib data that inflates, `svg` /
 `svgz`, `psd` (sniffType: `8BPS`), `ora` / `kra` for a zip that's an OpenRaster / Krita image (its
 `mimetype` entry), or `hex` for an xxd / hexdump -C dump. Used by
 unbase64 for naming and by the shell for routing.

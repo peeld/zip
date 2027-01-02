@@ -36,7 +36,8 @@ import { unpbzx } from '../public/lib/pbzx.js';
 import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/lib/lzip.js';
 import { compression } from '../public/lib/decompress.js';
 import { read7z, open7zEntry, sevenZipWalk, folderStream, is7z } from '../public/lib/7z.js';
-import { readIso, openIsoEntry, isIso } from '../public/lib/iso.js';
+import { readIso, openIsoEntry, isIso, readDisc } from '../public/lib/iso.js';
+import { readUdf, openUdfEntry } from '../public/lib/udf.js';
 import { readSquashfs, squashfsFile, appImageOffset, isSquashfs, unpackBlock } from '../public/lib/squashfs.js';
 import { lzo1xDecode } from '../public/lib/lzo.js';
 import { NAME_PAGES, passwordBytes } from '../public/lib/codepage.js';
@@ -1796,6 +1797,75 @@ async function run() {
     const types = [];
     for (const f of manifest.isos.map((x) => x.file)) types.push(await sniffFile(await fx2(f)));
     check(types.every((t) => t === 'iso') && await isIso(full) && !(await isIso(await fx2('src/random.bin'))), `sniffFile: iso (${types.join()})`);
+
+    // UDF (lib/udf.js): by hand, one for each kind of partition.
+    for (const x of manifest.udfs.images) {
+      const blob = await fx2(x.file);
+      let a;
+      try { a = await readUdf(blob); } catch (e) { check(false, `readUdf: ${x.file}: ${e.message}`); continue; }
+      const byName = new Map(a.entries.map((e) => [e.name, e]));
+      let good = 0;
+      for (const [n, f] of Object.entries(x.files)) {
+        const e = byName.get(n);
+        const want = await bytes(await fx2(f));
+        if (e?.size === want.length && same(await read(openUdfEntry(blob, e)), want)) good++;
+        else check(false, `readUdf: ${x.file}: ${n} ${e ? 'differs' : 'is missing'}`);
+      }
+      check(good === Object.keys(x.files).length && a.volume === 'HAND UDF' && a.revision === x.revision, `readUdf: ${x.file}: ${good} files read back, volume "${a.volume}", UDF ${a.revision}`);
+      const hello = byName.get('hello.txt');
+      check(hello?.mtime?.toISOString() === '2024-05-06T12:08:09.000Z' && hello.mode === 0o444 && byName.get('split.bin')?.mode === 0o777
+        && byName.get('link')?.link === '../sub/nested.csv' && byName.get('pipe')?.special === 'fifo' && !byName.has('gone.txt')
+        && byName.get('sub/back')?.dir && a.entries.length === 12,
+        `readUdf: ${x.file}: time, modes, a link, a FIFO, no deleted file, a loop walked once (${a.entries.length}: ${hello?.mtime?.toISOString()} ${hello?.mode} ${byName.get('link')?.link})`);
+    }
+    const udf = await fx2('udf-plain.udf');
+    const patched = async (o, ...v) => { const b = await bytes(udf); b.set(v, o); return new Blob([b]); };
+    const reserve = await readUdf(await patched(100 * 2048 + 30, 1, 2, 3));
+    check(reserve.entries.length === 12 && reserve.volume === 'HAND UDF', 'readUdf: damaged volume descriptors, read from their copy');
+    const plain = await readUdf(udf);
+    const split = plain.entries.find((e) => e.name === 'split.bin');
+    const errs = [
+      await err(async () => readUdf(await fx2('src/random.bin'))), await err(async () => readUdf(udf.slice(0, 200 * 2048))),
+      await err(async () => readUdf(await patched((300 + 41) * 2048 + 60, 9))), await err(async () => readUdf((await fx2('udf-virtual201.udf')).slice(0, -2048))),
+      await err(async () => read(openUdfEntry(udf.slice(0, split.runs.at(-1)[0] + 5), split))),
+      await err(async () => read(openUdfEntry(udf, plain.entries.find((e) => e.name === 'pipe')))),
+    ];
+    check(JSON.stringify(errs) === JSON.stringify(['not a UDF image', 'the image is cut off', 'the UDF part is damaged: a file entry fails its checksum',
+      'no allocation table at the end of the image: the disc wasn\'t finished, or the image is cut off', 'the image is cut off: split.bin runs past its end', 'pipe has no data to read']),
+      `readUdf: errors (${errs.join(' | ')})`);
+
+    // Which of the two is read, of an image with both (readDisc).
+    const stub = await fx2('udf-stub.iso');
+    const both = await readDisc(stub);
+    const isoOnly = await readIso(stub);
+    check(both.names === 'udf' && both.discs.join() === 'iso,udf' && both.entries.length === 12 && isoOnly.entries.map((e) => e.name).join() === 'README.TXT',
+      `readDisc: the UDF files, not the ISO 9660 part's README (${both.names}, ${both.entries.length})`);
+    const spoilt = await bytes(stub);
+    spoilt.fill(0xee, 100 * 2048, 125 * 2048);
+    const fallback = await readDisc(new Blob([spoilt]));
+    check(fallback.names === 'iso9660' && fallback.entries.length === 1 && /^the UDF part is damaged/.test(fallback.udfError), `readDisc: damaged UDF, so the ISO 9660 part (${fallback.udfError})`);
+    const neither = await err(async () => readDisc(await fx2('src/random.bin')));
+    const kinds = [await sniffFile(udf), await sniffFile(stub), await sniffFile(await fx2('udf-plain512.udf'))];
+    check(neither === 'not an ISO 9660 or UDF image' && kinds.join() === 'iso,iso,iso', `readDisc: neither; sniffFile: UDF (${neither} | ${kinds})`);
+    const said = [(await describeFile(udf)).text, (await describeFile(stub)).text];
+    check(said[0] === 'UDF 1.02 disc image, volume "HAND UDF"' && said[1] === 'ISO 9660 CD / DVD image, volume "HAND"; also a UDF 1.02 disc image, volume "HAND UDF"', `describeFile: UDF (${said.join(' | ')})`);
+    if (manifest.isos.some((x) => x.file === 'boot-udf.iso')) {
+      // genisoimage's own UDF tree, next to its ISO 9660 one.
+      const g = await fx2('boot-udf.iso');
+      const u = await readUdf(g);
+      let n = 0;
+      for (const s of manifest.sources) {
+        const e = u.entries.find((q) => q.name === s);
+        if (e && same(await read(openUdfEntry(g, e)), await bytes(await fx2(`src/${s}`)))) n++;
+      }
+      check(n === manifest.sources.length && (await readDisc(g)).names === 'rockridge', `readUdf: genisoimage's UDF: ${n}/${manifest.sources.length} files; readDisc keeps to Rock Ridge`);
+      // A file the ISO 9660 part has less of (over 4 GB, in real ones): then it's the UDF one.
+      const b = await bytes(g);
+      const id = new TextEncoder().encode('RANDOM.BIN;1');
+      for (let i = 33; i < 1 << 20; i++) if (id.every((c, k) => b[i + k] === c)) b.fill(0, i - 23, i - 15); // its size, in the record before the name
+      const more = await readDisc(new Blob([b]));
+      check(more.names === 'udf' && more.entries.find((e) => e.name === 'random.bin').size > 0, `readDisc: the UDF part when it holds more than Rock Ridge's (${more.names})`);
+    }
   }
 
   // 6c. base64 / unbase64, checked byte for byte against Python's output.
@@ -4093,8 +4163,13 @@ async function run() {
         const text = root.textContent;
         check(root.querySelectorAll('tbody tr').length >= 2 && (name === 'hand.iso'
           ? text.includes('volume "HAND"') && text.includes('interleaved (not read)')
-          : text.includes('Rock Ridge names') && text.includes('bootable') && text.includes('also has UDF')),
+          : text.includes('Rock Ridge names') && text.includes('bootable') && !text.includes('UDF')),
           `uniso op: lists an ISO and says what it is (${text.slice(0, 200)})`);
+        const until = async (fn) => { for (let i = 0; i < 50 && !fn(); i++) await sleep(100); return fn(); };
+        await api.addFiles([{ path: 'windows.iso', file: new File([await fx2('udf-stub.iso')], 'windows.iso') }]);
+        check(await until(() => root.textContent.includes('volume "HAND UDF", UDF 1.02')) && root.querySelectorAll('tbody tr').length === 10
+          && root.textContent.includes('link -> ../sub/nested.csv') && !root.textContent.includes('README.TXT'),
+          `uniso op: lists the UDF files of an image with a stub ISO 9660 part (${root.textContent.slice(0, 200)})`);
       }
       if (op.id === 'un7z') {
         const file = new File([await fx2('hand.7z')], 'hand.7z');

@@ -17,9 +17,8 @@
 //   ISO 9660    upper-case 8.3-ish names with a ";1" version, which is dropped.
 //
 // Random access through Blob.slice, so listing only reads the directories.
-// Not read: UDF (DVD / Blu-ray images that have it are often "UDF bridge"
-// images with an ISO 9660 tree too; a UDF-only one has a stub README in its
-// ISO 9660 tree), interleaved files (listed, not read), path tables (the
+// UDF is in udf.js. Many images have both: readDisc picks one.
+// Not read: interleaved files (listed, not read), path tables (the
 // directory tree has the same data), and HFS on Mac hybrids.
 
 const SECTOR = 2048;
@@ -37,6 +36,29 @@ const utf16be = new TextDecoder('utf-16be');
 function utf8OrLatin1(b) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(b); }
   catch { return latin1(b); }
+}
+
+/**
+ * Read a disc image, ISO 9660 or UDF: as readIso, with `open(entry)` and `discs`
+ * (['iso'], ['udf'] or both). Of an image with both, the UDF one is read: on Windows install
+ * discs and many DVDs the other holds just a README, and it can't hold a big file. But with Rock Ridge
+ * the ISO 9660 one has links and modes too, so it's read unless the UDF one holds more data.
+ * `udfError` says why UDF that's there wasn't read.
+ */
+export async function readDisc(blob) {
+  const { hasUdf, readUdf, openUdfEntry } = await import('./udf.js');
+  const [isIt, udf] = [await isIso(blob), await hasUdf(blob)];
+  if (!isIt && !udf) throw new Error(blob.size === 0 ? 'empty file' : 'not an ISO 9660 or UDF image');
+  const discs = [isIt && 'iso', udf && 'udf'].filter(Boolean);
+  let a = null, b = null, isoError = null, udfError = null;
+  if (isIt) try { a = await readIso(blob); } catch (e) { isoError = e; }
+  if (udf) try { b = await readUdf(blob); } catch (e) { udfError = e; }
+  if (!a && !b) throw udfError || isoError;
+  // Bytes, not names or a count: genisoimage's UDF has links as empty files, and long names cut short.
+  const held = (r) => r.entries.reduce((n, e) => n + e.size, 0);
+  if (a?.names === 'rockridge' && b && held(a) >= held(b)) b = null;
+  if (b) return { ...b, discs, boot: !!a?.boot, open: (entry) => openUdfEntry(blob, entry) };
+  return { ...a, discs, udfError: udfError?.message, open: (entry) => openIsoEntry(blob, entry) };
 }
 
 /** Does this blob look like an ISO 9660 image? (Reads 5 bytes at 32769.) */
