@@ -18,7 +18,7 @@ formats: [../todo/new-ops.md](../todo/new-ops.md).
   have to fit in memory and ops can chain them (`tar` with gzip is
   `gzip(createTar(items))`).
 - **Ops share UIs by shape**: archive readers use `core/archive.js`
-  `archiveOp` (list / view / save / extract all), packers use `core/pack.js`
+  `archiveOp` (list / view / save / extract all / all as a zip), packers use `core/pack.js`
   `packOp` (name + an optional checkbox; the files are the list on the left), one-file-in,
   one-file-out ops use `core/transform.js` `transformOp(...)`. Both collect
   their output into a Blob and list it under "made" (`core/products.js`) with
@@ -155,6 +155,8 @@ In this order:
 - `TextDecoder` has no CP437, CP850 or CP852, so the tables are ours. The module is loaded only when a name or a password needs it.
 - Tests: zips by hand in each page (Python's zipfile reads the CP437 one the same way), UTF-8 without the flag,
   and 0x7075 fields: a good one, one with a wrong CRC, and one cut off.
+- **Writing from another archive** (`core/archive.js` `makeZip`): `createZip` takes an async iterable too, so only one file is held unpacked
+  at a time. An item can have `lastModified` and `mode`, and a name ending in `/` is a folder. Every file is made readable and writable by its owner.
 
 ### Encryption (`lib/zipcrypt.js`)
 Both kinds people meet are read: traditional PKWARE ("ZipCrypto": `zip

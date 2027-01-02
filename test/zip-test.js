@@ -46,6 +46,7 @@ import { lzo1xDecode } from '../public/lib/lzo.js';
 import { NAME_PAGES, passwordBytes } from '../public/lib/codepage.js';
 import { bunzip2, bunzip2Name, isBzip2 } from '../public/lib/bzip2.js';
 import { inflate, salvage } from '../public/lib/inflate.js';
+import { zipNameFor } from '../public/core/archive.js';
 import { readStart, countBytes, streamToBlob } from '../public/core/streams.js';
 import { streamReader, toStream } from '../public/lib/source.js';
 import { offload, offloadStats, setOffloadThreshold } from '../public/lib/offload.js';
@@ -3913,6 +3914,19 @@ async function run() {
     await sleep(300);
     return { row: prow.textContent, text: root.querySelector('.viewer pre')?.textContent || '' };
   }
+  /** Open a file in an archive op and click "All as a zip": the product, its entries and the status line. */
+  async function allAsZip(root, api, name, fixture, password) {
+    const until = async (fn) => { for (let i = 0; i < 100 && !fn(); i++) await sleep(50); };
+    const go = btnIn(root, 'All as a zip');
+    api.products.clear();
+    await api.addFiles([{ path: name, file: new File([await fx2(fixture)], name) }]);
+    await until(() => !go.disabled);
+    if (password != null) root.querySelector('input[type=password]').value = password;
+    go.click();
+    await until(() => !go.disabled);
+    const made = api.products.items[0];
+    return { name: made?.name, blob: made?.blob, entries: made ? await readZip(made.blob) : [], status: root.querySelector('[role=status]')?.textContent ?? '' };
+  }
   const ids = new Set();
   for (const op of OPS) {
     check(/^[a-z0-9-]+$/.test(op.id) && !ids.has(op.id) && op.title && op.description && GROUPS[op.group],
@@ -4282,6 +4296,15 @@ async function run() {
         field.value = '';
         await api.addFiles([{ path: 'solid.rar', file: new File([await fx2('rar-solid5.rar')], 'solid.rar') }]);
         check(await until(() => root.querySelectorAll('tbody tr').length === 7) && pwRow.hidden, 'unrar op: the password field goes away');
+        const all = await allAsZip(root, api, 'solid.rar', 'rar-solid5.rar');
+        const file = new File([await fx2('rar-solid5.rar')], 'solid.rar'), rar = await readRar(file);
+        let ok = 0;
+        const files = rar.entries.filter((e) => !e.dir);
+        for (const e of files) {
+          const x = all.entries.find((f) => f.name === e.name);
+          if (x && same(await bytes(await entryBlob(all.blob, x)), await bytes(await streamToBlob(await openRarEntry(file, rar, e))))) ok++;
+        }
+        check(all.name === 'solid.zip' && ok === files.length && ok > 0, `unrar op: a solid archive as a zip, ${ok}/${files.length} files match (${all.status})`);
       }
       if (op.id === 'unpdf' && manifest.unpdf.files) {
         const drop = async (n) => api.addFiles([{ path: n, file: new File([await fx2(`unpdf/${n}`)], n) }]);
@@ -4499,6 +4522,15 @@ async function run() {
         check(root.querySelector('.viewer pre')?.textContent.startsWith('hello world'), 'unzip op: Enter in the password field retries the view');
         await api.addFiles([{ path: 'python.zip', file: new File([await fx2('python.zip')], 'python.zip') }]);
         check(pwRow().hidden, 'unzip op: the password field goes away for a plain zip');
+        for (const [password, want] of [['', 'Some files are encrypted: type the password first'], ['nope', 'wrong password']]) {
+          const no = await allAsZip(root, api, 'sealed.zip', 'hand-zc.zip', password);
+          check(!no.name && no.status.includes(want), `unzip op: no zip of an encrypted one with the password '${password}' (${no.status})`);
+        }
+        const open = await allAsZip(root, api, 'sealed.zip', 'hand-zc.zip', 'secret');
+        check(open.name === 'sealed-files.zip' && open.entries.length && !open.entries.some((e) => e.encrypted) && open.status.includes("It isn't encrypted"),
+          `unzip op: an encrypted zip as a plain one (${open.status})`);
+        field.value = '';
+        await api.addFiles([{ path: 'python.zip', file: new File([await fx2('python.zip')], 'python.zip') }]);
         check(btnIn(root, 'Grid').closest('.actions').hidden === false && btnIn(root, 'List').getAttribute('aria-pressed') === 'true'
           && root.querySelector('.grid').hidden, 'contact sheet: a zip with one image of 7 opens as a list, Grid offered');
         if (manifest.images) {
@@ -4938,6 +4970,9 @@ async function run() {
         for (let i = 0; i < 50 && !(root.querySelector('.viewer img')?.naturalWidth > 0); i++) await sleep(100);
         check(root.querySelector('.viewer strong')?.textContent === 'frame-04.png' && root.querySelector('.viewer img')?.naturalWidth === 64
           && /PNG, 64 × 48/.test(root.querySelector('.viewer')?.textContent), 'frames op: a frame opens in the viewer');
+        const all = await allAsZip(root, api, 'frames.gif', 'img/frames.gif');
+        check(all.name === 'frames.zip' && all.entries.map((e) => e.name).join() === r1.map((r) => r[0]).join() && all.entries.every((e) => e.size > 0),
+          `frames op: the frames as a zip (${all.status})`);
         await api.setOptions({ raw: true });
         const r2 = rows();
         check(api.getOptions().raw === true && r2.length === 5 && status().includes('As stored, not combined') && r2[1][1] === r1[1][1],
@@ -5001,6 +5036,13 @@ async function run() {
         check(root.querySelector('.viewer pre')?.textContent.startsWith('hello world'), 'untar op: view one file of a .tar.gz');
         await api.addFiles([{ path: 'x.tar', file: new File(['nope'.repeat(200)], 'x.tar') }]);
         check(root.textContent.includes('not a tar file') && root.querySelector('button.primary').disabled, 'untar op: rejects non-tar');
+        check(btnIn(root, 'All as a zip').disabled, 'untar op: nothing to make a zip of');
+        const names = ['a.tar.gz', 'a.tar', 'a.cpio.xz', 'a.part01.rar', 'a.7z.001', 'a.zip', 'a', '.rar', 'linux-5.10.tar.xz', 'v1.2'].map(zipNameFor).join();
+        check(names === 'a.zip,a.zip,a.zip,a.zip,a.zip,a-files.zip,a.zip,.rar.zip,linux-5.10.zip,v1.2.zip', `zipNameFor (${names})`);
+        const all = await allAsZip(root, api, 'bundle.tar.gz', 'bundle.tar.gz'); // verify_bundle looks at what's in it
+        check(all.name === 'bundle.zip' && all.entries.length === 4 && /^Made bundle\.zip: 3 files, \d+ B\. 2 links or other entries left out$/.test(all.status),
+          `untar op: All as a zip (${all.status})`);
+        if (all.blob) await post('/upload/bundle.zip', all.blob);
         if (manifest.images) {
           // A .tar.gz can only be read from the start: the contact sheet makes every thumbnail in one pass.
           document.body.append(root);

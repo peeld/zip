@@ -182,9 +182,9 @@ Rules:
    a promise of it): they're made one after another. See `ops/audio/op.js`.
 
    **Opening an archive?** `core/archive.js` `archiveOp({ noun, open })` is
-   the whole unzip/untar UI (list, view, save one, extract all). `open(file)`
+   the whole unzip/untar UI (list, view, save one, extract all, all as a zip). `open(file)`
    returns a reader: `{ entries, open(entry) → stream, peek?, each?, note? }`
-   (see the comment at the top of the file, and `ops/untar/op.js`). An entry
+   (see the comment at the top of the file, and `ops/untar/op.js`). An entry's `mtime` and `mode`, if it has them, go into that zip. An entry
    with `link` or `special` set (`'fifo'`, `'char device'`) is listed but not
    saved or extracted. A reader with `encrypted` (a count) gets a password
    field, and `open` / `peek` get `{ password }` (`ops/unzip/op.js`).

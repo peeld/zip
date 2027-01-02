@@ -137,7 +137,7 @@ body:has(.welcome:not([hidden])) .drop { visibility: hidden; }
 .file button.name:hover .base, .file button.name:focus-visible .base { color: var(--bg); }
 .file.picked button.name:not(:hover):not(:focus-visible) { background: var(--rule); }
 /* The made list on the right is a sub-section: a rule across the column above it. */
-.products { margin: 1rem calc(-1 * var(--pad)) 0; padding: .5rem var(--pad) 0; border-top: var(--line); }
+.products { margin: 1rem calc(-1 * var(--pad)); padding: .5rem var(--pad) 0; border-top: var(--line); }
 /* The left viewer is a cell between the drop zone and the prompt. */
 #file-view .viewer { margin: 0; padding: 0 var(--pad) .5rem; border: 0; border-bottom: var(--line); }
 .products a.base { color: var(--hi); text-decoration: underline dotted; text-underline-offset: 3px; }

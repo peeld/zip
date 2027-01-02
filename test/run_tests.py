@@ -564,6 +564,17 @@ LONG = "deep/" + "d" * 120 + "/" + "f" * 110 + ".txt"
 TAR_MTIME = 1715000000
 
 
+BUNDLE = [
+    ("empty", tarfile.DIRTYPE, 0o750, b""),
+    ("bin/run.sh", tarfile.REGTYPE, 0o755, b"#!/bin/sh\n" * 50),
+    ("twice.txt", tarfile.REGTYPE, 0o644, b"the first one\n"),
+    ("../up.txt", tarfile.REGTYPE, 0o000, b"up\n"),
+    ("link", tarfile.SYMTYPE, 0o777, b""),
+    ("pipe", tarfile.FIFOTYPE, 0o644, b""),
+    ("twice.txt", tarfile.REGTYPE, 0o640, b"the last one\n"),
+]
+
+
 def make_tar_fixtures(work: Path, src: Path) -> list:
     """Tars in each format Python writes (+ GNU tar if present), with a dir, a symlink and a long name."""
     def add_all(t: tarfile.TarFile, long=True):
@@ -595,6 +606,15 @@ def make_tar_fixtures(work: Path, src: Path) -> list:
     if shutil.which("tar"):
         subprocess.run(["tar", "-czf", str(work / "gnutar.tgz"), "."], cwd=src, check=True)
         tars.append({"file": "gnutar.tgz", "count": len(names), "check": names, "prefix": "./"})
+
+    # For "All as a zip": what it must keep (an empty folder, dates, permissions), tidy (a path that goes up) or leave out
+    # (a link, a FIFO, the first of two files with one name).
+    with tarfile.open(work / "bundle.tar.gz", "w:gz") as t:
+        for name, kind, mode, data in BUNDLE:
+            i = tarfile.TarInfo(name)
+            i.type, i.mode, i.mtime, i.size = kind, mode, TAR_MTIME, len(data)
+            i.linkname = "run.sh" if kind == tarfile.SYMTYPE else ""
+            t.addfile(i, io.BytesIO(data))
 
     # Flip a byte in the second header: its checksum no longer matches.
     raw = bytearray((work / "ustar.tar").read_bytes())
@@ -641,6 +661,27 @@ def verify_tar(work: Path, results: list):
             r = subprocess.run([seven, "l", "-slt", str(p)], capture_output=True, text=True)
             paths = [l[7:] for l in r.stdout.splitlines() if l.startswith("Path = ")][1:]  # the first is the archive
             check(r.returncode == 0 and sorted(paths) == sorted([*want, *want_dirs]), f"7-Zip lists every name ({len(paths)})")
+
+
+def verify_bundle(work: Path, results: list):
+    """The zip that untar's "All as a zip" made of bundle.tar.gz, by Python's zipfile and `unzip`."""
+    def check(ok, msg):
+        results.append(f"{'PASS' if ok else 'FAIL'} bundle.zip: {msg}")
+    p = work / "bundle.zip"
+    if not p.exists():
+        return check(False, "was not uploaded")
+    want = {"empty/": (0o40750, b""), "bin/run.sh": (0o100755, BUNDLE[1][3]), "up.txt": (0o100644, b"up\n"), "twice.txt": (0o100640, b"the last one\n")}
+    with zipfile.ZipFile(p) as z:
+        check(z.testzip() is None and sorted(z.namelist()) == sorted(want), f"names {z.namelist()}")
+        modes = {i.filename: i.external_attr >> 16 for i in z.infolist()}
+        check(modes == {n: m for n, (m, _) in want.items()}, f"modes { {n: oct(m) for n, m in modes.items()} }")
+        check(all(z.read(n) == data for n, (_, data) in want.items() if n in modes), "contents")
+        date = datetime.fromtimestamp(TAR_MTIME).timetuple()[:6]
+        check(all(i.date_time == date for i in z.infolist()), f"dates {sorted({i.date_time for i in z.infolist()})}")
+        check(z.getinfo("empty/").is_dir() and z.getinfo("empty/").external_attr & 0x10, "the folder is marked as one")
+    out = work / "bundle.out"
+    r = subprocess.run(["unzip", "-q", str(p), "-d", str(out)], capture_output=True, text=True)
+    check(r.returncode == 0 and (out / "empty").is_dir() and os.access(out / "bin/run.sh", os.X_OK), f"unzip makes the folder, and a script that runs {r.stderr.strip()}")
 
 
 def ar_member(field: str, data: bytes, mtime=TAR_MTIME) -> bytes:
@@ -6879,7 +6920,7 @@ def main():
 
     # What the browser wrote, checked here: the area that uploads it, and its checks.
     for area, *verifies in (
-        ("gzip", verify_gzip), ("tar", verify_tar), ("ar", verify_ar), ("cpio", verify_cpio), ("hash", verify_sums),
+        ("gzip", verify_gzip), ("tar", verify_tar, verify_bundle), ("ar", verify_ar), ("cpio", verify_cpio), ("hash", verify_sums),
         ("textenc", verify_textenc), ("brotli", verify_brotli), ("zlib", verify_zlib), ("lz4", verify_lz4),
         ("images", verify_images, verify_frames, verify_animated, verify_sheets, verify_crops, verify_pdfs, verify_pages,
          verify_layers, verify_convert_layers),

@@ -22,7 +22,8 @@ export function products() {
   const list = el('div', { className: 'files products', hidden: true },
     el('div', { className: 'file muted' }, count, el('span', { className: 'actions' }, clearBtn)),
     rows, said);
-  const view = viewer();
+  const view = viewer(); // on the page from the first [view]: an archive's panel has a viewer of its own
+  const box = el('div', {}, list);
   let viewing = null;
 
   function say(text = '', error = false) {
@@ -47,6 +48,7 @@ export function products() {
 
   async function show(p) {
     viewing = p;
+    box.append(view.el);
     try {
       const bytes = new Uint8Array(await p.blob.slice(0, VIEW_BYTES).arrayBuffer());
       if (viewing === p) await view.show(p.name, bytes, p.blob.size, { blob: p.blob });
@@ -90,7 +92,7 @@ export function products() {
   }
 
   return {
-    el: el('div', {}, list, view.el),
+    el: box,
     get items() { return items; },
     add(name, blob, { mime } = {}) {
       if (mime && blob.type !== mime) blob = new Blob([blob], { type: mime });

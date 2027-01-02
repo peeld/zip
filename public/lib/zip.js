@@ -154,10 +154,20 @@ async function seal(crypt, secret, data, size, tick) {
   return new Blob([head, await collect(offload('zipseal', data, { key, macKey }).pipeThrough(count))]);
 }
 
+/** An entry's Unix mode: its own permissions, but always readable and writable by its owner, or the usual ones. */
+function unixMode(mode, dir) {
+  const own = typeof mode === 'number' ? mode & 0o777 : 0;
+  if (dir) return 0o040000 | (own ? own | 0o700 : 0o755);
+  return 0o100000 | (own ? own | 0o600 : 0o644);
+}
+
 /**
  * Build a zip archive.
- * @param {{name: string, file: Blob}[]} items  name = path inside the zip ("dir/a.txt")
+ * @param {{name: string, file: Blob, lastModified?: number, mode?: number}[]} items  an array, or an async iterable that makes
+ *   them one at a time (each is let go once it's compressed). name = path inside the zip ("dir/a.txt"); one that ends in "/" is
+ *   a folder, with an empty file. lastModified (default: the file's) and mode (Unix permissions) are optional.
  * @param {{compress?: boolean, password?: string, onProgress?: (done: number, total: number) => void}} opts
+ *   onProgress: `total` is 0 for an async iterable, as it isn't known.
  *   password: encrypt the files with AES-256 (WinZip's AE-2). Names, sizes and dates stay readable.
  * @returns {Promise<Blob>}
  */
@@ -169,7 +179,7 @@ export async function createZip(items, { compress = true, password, onProgress }
     throw new Error(`the password is too long: ${secret.length} bytes, and zip programs take up to ${crypt.AES_PASSWORD_MAX}`);
   }
   // Each file is read once, and encrypted in a second pass.
-  const total = items.reduce((n, it) => n + it.file.size, 0) * (crypt ? 2 : 1);
+  const total = (Array.isArray(items) ? items.reduce((n, it) => n + it.file.size, 0) : 0) * (crypt ? 2 : 1);
   let done = 0;
   const tick = (n) => { done += n; if (onProgress) onProgress(done, total); };
 
@@ -177,10 +187,11 @@ export async function createZip(items, { compress = true, password, onProgress }
   const central = [];
   let offset = 0;
 
-  for (const { name, file } of items) {
+  for await (const { name, file, lastModified = file.lastModified, mode } of items) {
     const nameBytes = enc.encode(name);
-    const { time, date } = dosDateTime(file.lastModified);
+    const { time, date } = dosDateTime(lastModified);
     const st = { crc: MAX32, size: 0 };
+    const dir = name.endsWith('/');
     let method = compress && file.size > 0 && !isCompressedType(name) ? 8 : 0;
     let data = file;
 
@@ -220,7 +231,7 @@ export async function createZip(items, { compress = true, password, onProgress }
     lh.setUint16(28, localExtra.length, true);
     parts.push(lh, nameBytes, localExtra, data);
 
-    central.push({ nameBytes, method, time, date, crc, size, csize, offset, big, aes, flags });
+    central.push({ nameBytes, method, time, date, crc, size, csize, offset, big, aes, flags, dir, mode: unixMode(mode, dir) });
     offset += 30 + nameBytes.length + localExtra.length + csize;
   }
 
@@ -245,7 +256,7 @@ export async function createZip(items, { compress = true, password, onProgress }
     ch.setUint32(24, e.big ? MAX32 : e.size, true);
     ch.setUint16(28, e.nameBytes.length, true);
     ch.setUint16(30, extra.length, true);
-    ch.setUint32(38, (0o100644 << 16) >>> 0, true); // regular file, rw-r--r--
+    ch.setUint32(38, ((e.mode << 16) | (e.dir ? 0x10 : 0)) >>> 0, true); // the Unix mode, and DOS's folder bit
     ch.setUint32(42, bigOffset ? MAX32 : e.offset, true);
     parts.push(ch, e.nameBytes, extra);
     cdSize += 46 + e.nameBytes.length + extra.length;

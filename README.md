@@ -146,6 +146,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | Create / open zip | yes | yes | 16.4+ |
 | Choose where to save the zip | save dialog | download | download |
 | Extract all into a folder | folder picker | one download per file | one download per file |
+| All as a zip (any archive) | untested | yes | untested |
 | gzip / gunzip | yes | yes | 16.4+ |
 | tar / untar (.tar.gz) | yes | yes | 16.4+ |
 | ar / unar (.a, .deb) | yes | yes | yes |
@@ -332,6 +333,8 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 
 ## Limits of lib/sfx.js (self-extracting programs)
 
+- Every command that opens an archive has an "All as a zip" button: one download with the folders, dates and permissions in it. Links and devices are left out.
+  It holds the largest file and the whole zip in memory.
 - `unzip`, `un7z`, `unrar`, `unlha` and `uncab` open the archive in a self-extracting Windows, DOS or Linux program. The program isn't run.
 - Installers with a format of their own (NSIS, Inno Setup, InstallShield) aren't read, and neither are shell scripts with an archive at the end.
 
