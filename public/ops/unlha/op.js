@@ -6,6 +6,7 @@ import { fmtBytes } from '../../core/ui.js';
 
 export const mount = archiveOp({
   noun: 'LHA archive',
+  program: 'lzh', // self-extracting .exe files
   async open(file) {
     const a = await readLha(file);
     const files = a.entries.filter((e) => !e.dir && !e.link && !e.special);

@@ -5,6 +5,7 @@ import { read7z, open7zEntry, sevenZipWalk } from '../../lib/7z.js';
 
 export const mount = archiveOp({
   noun: '7z',
+  program: '7z', // self-extracting .exe files
   async open(file, { password } = {}) {
     const a = await read7z(file, { password });
     const files = a.entries.filter((e) => !e.dir && !e.link).length;

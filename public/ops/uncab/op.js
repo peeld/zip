@@ -7,6 +7,7 @@ import { fmtBytes } from '../../core/ui.js';
 
 export const mount = archiveOp({
   noun: 'cab',
+  program: 'cab', // self-extracting .exe files
   async open(file) {
     const c = await readCab(file);
     const files = c.entries.filter((e) => !e.special);

@@ -11,7 +11,7 @@
 // from elsewhere: a zip's central directory, an ISO's volume descriptor, an
 // rpm's headers, the start of a compressed stream.
 
-import { sniffFile, sniffType, zipMimetype } from './magic.js';
+import { sniffFile, sniffType, zipMimetype, isProgram } from './magic.js';
 
 const HEAD = 4096;
 
@@ -40,7 +40,7 @@ export async function describeFile(file, type) {
   let text = null;
   const found = { several: null }; // set by image()
   try {
-    text = await (type ? byType(file, b, type, found) : bySignature(file, b, found));
+    text = await (type && type !== 'appimage' && isProgram(b) ? program(file, b) : type ? byType(file, b, type, found) : bySignature(file, b, found));
   } catch {
     // A header that didn't parse: fall back to the plain name below.
   }
@@ -136,6 +136,14 @@ async function byType(file, b, type, found) {
     case 'hex': return /^[0-9a-f]{8}: /i.test(latin1(b.subarray(0, 12))) ? 'hex dump (xxd)' : 'hex dump (hexdump -C)';
     default: return null;
   }
+}
+
+/** A program with an archive in it: a self-extracting .exe. */
+async function program(file, b) {
+  const { type, file: archive } = await (await import('./sfx.js')).archiveInside(file);
+  // Not describeFile: a zip comes with its program, and would end up here again.
+  const text = await byType(archive, new Uint8Array(await archive.slice(0, HEAD).arrayBuffer()), type, {}).catch(() => null) || NAMES[type];
+  return `${await bySignature(file, b, {})}; holds a${/^LHA/.test(text) ? 'n' : ''} ${text}`;
 }
 
 // lib/frames.js reads these; an animated AVIF or SVG it doesn't, nor Krita's layers.

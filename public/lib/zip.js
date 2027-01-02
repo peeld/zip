@@ -304,6 +304,7 @@ async function readEnd(blob) {
   const end = {
     disk: tv.getUint16(p + 4, true),
     cdDisk: tv.getUint16(p + 6, true),
+    at: blob.size - tailLen + p, // where the record itself is
     count: tv.getUint16(p + 10, true),
     cdSize: tv.getUint32(p + 12, true),
     cdOffset: tv.getUint32(p + 16, true),
@@ -314,6 +315,15 @@ async function readEnd(blob) {
     if (end.disk === MAX16) end.disk = Math.max(0, tv.getUint32(lp + 16, true) - 1);
   }
   return end;
+}
+
+/** Does this file end with a zip that has something in it? For one that starts with a program (lib/sfx.js). */
+export async function isZipEnd(blob) {
+  const end = await readEnd(blob);
+  if (!end || end.disk || !end.count) return false;
+  if (end.loc) return true;
+  const b = await readBytes(blob, end.at - end.cdSize, end.at - end.cdSize + 4);
+  return b.length === 4 && view(b).getUint32(0, true) === SIG_CENTRAL;
 }
 
 /** How many parts the zip that ends with `blob` is split into: 1 if it isn't split, 0 if `blob` isn't the end of a zip. */
@@ -348,6 +358,18 @@ async function partOffsets(blob, last) {
 }
 
 /**
+ * How much there is in front of the zip that its offsets don't count: the program, in a self-extracting
+ * .exe that was made with plain `cat`. The directory ends where the end record starts, which says where it really is.
+ */
+async function bytesBefore(blob, end) {
+  const real = end.loc ? end.at - 20 - 56 : end.at - end.cdSize; // the ZIP64 record, or the directory
+  const before = real - (end.loc ? end.loc.offset : end.cdOffset);
+  if (before <= 0) return 0;
+  const b = await readBytes(blob, real, real + 4);
+  return b.length === 4 && view(b).getUint32(0, true) === (end.loc ? SIG_EOCD64 : SIG_CENTRAL) ? before : 0;
+}
+
+/**
  * List the entries of a zip archive. Only the central directory is read,
  * so this is fast even for very large archives.
  * The parts of a split zip come as one Blob (see partOffsets).
@@ -360,7 +382,9 @@ export async function readZip(blob, { names: namePage } = {}) {
   const end = await readEnd(blob);
   if (!end) throw new Error('Not a zip file');
   let { count, cdSize, cdOffset, cdDisk } = end;
-  const at = await partOffsets(blob, end.disk);
+  const before = end.disk ? 0 : await bytesBefore(blob, end);
+  const inPart = await partOffsets(blob, end.disk);
+  const at = (disk, offset) => inPart(disk, offset) + before;
 
   if (end.loc && (count === MAX16 || cdSize === MAX32 || cdOffset === MAX32 || cdDisk === MAX16)) {
     const from = at(end.loc.disk, end.loc.offset);

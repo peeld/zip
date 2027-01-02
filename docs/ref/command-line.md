@@ -303,11 +303,14 @@ no code of its own.
 - A zip set is joined as `a.zip`: `a.z01`, `a.z02`, … and `a.zip`, the last. The `.zip` says how many parts there are, so every missing one
   is named. Places in it are counted from the start of a part, so the `File` has the parts' sizes as `partSizes` (formats.md, "Split zips").
   A whole `.zip` beside a stray `.z01` is left alone.
+- The first part of a RAR set can be a self-extracting `a.part1.exe`.
 - The other parts come from the list, so they can arrive one at a time, in any order, and any part's name opens the whole.
 - A gap in the numbers is named ("add .002 too"). A missing last part can't be seen, except in a zip set: the reader says the file is cut off.
 - Ops that take any file (hash, zip) get the parts as they are. So does every op when nothing reads the whole, or
   when the second part has the same type as the whole: `scan.tif.001` and `scan.tif.002` are then two images.
 - `input.split` only makes the file chooser offer the parts while that op runs: `numbers` is .001 to .099, `rar` is .r00 to .r99, `zip` is .z01 to .z99 and .001 to .099.
+
+A program with an archive in it (a self-extracting `.exe`) goes by the archive's type (formats.md, "Archives in programs"). Any other program has none.
 
 Folders and several files aren't sniffed. brotli has no magic number, so a
 `.br` goes to `unbrotli` by name only. Legacy `.lzma` has none either:

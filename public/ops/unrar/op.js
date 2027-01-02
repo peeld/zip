@@ -7,6 +7,7 @@ import { fmtBytes } from '../../core/ui.js';
 
 export const mount = archiveOp({
   noun: 'RAR archive',
+  program: 'rar', // self-extracting .exe files
   async open(file, { password } = {}) {
     const a = await readRar(file, { password });
     const files = a.entries.filter((e) => !e.dir && e.link == null && !e.special);

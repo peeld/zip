@@ -161,10 +161,11 @@ def make_fixtures(work: Path) -> dict:
         lzips, lzops, xars, bzip2s, isos, sqfs, images, rars = (f.result() for f in (
             lhas, xzs, cabs, inflates, zstds, sevenzips, compresses, lz4s,
             lzips, lzops, xars, bzip2s, isos, sqfs, images, rars))
+    sfx = make_sfx_fixtures(work)
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
                                                     "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "cabs": cabs, "lhas": lhas, "rars": rars, "compresses": compresses, "squashfs": sqfs,
-                                                    "images": images, "isos": isos, "cryptZips": crypt_zips, "splitZips": split_zips, "nameZips": name_zips, "codepageZips": codepage_zips, "zlibs": zlibs}))
+                                                    "images": images, "isos": isos, "cryptZips": crypt_zips, "splitZips": split_zips, "nameZips": name_zips, "codepageZips": codepage_zips, "sfx": sfx, "zlibs": zlibs}))
     return {"zips": zips}
 
 
@@ -2608,6 +2609,76 @@ def make_rar_fixtures(work: Path) -> dict:
             if len(files) == 1 and None not in files.values():
                 assert hashlib.md5(r.stdout).hexdigest() in files.values(), f"unrar: {name}"
     return {"files": out, "locked": make_rar_crypt_fixtures(work, wave), "sets": make_rar_set_fixtures(work, wave)}
+
+
+# What an unpacker has in its own code: the start of every kind of archive, with nothing real after it.
+DECOYS = b"".join(s + b"\x55" * 40 for s in (b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00", b"PK\x03\x04", b"MSCF" + bytes(4), b"\x20\x20-lh5-"))
+
+
+def program(kind: str, inside=b"") -> bytes:
+    """The start of a program that does nothing: 'pe', 'elf' or 'dos', full of decoys. `inside`: put in its last section."""
+    code = bytes(64) + DECOYS
+    code += bytes(-len(code) % 512)
+    if kind == "dos":  # its size, in pages of 512 bytes and what's used of the last
+        size = 64 + len(DECOYS)
+        return (b"MZ" + struct.pack("<HH", size % 512, -(-size // 512))).ljust(64, b"\0") + DECOYS
+    if kind == "elf":
+        at = 64 + len(DECOYS)  # two section headers, at the end
+        head = b"\x7fELF" + bytes([2, 1, 1]).ljust(12, b"\0") + struct.pack("<HHIQQQIHHHHHH", 2, 62, 1, 0, 0, at, 0, 64, 56, 0, 64, 2, 0)
+        return head + DECOYS + bytes(128)
+    inside += bytes(-len(inside) % 512)
+    section = lambda name, size, at: struct.pack("<8sIIIIIIHHI", name, size, at, size, at, 0, 0, 0, 0, 0x40000040)
+    optional = struct.pack("<H", 0x10B).ljust(68, b"\0") + struct.pack("<H", 2)  # PE32, with windows
+    head = b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", 64) + b"PE\0\0" + struct.pack("<HHIIIHH", 0x14C, 2, 0, 0, 0, 224, 0x102)
+    head += optional.ljust(224, b"\0") + section(b".text", len(code), 512) + section(b".rsrc", len(inside), 512 + len(code))
+    return head.ljust(512, b"\0") + code + inside
+
+
+def make_sfx_fixtures(work: Path) -> list:
+    """Self-extracting programs: each kind of archive after a program, or in one. The programs are made here and do nothing, but for
+    7-Zip's own (`7z -sfx`), if it's installed. Each: { file, type, of (the fixture it holds), offset, text (what `file` says the program is) }."""
+    out = []
+    pe, elf, dos = "PE32 executable (GUI), x86 (i386), for Windows", "ELF 64-bit LSB executable, x86-64, statically linked", "DOS executable (MZ)"
+
+    def add(name, type_, of, before, after=b"", text=pe):
+        (work / name).write_bytes(before + (work / of).read_bytes() + after)
+        out.append({"file": name, "type": type_, "of": of, "offset": len(before), "text": text})
+
+    # An installer's settings come between 7-Zip's program and the archive; a signature comes last.
+    add("sfx-7z.exe", "7z", "hand.7z", program("pe") + b";!@Install@!UTF-8!\nTitle=\"x\"\n;!@InstallEnd@!", bytes(3000))
+    add("sfx-rar4.exe", "rar", "rar-win4.rar", program("pe"))
+    add("sfx-rar5.exe", "rar", "rar-solid5.rar", program("pe"), b"\x30\x82" * 1000)
+    add("sfx-list4.exe", "rar", "rar-lockedlist4.rar", program("pe"))
+    add("sfx-elf", "rar", "rar-win5.rar", program("elf"), text=elf)
+    add("sfx-lha.exe", "lzh", "lh5.lzh", program("dos"), text=dos)
+    add("sfx-cab.exe", "cab", "mszip.cab", program("pe"))
+    add("sfx-zip.exe", "zip", "python.zip", program("pe"))
+    add("sfx-zip64.exe", "zip", "python-zip64.zip", program("pe"))
+    # As IExpress does: the cab is in the program.
+    cab = (work / "mszip.cab").read_bytes()
+    whole = program("pe", cab)
+    (work / "sfx-iexpress.exe").write_bytes(whole)
+    out.append({"file": "sfx-iexpress.exe", "type": "cab", "of": "mszip.cab", "offset": whole.index(cab), "text": pe})
+    # `zip -A` makes its places count from the program's start.
+    shutil.copy(work / "sfx-zip.exe", work / "sfx-zip-a.exe")
+    subprocess.run(["zip", "-qA", str(work / "sfx-zip-a.exe")], check=True)
+    assert (work / "sfx-zip-a.exe").read_bytes() != (work / "sfx-zip.exe").read_bytes()
+    out.append({"file": "sfx-zip-a.exe", "type": "zip", "of": "python.zip", "offset": len(program("pe")), "text": pe})
+    (work / "sfx-none.exe").write_bytes(program("pe", DECOYS) + DECOYS)
+    # Not a whole one: the 7z says it's longer than it is.
+    (work / "sfx-cut.exe").write_bytes(program("pe") + (work / "hand.7z").read_bytes()[:-10])
+    (work / "sfx-set.part1.exe").write_bytes(program("pe") + (work / "rar-set4.part1.rar").read_bytes())
+    tool = find_7z()
+    for x in out if tool else []:
+        # Not the RAR ones: some builds can't read RAR (and unrar stops at the first "Rar!", a decoy). Nor the cab in a program's section, which 7-Zip only lists.
+        if x["type"] != "rar" and x["file"] != "sfx-iexpress.exe":
+            r = subprocess.run([tool, "t", str(work / x["file"])], capture_output=True)
+            assert r.returncode in (0, 1), f"{tool}: {x['file']}: {r.stdout[-400:]}"
+    for stub in Path("/usr/lib").glob("p7zip/7zCon.sfx"):
+        (work / "sfx-real.exe").unlink(missing_ok=True)
+        subprocess.run(["7z", "a", "-bd", f"-sfx{stub.name}", str(work / "sfx-real.exe"), "./src/hello.txt", "./src/random.bin"], cwd=work, check=True, capture_output=True)
+        out.append({"file": "sfx-real.exe", "type": "7z", "of": None, "offset": stub.stat().st_size, "text": "ELF 64-bit LSB pie executable, x86-64, dynamically linked"})
+    return out
 
 
 def make_lzip_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:

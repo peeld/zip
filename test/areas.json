@@ -10,6 +10,7 @@
   "cab": {"group": "archives", "ops": ["uncab"]},
   "lha": {"group": "archives", "ops": ["unlha"]},
   "rar": {"group": "archives", "ops": ["unrar"]},
+  "sfx": {"group": "archives", "ops": []},
   "gzip": {"group": "compression", "ops": ["gzip", "gunzip"]},
   "brotli": {"group": "compression", "ops": ["brotli", "unbrotli"]},
   "zlib": {"group": "compression", "ops": ["zlib", "unzlib"]},

@@ -30,6 +30,7 @@ import { unlzop, lzopInfo, unlzopName } from '../public/lib/lzop.js';
 import { readXar, xarFile } from '../public/lib/xar.js';
 import { readCab, openCabEntry, cabWalk } from '../public/lib/cab.js';
 import { readLha, openLhaEntry } from '../public/lib/lha.js';
+import { archiveInside } from '../public/lib/sfx.js';
 import { readRar, openRarEntry, rarWalk, rarParts } from '../public/lib/rar.js';
 import { unpbzx } from '../public/lib/pbzx.js';
 import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/lib/lzip.js';
@@ -1315,6 +1316,74 @@ async function run() {
     d.push((await describeFile(new Blob(await partsOf(manifest.rars.sets[1])))).text);
     check(d.join(' | ') === 'RAR archive, version 5, 7 files, best, solid | RAR archive, version 5, 1 file, best, solid, part 2 of a set | RAR archive, version 4, 3 files, stored'
       + ' | RAR archive, version 4 (the list of files is encrypted: it needs the password) | RAR archive, version 5, 2 files, stored + normal, encrypted | RAR archive, version 4, 1 file, stored, in 3 parts', `describeFile: RAR (${d.join(' | ')})`);
+  }
+
+  // 6l9. Self-extracting programs (lib/sfx.js): make_sfx_fixtures in run_tests.py.
+  if (wants('sfx')) {
+    const read = async (s) => bytes(await streamToBlob(await s));
+    const open = { // each reader: the entries, and one's bytes
+      '7z': async (b) => { const a = await read7z(b); return [a.entries, (e) => read(open7zEntry(b, a, e))]; },
+      rar: async (b) => { const a = await readRar(b, { password: 'password' }); return [a.entries, (e) => read(openRarEntry(b, a, e, { password: 'password' }))]; },
+      zip: async (b) => [await readZip(b), (e) => entryBlob(b, e).then(bytes)],
+      cab: async (b) => { const a = await readCab(b); return [a.entries, (e) => read(openCabEntry(b, a, e))]; },
+      lzh: async (b) => [(await readLha(b)).entries, (e) => read(openLhaEntry(b, e))],
+    };
+    for (const x of manifest.sfx) {
+      const file = new File([await fx2(x.file)], x.file);
+      const hit = await archiveInside(file);
+      check(hit?.type === x.type && hit.offset === x.offset && hit.file.name === x.file && await sniffFile(file) === x.type,
+        `archiveInside: ${x.file} (${hit?.type} at ${hit?.offset}, want ${x.type} at ${x.offset})`);
+      if (!hit) continue;
+      const [entries, get] = await open[x.type](hit.file);
+      let bad = '';
+      const plain = x.of ? await open[x.type](await fx2(x.of)) : null;
+      const files = entries.filter((e) => !e.dir && !e.link && !e.special);
+      if (plain && plain[0].map((e) => e.name).join() !== entries.map((e) => e.name).join()) bad = 'other names';
+      for (const e of files) {
+        const want = plain ? await plain[1](plain[0][entries.indexOf(e)]) : await bytes(await fx2(`src/${e.name.replace('src/', '')}`));
+        if (!same(await get(e), want)) bad = e.name;
+      }
+      check(files.length > 0 && !bad, `${x.file}: the same ${files.length} files as the archive alone ${bad}`);
+      const { type, text } = await describeFile(file);
+      const inner = x.of && (await describeFile(await fx2(x.of))).text;
+      check(type === x.type && (inner ? text === `${x.text}; holds a${x.type === 'lzh' ? 'n' : ''} ${inner}` : text.startsWith(`${x.text}; holds a 7-Zip archive`)), `describeFile: ${x.file} (${text})`);
+      // And its command, on the whole file.
+      const op = OPS.find((o) => o.input.programs && o.input.sniff.includes(x.type)), root = document.createElement('div');
+      document.body.append(root);
+      const api = (await import(`../public/ops/${op.id}/op.js`)).mount(root, {});
+      await api.addFiles([{ path: x.file, file }]);
+      const said = root.textContent;
+      check(x.file === 'sfx-list4.exe' ? said.includes('it needs the password')
+        : said.includes("Inside a program, which isn't run") && root.querySelectorAll('tbody tr').length === entries.filter((e) => !e.dir).length, `${op.id} op: opens ${x.file} (${said.slice(0, 160)})`);
+      root.remove();
+    }
+    const none = new File([await fx2('sfx-none.exe')], 'sfx-none.exe'), cut = new File([await fx2('sfx-cut.exe')], 'sfx-cut.exe');
+    check(await archiveInside(none) === null && await sniffFile(none) === null && await sniffFile(cut) === null && (await describeFile(none)).text === 'PE32 executable (GUI), x86 (i386), for Windows',
+      'archiveInside: a program with only the signatures in it, or a 7z that is cut off, is a plain program');
+    // Headers that lie, or stop: no error, and it's still found by searching from the start.
+    const rar = await bytes(await fx2('sfx-rar4.exe')), at = manifest.sfx.find((x) => x.file === 'sfx-rar4.exe').offset;
+    const odd = [];
+    for (const [p, v] of [[0x3c, [255, 255, 255, 127]], [64 + 6, [255, 255]], [64 + 20, [255, 255]], [64 + 24 + 224 + 16, [255, 255, 255, 255]]]) {
+      const b = rar.slice();
+      b.set(v, p);
+      odd.push((await archiveInside(new File([b], 'x')))?.offset);
+    }
+    check(odd.every((o) => o === at), `archiveInside: headers that lie (${odd})`);
+    const short = [];
+    for (const n of [2, 4, 20, 63, 64, 70, 100, 300, at, at + 7, at + 12]) short.push(await archiveInside(new File([rar.subarray(0, n)], 'x')));
+    for (const s of ['MZ', '\x7fELF', '\x7fELF\x02\x01'.padEnd(64, '\xff')]) short.push(await archiveInside(new File([Uint8Array.from(s, (c) => c.charCodeAt(0))], 'x')));
+    check(short.every((h) => h === null), 'archiveInside: a program that is cut off');
+    // Nothing but signatures: it gives up, soon.
+    const many = new Uint8Array(4 << 20);
+    for (let i = 2; i + 6 < many.length; i += 6) many.set([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c], i);
+    many.set([0x4d, 0x5a]);
+    const start = performance.now();
+    check(await archiveInside(new File([many], 'x')) === null && performance.now() - start < 5000, `archiveInside: 700,000 signatures (${Math.round(performance.now() - start)} ms)`);
+    // The first part of a RAR set can be a program.
+    const set = ['sfx-set.part1.exe', 'rar-set4.part2.rar', 'rar-set4.part3.rar'];
+    const joined = new File(await Promise.all(set.map(fx2)), 'a.rar'), inSet = (await archiveInside(joined))?.file;
+    const a = inSet && await readRar(inSet);
+    check(a?.entries.length === 1 && !a.entries[0].special && a.volume.count === 3 && (await read(openRarEntry(inSet, a, a.entries[0]))).length === a.entries[0].size, 'a RAR set that starts with a program');
   }
 
   // 6l2. lzip (lib/lzip.js): members built by hand with Python's lzma, and by the lzip tool when it's installed.
@@ -3395,6 +3464,7 @@ async function run() {
       return s && `${s.path}: ${s.parts.map((p) => p.path).join(' ')}${s.missing.length ? ` no ${s.missing.map(s.ext)}` : ''}`;
     };
     check(rarSet(['d/a.part02.rar'], ['d/a.part10.rar', 'd/a.part02.rar', 'a.part01.rar', 'd/a.rar', 'd/a.r00']) === 'd/a.rar: d/a.part02.rar d/a.part10.rar no .part01.rar,.part03.rar,.part04.rar,.part05.rar,.part06.rar,.part07.rar,.part08.rar,.part09.rar'
+      && rarSet(['a.part2.rar', 'a.part1.exe']) === 'a.rar: a.part1.exe a.part2.rar' && rarSet(['a.exe']) === null
       && rarSet(['a.b.PART2.RAR', 'a.b.part1.rar']) === 'a.b.rar: a.b.part1.rar a.b.PART2.RAR', `splitSet: a RAR set (${rarSet(['a.b.PART2.RAR', 'a.b.part1.rar'])})`);
     const r00 = Array.from({ length: 101 }, (_, i) => `a.${i < 100 ? 'r' : 's'}${String(i % 100).padStart(2, '0')}`);
     check(rarSet(['a.rar'], ['a.r01', 'a.r00', 'a.rar', 'a.part1.rar']) === 'a.rar: a.rar a.r00 a.r01' && rarSet(['a.r01']) === 'a.rar: a.r01 no .rar,.r00'
@@ -5696,6 +5766,13 @@ async function shellTests() {
     [...d.querySelectorAll('#out .help button.cmd')].find((b) => b.textContent === 'unrar').click();
     await until(() => unrarred().includes('pics.rar: 1 file'));
     const rarWhole = unrarred();
+    // Its first part may be a self-extracting .exe, which alone goes to unrar too.
+    await dropFiles(new w.File([await fx2('sfx-set.part1.exe')], 'self.part1.exe'));
+    await until(() => unrarred().includes('the next part is missing'));
+    const exeAlone = unrarred();
+    await dropFiles(rarPart(1, 'self.part2.rar'), rarPart(2, 'self.part3.rar'));
+    await until(() => unrarred().includes('self.rar: 1 file'));
+    check(exeAlone.includes("Inside a program, which isn't run") && unrarred().includes('self.rar: 1 file') && unrarred().includes('in 3 parts'), `shell: a RAR set that starts with an .exe (${exeAlone.slice(0, 120)} | ${unrarred().slice(0, 120)})`);
     await dropFiles(rarPart(0, 'old.rar'));
     await until(() => unrarred().includes('the next part is missing'));
     const rarAlone = unrarred();

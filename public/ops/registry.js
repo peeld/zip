@@ -13,6 +13,7 @@
 // lists more content types the op takes only while it's the one running.
 // `split` (optional): the file chooser offers numbered parts (`a.7z.001`) too, and takes several
 // files. The shell joins the parts, for any op (app.js joinSplit).
+// `programs` (optional): it opens self-extracting .exe files too. They go by content only, but the file chooser offers them.
 // `several` (optional): for a file with several pictures in it (lib/fileinfo.js
 // `several`: 'layers', 'frames', …), whether `open` runs this op ('first') or
 // only offers it next to the one that reads the file ('also').
@@ -72,7 +73,7 @@ export const GROUPS = { general: 'any file', archive: 'archives', compress: 'com
 export const OPS = [
   { id: 'unzip', group: 'archive', title: 'Open a zip', description: 'View the files in a zip archive and extract them.',
     // An OpenRaster / Krita image is a zip too: convert reads it, unzip only while running.
-    input: { accept: '.zip,application/zip', sniff: ['zip'], running: ['ora', 'kra'], split: 'zip' },
+    input: { programs: true, accept: '.zip,application/zip', sniff: ['zip'], running: ['ora', 'kra'], split: 'zip' },
     // -O as in Info-ZIP's unzip. Not remembered: it would garble the next zip's names.
     options: [{ name: 'names', short: 'O', type: 'choice', values: NAME_PAGES, default: 'auto', remember: false,
       aliases: { ibm437: 'cp437', ibm850: 'cp850', ibm852: 'cp852', ibm866: 'cp866', 'windows-1250': 'cp1250', 'windows-1251': 'cp1251', 'windows-1252': 'cp1252',
@@ -87,7 +88,7 @@ export const OPS = [
   { id: 'uncpio', group: 'archive', title: 'Open a cpio archive', description: 'View the files in a .cpio, .cpio.gz, .cpio.xz, .cpio.zst, .cpio.bz2, .cpio.lz4, .cpio.lz, .cpio.lzo or .cpio.Z (initramfs), an .rpm package or the Payload of a macOS .pkg and extract them.',
     input: { accept: '.cpio,.cpio.gz,.cpgz,.cpio.xz,.cpio.zst,.cpio.bz2,.cpio.lz4,.cpio.lz,.cpio.lzo,.cpio.z,.rpm,application/x-cpio,application/x-rpm', sniff: ['cpio', 'cpio.gz', 'cpio.xz', 'cpio.zst', 'cpio.bz2', 'cpio.lz4', 'cpio.lz', 'cpio.lzo', 'cpio.Z', 'cpio.pbzx', 'rpm'] } },
   { id: 'un7z', group: 'archive', title: 'Open a 7z archive', description: 'View the files in a .7z archive and extract them.',
-    input: { accept: '.7z,application/x-7z-compressed', sniff: ['7z'], split: 'numbers' } },
+    input: { programs: true, accept: '.7z,application/x-7z-compressed', sniff: ['7z'], split: 'numbers' } },
   { id: 'uniso', group: 'archive', title: 'Open an ISO image', description: 'View the files in a CD / DVD image (.iso: ISO 9660, Joliet, Rock Ridge) and extract them.',
     input: { accept: '.iso,application/x-iso9660-image', sniff: ['iso'] } },
   { id: 'unsquashfs', group: 'archive', title: 'Open a squashfs image', description: 'View the files in a squashfs image (.sqfs, a .snap, the inside of an AppImage) and extract them.',
@@ -96,12 +97,12 @@ export const OPS = [
   { id: 'unxar', group: 'archive', title: 'Open a xar archive', description: 'View the files in a .xar archive or a macOS .pkg installer or .xip and extract them.',
     input: { accept: '.xar,.pkg,.mpkg,.xip,.safariextz,application/x-xar', sniff: ['xar'] } },
   { id: 'uncab', group: 'archive', title: 'Open a cab file', description: 'View the files in a Windows cabinet (.cab, .msu) and extract them.',
-    input: { accept: '.cab,.msu,application/vnd.ms-cab-compressed', sniff: ['cab'] } },
+    input: { programs: true, accept: '.cab,.msu,application/vnd.ms-cab-compressed', sniff: ['cab'] } },
   { id: 'unlha', group: 'archive', title: 'Open an LHA archive', description: 'View the files in a .lzh or .lha archive and extract them.',
-    input: { accept: '.lzh,.lha,application/x-lzh-compressed', sniff: ['lzh'] } },
+    input: { programs: true, accept: '.lzh,.lha,application/x-lzh-compressed', sniff: ['lzh'] } },
   // .cbr: a comic book, which is a RAR of pictures. Some are really zips, and go to unzip by content.
   { id: 'unrar', group: 'archive', title: 'Open a RAR archive', description: 'View the files in a .rar (or .cbr) archive and extract them.',
-    input: { accept: '.rar,.cbr,application/vnd.rar,application/x-rar-compressed', sniff: ['rar'], split: 'rar' } },
+    input: { programs: true, accept: '.rar,.cbr,application/vnd.rar,application/x-rar-compressed', sniff: ['rar'], split: 'rar' } },
   { id: 'gunzip', group: 'compress', title: 'Decompress a gzip file', description: 'Decompress a .gz file.',
     input: { accept: '.gz,.tgz,application/gzip,application/x-gzip', sniff: ['gz', 'tar.gz', 'cpio.gz', 'svgz'] } },
   { id: 'unxz', group: 'compress', title: 'Decompress an xz file', description: 'Decompress a .xz or .lzma file.', aliases: { unlzma: '' },

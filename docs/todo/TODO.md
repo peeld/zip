@@ -15,6 +15,7 @@ Encrypted xz and zstd entries are decoded as they're decrypted, not gathered fir
 `unxz`, and everything else that reads LZMA, is about twice as fast: see [../done/2027-01-01-unxz-speed.md](../done/2027-01-01-unxz-speed.md).
 `unrar` opens the parts of a set as one archive: see [../done/2027-01-01-unrar-sets.md](../done/2027-01-01-unrar-sets.md).
 `unzip` opens split zips (`.z01`, …, `.zip`): see [../done/2027-01-01-unzip-split.md](../done/2027-01-01-unzip-split.md).
+Self-extracting `.exe` files open in the command for the archive in them: see [../done/2027-01-01-self-extracting.md](../done/2027-01-01-self-extracting.md).
 Nothing is picked for next. The small things left for the archive commands are in [new-ops.md](new-ops.md), "Follow-ups".
 
 HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, `audio` and the archive commands up to `unrar` are done: see [../done/](../done/).
@@ -37,7 +38,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
   `unlha` was compared with lhasa on 233 of them ([../done/2026-12-31-unlha.md](../done/2026-12-31-unlha.md)),
   and `unrar` with the `unrar` tool on libarchive's and rarfile's. Small ones can go in `test/` (`test/rar/`, `test/audio/`), with a README saying whose they are.
 - Pillow isn't always right (BC6H, one kind of `.icns`): when it disagrees, find a second opinion before changing our code.
-- Still to try by hand: a .cr3 taken with the camera turned (or from another camera than an EOS 250D), a real block-compressed (BC1 to BC7) .dds, a real .exr with tiles, parts or chroma, or in PIZ, PXR24, B44 or DWA from another program, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a large encrypted .rar made by RAR 4 and 5, a split .zip made by WinZip, a .zip with accented names or an accented password made on Windows, a real macOS .xip and a .pkg with a pbzx payload, and the
+- Still to try by hand: a .cr3 taken with the camera turned (or from another camera than an EOS 250D), a real block-compressed (BC1 to BC7) .dds, a real .exr with tiles, parts or chroma, or in PIZ, PXR24, B44 or DWA from another program, CMYK, Lab, grey and PSB Photoshop files, a .Z file made by a real `compress`, a large encrypted .rar made by RAR 4 and 5, a split .zip made by WinZip, a self-extracting .exe made by WinZip, IExpress or LHA, a .zip with accented names or an accented password made on Windows, a real macOS .xip and a .pkg with a pbzx payload, and the
   commands the README's browser table marks "untested" in Chrome and Safari.
 
 ## Home page

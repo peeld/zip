@@ -63,7 +63,7 @@ export const PART_NAMES = {
 function partOf(path) {
   let m = /^(.+\.[^./]+)\.(\d{3,})$/.exec(path);
   if (m) return Number(m[2]) ? { path: m[1], n: Number(m[2]), style: 'numbers', ext: (n) => `.${String(n).padStart(3, '0')}` } : null;
-  m = /^(.*[^/])\.part(\d+)\.rar$/i.exec(path);
+  m = /^(.*[^/])\.part(\d+)\.(?:rar|exe)$/i.exec(path); // the first may be a self-extracting .exe
   if (m) return Number(m[2]) ? { path: `${m[1]}.rar`, n: Number(m[2]), style: 'rar', ext: (n) => `.part${String(n).padStart(m[2].length, '0')}.rar` } : null;
   m = /^(.*[^/])\.(?:zip|z(\d{2,}))$/i.exec(path);
   if (m) return m[2] && !Number(m[2]) ? null : { path: `${m[1]}.zip`, n: Number(m[2] || 0), style: 'zip', ext: (n) => (n ? `.z${two(n)}` : '.zip') };

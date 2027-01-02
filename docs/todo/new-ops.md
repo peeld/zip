@@ -122,11 +122,13 @@ and add their content type to the registry `sniff` list (see
   header (what `git cat-file -p` shows), or a tree object listed.
 - [ ] unsquashfs: squashfs 3 (big-endian, old firmware) and xattrs aren't read; "Extract all" decodes on the page (so a big xz image makes it stutter). A `.lzo` (lzop) op could reuse `lib/lzo.js`.
 - [ ] unlzip: lzip's own recovery tricks (`lziprecover`) aren't done; a damaged member is an error.
-- [ ] uncab: several cabs of a set opened together; the cab inside an .msi (an OLE2 file) or a self-extracting .exe; Quantum.
-- [ ] unlha: self-extracting archives (the headers start somewhere in the program); LArc's lz5 and lzs (small); MacBinary headers taken off; a choice of charset for names.
+- [ ] uncab: several cabs of a set opened together; the cab inside an .msi (an OLE2 file); Quantum.
+- [ ] unlha: LArc's lz5 and lzs (small); MacBinary headers taken off; a choice of charset for names.
 - [x] unrar: passwords ([../done/2027-01-01-unrar-passwords.md](../done/2027-01-01-unrar-passwords.md)). RAR 2's and 1.5's own encryption isn't read.
 - [x] unrar: the parts of a set opened together ([../done/2027-01-01-unrar-sets.md](../done/2027-01-01-unrar-sets.md)).
-- [ ] unrar: self-extracting .exe files (the archive starts somewhere in the program); RAR 2's compression.
+- [x] unzip, un7z, unrar, unlha, uncab: self-extracting .exe files ([../done/2027-01-01-self-extracting.md](../done/2027-01-01-self-extracting.md)).
+- [ ] Installers with a format of their own (NSIS, Inno Setup), and shell scripts with an archive at the end (makeself).
+- [ ] unrar: RAR 2's compression; an older set that starts with a self-extracting `a.exe` (`a.part1.exe` works).
 - [ ] unxar: open a .pkg's payload in one step (it's saved and opened with `uncpio` now); show who signed it.
 - [ ] zlib: no level option (`CompressionStream` has none).
 - [ ] unbase64: skip PEM `-----BEGIN …` / `-----END …` lines instead of

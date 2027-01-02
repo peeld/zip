@@ -134,6 +134,9 @@ export function extForMime(mime) {
   return sub ? sub[1] : null;
 }
 
+/** Does it start like a Windows or DOS program ("MZ") or a Linux one (ELF)? 4 bytes are enough. */
+export const isProgram = (b) => (b[0] === 0x4d && b[1] === 0x5a) || (b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46);
+
 const HEAD = 512;
 const ISO_ID = 16 * 2048 + 1;
 const UU = /^begin(-base64)? [0-7]{3,4} [^\r\n]/; // a uuencoded file's first line
@@ -154,7 +157,8 @@ export function isSvg(b) {
  * xxd or hexdump -C dump, 'svg' for an SVG document (and 'svgz' gzipped), 'zlib' for zlib
  * data that inflates (a git object, a .zz),
  * 'tar.gz' / 'cpio.gz' (likewise .xz, .zst, .bz2, .lz4, .lz, .lzo, .Z, .pbzx) for a compressed file whose content
- * starts with a tar / cpio header, or null.
+ * starts with a tar / cpio header, or null. A program with an archive in it (a self-extracting .exe)
+ * has the archive's type: lib/sfx.js.
  * Reads the first 512 bytes (and, when compressed, decompresses the first 512 bytes inside).
  */
 export async function sniffFile(file) {
@@ -166,6 +170,11 @@ export async function sniffFile(file) {
     // Before the .lzma check, which a block of zeros could pass.
     const vd = new Uint8Array(await file.slice(ISO_ID, ISO_ID + 5).arrayBuffer());
     if (String.fromCharCode(...vd) === 'CD001') return 'iso';
+    // A program: a self-extracting one goes by the archive in it.
+    if (isProgram(head)) {
+      const inside = await (await import('./sfx.js')).archiveInside(file);
+      if (inside) return inside.type;
+    }
     // Legacy .lzma has no magic number. Cheap pre-check (a small props byte, a
     // dictionary size that's a multiple of 256, the range coder's leading zero),
     // then lib/lzma.js's stricter one.

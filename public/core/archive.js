@@ -36,6 +36,8 @@
 //                      ('needed' or 'wrong') when it's missing or wrong. When the list
 //                      itself is encrypted, `open(file, { password })` throws one.
 // `sizeLabel` is the word after the total size in the status line ('uncompressed').
+// `program`: a type of lib/sfx.js ('rar'). A program with an archive of that type in it opens as the archive.
+//
 // Registry options reach `open(file, options)`; a change opens the file again.
 // When some entries are images (by name), List / Grid buttons switch the table
 // for a contact sheet of them (core/grid.js); Grid is the default when most are.
@@ -50,7 +52,15 @@ const PEEK_BYTES = 1000;
 /** An entry that can be viewed, saved and extracted. */
 const isFile = (e) => !e.dir && !e.link && !e.special;
 
-export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) {
+/** `file`, or the archive in it if it's a program with one of this type inside: { file, inside }. */
+async function takeOut(file, type) {
+  const { isProgram } = await import('../lib/magic.js');
+  if (!isProgram(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) return { file, inside: false };
+  const found = await (await import('../lib/sfx.js')).archiveInside(file);
+  return found?.type === type ? { file: found.file, inside: true } : { file, inside: false };
+}
+
+export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed', program = null }) {
   return function mount(root, { options: given = {} } = {}) {
     let reader = null;
     let current = null; // the open file, opened again when the options change
@@ -124,7 +134,9 @@ export function archiveOp({ noun, open: openFile, sizeLabel = 'uncompressed' }) 
       t.status(`Reading ${file.name}…`);
       let r;
       try {
-        r = await openFile(file, { ...opts, ...pwOpts() });
+        const { file: archive, inside } = program ? await takeOut(file, program) : { file, inside: false };
+        r = await openFile(archive, { ...opts, ...pwOpts() });
+        if (inside) r.note = [`Inside a program, which isn't run`, r.note].filter(Boolean).join('. ');
       } catch (e) {
         if (id !== opened) return;
         t.status(`${file.name}: ${e.message}`, true);

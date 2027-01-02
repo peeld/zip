@@ -7,6 +7,7 @@ import { readZip, openEntry, peekEntry } from '../../lib/zip.js';
 
 export const mount = archiveOp({
   noun: 'zip',
+  program: 'zip', // self-extracting .exe files
   async open(file, { names = 'auto' } = {}) {
     const page = names === 'auto' ? undefined : names;
     const entries = await readZip(file, { names: page });

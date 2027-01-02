@@ -899,8 +899,8 @@ input.addEventListener('keydown', (e) => {
 
 const pickFiles = async () => {
   const op = OPS.find((o) => o.id === current);
-  const { multiple = true, accept = '' } = op?.input || {};
-  openFiles(await chooseFiles(op?.input?.split ? { multiple: true, accept: `${accept},${PART_NAMES[op.input.split]}` } : { multiple, accept }));
+  const { multiple = true, accept = '', split, programs } = op?.input || {};
+  openFiles(await chooseFiles({ multiple: !!split || multiple, accept: [accept, split && PART_NAMES[split], programs && '.exe'].filter(Boolean).join() }));
 };
 const pickFolder = async () => openFiles(await chooseFiles({ folder: true }));
 document.getElementById('choose-files').onclick = document.getElementById('welcome-files').onclick = pickFiles;

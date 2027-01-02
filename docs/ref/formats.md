@@ -1593,6 +1593,17 @@ image (`CD001` at byte 32769), `zlib` for zlib data that inflates, `svg` /
 `mimetype` entry), or `hex` for an xxd / hexdump -C dump. Used by
 unbase64 for naming and by the shell for routing.
 
+## Archives in programs (`lib/sfx.js`)
+`archiveInside(file)` -> `{ type, offset, file }` or null: the archive in a self-extracting program. `sniffFile` gives such
+a file the archive's type, so it's routed like the archive. `core/archive.js` does the cutting: an op with `program: 'rar'` gets
+the archive alone as its file. `programs: true` in the registry only makes the file chooser offer `.exe`.
+- Only a file that starts with `MZ` or an ELF header is searched. The 1 MB after the program's end comes first (a PE's last section, an ELF's
+  section headers, a DOS program's count of pages), then the first 8 MB of the file: IExpress has its cab in the resources.
+- The first signature with a good header after it wins. An unpacker has signatures in its own code too, so each is checked: 7z and RAR by their
+  header's CRC (and a 7z must be all there), a cab by its version, sizes and zero fields, LHA by reading its list. It gives up after 500.
+- A zip is checked by its end record, and isn't cut out: `readZip` finds how much is in front (`bytesBefore`) from where the directory
+  really ends. So any zip with something before it opens, and one whose offsets already count the program too (`zip -A`).
+
 ## Describing files (`lib/fileinfo.js`)
 `describeFile(file, type?)` -> `{ type, text, several }`: what a file is in words,
 like file(1), for `file` and the line `open` prints. `several` says a file has
