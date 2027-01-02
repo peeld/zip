@@ -1,11 +1,11 @@
 # Video
 
-What the app could do with video files, in order. Steps 1 to 3 are done; step 4 is next.
+What the app could do with video files, in order. Steps 1 to 4 are done; step 5 is undecided.
 
 ## Now
 - `file` names the container (MP4, QuickTime, 3GPP, WebM, Matroska, AVI, Ogg Theora), by content.
   For those but AVI and Ogg, the codec, size and length too.
-- `video` plays one, sums it up and saves stills.
+- `video` plays one, sums it up, saves stills, and cuts an MP4 or takes out its sound or metadata.
 - `audio` takes .mp4, .m4v and .mov: it plays and converts their sound, and says "the video is left out".
 - `zip` stores videos without deflating them again.
 - The viewer plays a video, and gives its size and length.
@@ -33,14 +33,10 @@ See [../done/2027-01-01-video.md](../done/2027-01-01-video.md). Left over:
 See [../done/2027-01-01-video-stills.md](../done/2027-01-01-video-stills.md). Left over:
 - [ ] `sheet clip.mp4` in one step. Now the stills are saved, put on the list, then given to `sheet` or `animate`.
 
-### 4. Changes without re-encoding
-Needs our own MP4 writer (`lib/mp4.js`): copy the chosen samples, write a new index. MP4 / MOV only.
-- [ ] Sound out as it is: AAC to .m4a, with no loss. `audio` can only re-encode it today.
-- [ ] Remove the sound.
-- [ ] Remove the metadata: a phone's video holds the place it was taken.
-- [ ] Trim. A cut can only start at a keyframe, often seconds apart, so show where it will really fall.
-- [ ] Move the index to the front, so that a video starts sooner on the web.
-- Joining clips: only when codec, size and settings match. Leave it until someone asks.
+### 4. Changes without re-encoding: done
+See [../done/2027-01-01-video-copy.md](../done/2027-01-01-video-copy.md). Left over:
+- [ ] Joining clips: only when codec, size and settings match. Leave it until someone asks.
+- [ ] The same for WebM and Matroska, which need a writer of their own.
 
 ### 5. Converting (undecided)
 Resize, a smaller file, MP4 to WebM, GIF to MP4. WebCodecs (`VideoDecoder` / `VideoEncoder`) would do the work.
@@ -55,10 +51,6 @@ Resize, a smaller file, MP4 to WebM, GIF to MP4. WebCodecs (`VideoDecoder` / `Vi
 - The `video` area in `test/areas.json` has the viewer's checks; the rest go there too.
 - H.264 in Firefox depends on the system's codecs: skip, don't fail, where there are none. VP9 and AV1 don't.
 - By hand: Chrome and Safari, an iPhone .mov (HEVC, turned), a file over 4 GB.
-
-## Questions
-- One `video` command with options, or `video` for the summary and `still` / `trim` for the rest? Suggested: one, with
-  aliases, as `audio` has `tomp3`.
 
 ## Not planned
 An editor (timeline, titles, filters), HEVC or AV1 decoders of our own, DRM-protected files, streaming playlists (.m3u8).

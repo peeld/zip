@@ -3059,6 +3059,38 @@ def verify_zlib(work: Path, results: list):
     results.append(f"{'PASS' if ok else 'FAIL'} written.zz: python zlib decompresses it")
 
 
+def verify_video(work: Path, results: list):
+    """The copies lib/mp4.js made: ffmpeg reads each with no complaint, and its packets are the original's."""
+    def check(ok, msg):
+        results.append(f"{'PASS' if ok else 'FAIL'} {msg}")
+
+    if not shutil.which("ffmpeg"):
+        results.append("SKIP video: ffmpeg is not installed, to check the copies")
+        return
+
+    def packets(path, kind, copy=True):
+        r = subprocess.run(["ffmpeg", "-v", "warning", "-i", path, "-map", f"0:{kind}:0", *(["-c", "copy"] if copy else []), "-f", "framemd5", "-"],
+                           capture_output=True, text=True)
+        rows = [line.split(",") for line in r.stdout.splitlines() if line and line[0] != "#"]
+        return [row[5].strip() for row in rows], r.stderr.strip()
+
+    for name, source, kinds in (("copy.mp4", "keys.mp4", "va"), ("clean.mp4", "keys.mp4", "va"), ("silent.mp4", "keys.mp4", "v"), ("cut.mp4", "keys.mp4", "va"),
+                                ("sound.m4a", "turned.mov", "a"), ("sound-cut.m4a", "keys.mp4", "a"), ("whole.mp4", "fragmented.mp4", "va"), ("turned.mov", "turned.mov", "v")):
+        path = work / f"video-{name}"
+        if not path.exists():
+            check(False, f"video: {name} was not uploaded")
+            continue
+        said = []
+        for kind in kinds:
+            got, err = packets(path, kind)
+            want, _ = packets(ROOT / "test" / "video" / source, kind)
+            _, err2 = packets(path, kind, copy=False)
+            if not got or "|".join(got) not in "|".join(want):
+                said.append(f"{kind}: not the original's packets")
+            said += [e for e in (err, err2) if e]
+        check(not said, f"video: ffmpeg reads {name}, and its packets are the original's {said or ''}")
+
+
 def verify_brotli(work: Path, results: list):
     """Check the .br the browser wrote with the Python brotli module."""
     p = work / "written.br"
@@ -5503,6 +5535,7 @@ def main():
         ("images", verify_images, verify_frames, verify_animated, verify_sheets, verify_crops, verify_pdfs, verify_pages,
          verify_layers, verify_convert_layers),
         ("audio", verify_audio),
+        ("video", verify_video),
     ):
         if wants(area):
             for verify in verifies:

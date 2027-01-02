@@ -82,6 +82,7 @@ public/
     pcm.js                        audioLevels, convertAudio (samples read, mixed, resampled, written as WAV / AIFF / FLAC / MP3)
     boxes.js                      boxes, inside, topBoxes, readMoov (the boxes of an MP4, for audio.js and video.js)
     video.js                      videoInfo, videoText, videoDetails, trackTexts (what a video file is), parseTime, clockText, stillName, stillTimes
+    mp4.js                        openMp4, editMp4 (an MP4 cut, or without its sound or metadata, or its sound as an .m4a; nothing re-encoded)
     mkv.js                        readMkv (WebM / Matroska headers, for video.js; loaded only for one)
     flac.js                       decodeFlac, flacEncoder
     mp3.js                        mp3Encoder (LAME, public/vendor/lame/)

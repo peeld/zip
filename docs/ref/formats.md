@@ -1268,6 +1268,11 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   length, and often no duration. **Stills** (`core/stills.js`): a second `<video>`, out of sight, is sought to each time and drawn on a canvas.
   Seeking far past the end finds the length of a recording that doesn't give it. A track with no language is meant to be English, by the spec; we leave it unsaid.
 
+- **Changing an MP4** (`lib/mp4.js`). A track's samples are listed as runs (how long each lasts, when it's shown) and chunks (where they are),
+  and kept that way: an hour of PCM is millions of samples. A cut slices the runs, and a new edit list says what to skip
+  and how long to wait. An uncut file keeps its own edit list and the boxes that describe samples by number (`sdtp`, `sbgp`); a cut one loses those.
+  `stco` becomes `co64` near 4 GB. QuickTime's plain sound says 1 byte a sample, so its size comes from the description.
+
 ## Sound (`lib/audio.js`, `lib/pcm.js`, `lib/flac.js`, `lib/mp3.js`)
 `audioInfo(file)` reads headers only. `core/sound.js` `openSound(file)` puts the rest together for the op and the viewer.
 - **Who decodes.** WAV (RF64 too), AIFF / AIFF-C, AU: ours, PCM of 8 to 32 bits, float, µ-law, A-law. FLAC:

@@ -7,6 +7,7 @@ import { describeFile } from '../public/lib/fileinfo.js';
 import { OPS, GROUPS } from '../public/ops/registry.js';
 import { gzip, gunzip, parseHeader, gunzipName, isGzip } from '../public/lib/gzip.js';
 import { base64Encode, base64Decode, parseDataUrl, unbase64Name } from '../public/lib/base64.js';
+import { openMp4, editMp4 } from '../public/lib/mp4.js';
 import { stills } from '../public/core/stills.js';
 import { videoInfo, videoText, trackTexts, parseTime, clockText, stillName, stillTimes } from '../public/lib/video.js';
 import { sniffType, extForMime, sniffFile, decodedName } from '../public/lib/magic.js';
@@ -2910,6 +2911,89 @@ async function run() {
       flat.close();
     } else skip('video: no H.264 decoder for the turned still');
 
+    // Changes with nothing re-encoded: every sample of the copy is one of the original's, byte for byte.
+    const samples = async (movie, kind) => {
+      const track = movie.tracks.find((x) => x.kind === kind && x.count);
+      if (!track) return null;
+      const all = [];
+      let i = 0;
+      for (const c of track.chunks) {
+        let at = c.at;
+        for (let k = 0; k < c.count; k++, i++) {
+          const size = track.each || track.sizes[i];
+          all.push(new Uint8Array(await movie.file.slice(at, at + size).arrayBuffer()).reduce((h, x) => (h * 31 + x) | 0, size));
+          at += size;
+        }
+      }
+      return all;
+    };
+    const within = (part, all) => all.join().includes(part.join());
+    const copies = [];
+    const edited = async (name, options, label = name) => {
+      const movie = await openMp4(await clip(name));
+      const made = editMp4(movie, options);
+      await post(`/upload/video-${label}`, made.blob);
+      const again = await openMp4(made.blob);
+      const same = [];
+      for (const kind of ['vide', 'soun']) {
+        const was = await samples(movie, kind), now = await samples(again, kind);
+        if (now) same.push(`${now.length} of ${was.length}${within(now, was) ? '' : ' CHANGED'}`);
+      }
+      copies.push(`${label}: ${same.join(', ')}`);
+      const info = await videoInfo(made.blob);
+      return { ...made, movie, again, info, text: [videoText(info), ...trackTexts(info), ...info.notes].join(' | '), bytes: new Uint8Array(await made.blob.arrayBuffer()) };
+    };
+    const hasText = (b, word) => new TextDecoder('latin1').decode(b).includes(word);
+    const whole2 = await edited('keys.mp4', {}, 'copy.mp4');
+    check(whole2.movie.holds.join() === 'the place it was made,a title or comment,the program that made it' && hasText(whole2.bytes, 'Secret') && hasText(whole2.bytes, 'moov')
+      && new TextDecoder('latin1').decode(whole2.bytes).indexOf('moov') < new TextDecoder('latin1').decode(whole2.bytes).indexOf('mdat'), `editMp4: a plain copy has its index at the front, and its metadata (${whole2.movie.holds})`);
+    const clean = await edited('keys.mp4', { metadata: false }, 'clean.mp4');
+    check(!clean.again.holds.length && !/Secret|loci|Lavf|udta/.test(new TextDecoder('latin1').decode(clean.bytes)), `editMp4: no metadata left (${clean.again.holds})`);
+    const mute = await edited('keys.mp4', { sound: false }, 'silent.mp4');
+    check(mute.text.startsWith('MP4, VP9, 160 × 120, 10 fps, 3.00 s') && !mute.text.includes('Sound'), `editMp4: no sound (${mute.text})`);
+    const part = await edited('keys.mp4', { from: 1.35, to: 2.5 }, 'cut.mp4');
+    check(part.start === 1 && part.end === 2.5 && part.info.seconds === 1.5 && part.again.tracks[0].count === 15, `editMp4: cut at the keyframe before (${part.start} to ${part.end}, ${part.text})`);
+    {
+      const a = await stills(await clip('keys.mp4'), 'video/mp4'), b = await stills(part.blob, 'video/mp4');
+      const apart = [];
+      for (const [x, y] of [[1.05, 0.05], [1.55, 0.55], [2.45, 1.45], [1.55, 0.95]]) apart.push(diff(await pixels(await a.at(x)), await pixels(await b.at(y))));
+      check(apart[0] === 0 && apart[1] === 0 && apart[2] === 0 && apart[3] > 0, `editMp4: the cut video shows the same frames, 1 s earlier (${apart.map((x) => x.toFixed(2))})`);
+      a.close();
+      b.close();
+    }
+    const sound = await edited('turned.mov', { only: 'sound' }, 'sound.m4a');
+    check(sound.mime === 'audio/mp4' && sniffType(sound.bytes)?.ext === 'm4a' && sound.text.includes('Sound: AAC, mono, 48000 Hz') && !sound.info.video, `editMp4: the sound as an .m4a (${sound.text})`);
+    const soundCut = await edited('keys.mp4', { only: 'sound', from: 1.35, to: 2 }, 'sound-cut.m4a');
+    check(soundCut.start === 1.35 && Math.abs(soundCut.info.seconds - 0.65) < 0.002, `editMp4: sound is cut where it's asked (${soundCut.start}, ${soundCut.text})`);
+    const joined = await edited('fragmented.mp4', {}, 'whole.mp4');
+    check(!joined.again.fragmented && joined.text.startsWith('MP4, H.264, 160 × 120, 10 fps, 1.2') && joined.again.tracks.find((x) => x.kind === 'vide').count === 10, `editMp4: a fragmented file comes out whole (${joined.text})`);
+    const upright = await edited('turned.mov', { sound: false, metadata: false }, 'turned.mov');
+    check(upright.text.includes('QuickTime, H.264, 120 × 160'), `editMp4: still turned (${upright.text})`);
+    check(copies.join('; ') === 'copy.mp4: 30 of 30, 151 of 151; clean.mp4: 30 of 30, 151 of 151; silent.mp4: 30 of 30; cut.mp4: 15 of 30, 81 of 151; sound.m4a: 48 of 48; sound-cut.m4a: 39 of 151; whole.mp4: 10 of 10, 48 of 48; turned.mov: 10 of 10',
+      `editMp4: every sample is the original's (${copies.join('; ')})`);
+    const no = async (name, options) => { try { editMp4(await openMp4(await clip(name)), options); return ''; } catch (e) { return e.message; } };
+    const refused = [await no('silent.mp4', { only: 'sound' }), await no('keys.mp4', { from: 9 }), await no('keys.mp4', { from: 2, to: 1 })];
+    check(refused.join(' | ') === 'it has no sound | the start is past the end of it | the end has to come after the start', `editMp4: says why not (${refused.join(' | ')})`);
+    {
+      const odd = [];
+      let fine = 0;
+      for (const n of ['keys.mp4', 'fragmented.mp4', 'turned.mov']) {
+        const good = new Uint8Array(await (await clip(n)).arrayBuffer());
+        const at = n === 'fragmented.mp4' ? 0 : new TextDecoder('latin1').decode(good).lastIndexOf('moov'); // where the index is
+        for (let i = 0; i < 150; i++) {
+          const bad = good.slice();
+          for (let k = 0; k < 4; k++) bad[at + (i * 7919 + k * 104729) % (bad.length - at)] = (i * 31 + k * 97) & 255;
+          try {
+            editMp4(await openMp4(new Blob([bad])), i % 2 ? { from: 0.5, to: 0.9 } : { metadata: false });
+            fine++;
+          } catch (e) {
+            if (e.constructor !== Error) odd.push(`${n} ${i}: ${e.stack.slice(0, 200)}`);
+          }
+        }
+      }
+      check(!odd.length && fine > 50, `editMp4: 450 damaged files (${fine} still read; ${odd.slice(0, 3).join(' | ')})`);
+    }
+
     const offered = opsFor(OPS, [file('a.mp4')], ['mp4']).map((o) => o.id);
     check(offered.includes('audio') && offered.indexOf('video') === offered.indexOf('audio') - 1, `opsFor: an .mp4 has video, then audio (${offered})`);
   }
@@ -3324,6 +3408,20 @@ async function run() {
         check(root.querySelector('.error')?.textContent.includes("'x' isn't a time"), 'video op: a wrong gap is said');
         api.setOptions({ every: '', at: '9' });
         check(root.querySelector('.error')?.textContent.includes("it's only 0:01.00 long"), 'video op: a time past the end is said');
+        api.products.clear();
+        api.setOptions({ at: '', from: '0:01.35', until: '2.5', metadata: false });
+        await give('keys.mp4');
+        check(root.textContent.includes('0:01.00 to 0:02.50, ') && root.textContent.includes('It starts 0.35 s early: a video can only be cut at a keyframe.')
+          && root.textContent.includes('The metadata (the place it was made, a title or comment, the program that made it) is left out.'), `video op: says what the copy will be (${root.textContent})`);
+        btnIn(root, 'Save a copy').click();
+        api.setOptions({ make: 'sound', from: '', until: '' });
+        btnIn(root, 'Save a copy').click();
+        check(names() === 'keys-cut-clean.mp4,keys.m4a' && root.textContent.includes('keys.mp4 -> keys.m4a'), `video op: saves copies (${names()})`);
+        api.setOptions({ from: '7' });
+        check(btnIn(root, 'Save a copy').disabled && root.textContent.includes('the start is past the end of it'), 'video op: a cut that makes no sense is said');
+        api.setOptions({ from: '', make: 'video' });
+        await give('vp9.webm');
+        check(root.textContent.includes('is for MP4 and QuickTime files, not WebM.') && btnIn(root, 'Save a copy').closest('.row').hidden, 'video op: a WebM can\'t be cut');
         await api.addFiles([{ path: 'x.mp4', file: new File(['not a video'], 'x.mp4') }]);
         check(root.querySelector('.error')?.textContent.includes('not a video this can read') && !shown.hasAttribute('src'), 'video op: a file it can\'t read');
         root.remove();

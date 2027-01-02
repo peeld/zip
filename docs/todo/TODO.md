@@ -12,8 +12,8 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
 - Work is on `main`, one commit per feature (the `zlib` branch is older work, all of it
   in `main`). Run `git status` first: a finished feature waits there, uncommitted, until
   someone asks for the commit.
-- The last full test run, with `unlha` in: 2301 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
-  What came after it has only had runs by area (the last: `images`, 719 passed, and `files viewer shell lazy csp base64`, 0 failed), so a full run is due.
+- The last full test run, with `video`'s stills in: 2540 passed, 0 failed, 2 skipped (no `lzip` or `lzop` tool).
+  What came after it has only had runs by area.
   Now and then a `cli-zc*.zip: no password / a wrong one` check fails by chance: 1 wrong ZipCrypto password in 256
   gets past its check byte, and 7-Zip salts those zips afresh each run. Run it again. Use a Python with a recent Pillow; see the README, "Test".
 - A quicker loop than the full run (a few minutes): `python3 test/run_tests.py <area or command>`, see the README.
@@ -65,4 +65,4 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
 
 ## Later
 - [ ] Command line follow-ups: a `history` command, `help` usage text and a `man` alias, `tar` / `cpio` compressors past gzip, saying where dropped files went, a `theme` command. (`help` completion, per-op aliases and saved history are done.) See [commands.md](commands.md).
-- [ ] Video: the preview, the `video` summary and stills are done ([../done/2027-01-01-video-stills.md](../done/2027-01-01-video-stills.md)). Next, trimming and the like without re-encoding. See [video.md](video.md).
+- [ ] Video: the preview, `video`'s summary, stills, and cutting without re-encoding are done ([../done/2027-01-01-video-copy.md](../done/2027-01-01-video-copy.md)). Converting is undecided. To try by hand: a phone's own files (an iPhone .mov). See [video.md](video.md).
