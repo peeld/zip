@@ -2,7 +2,7 @@
 import { createZip, readZip, entryBlob, peekEntry } from '../public/lib/zip.js';
 import { aesEncryptBlock, aesCtr, aesKeys, pbkdf2Sha1 } from '../public/lib/zipcrypt.js';
 import { decodeText, hexDump, viewer } from '../public/core/viewer.js';
-import { safePath, acceptsFiles, pickOp, openerFor, openersFor, opsFor } from '../public/core/files.js';
+import { safePath, acceptsFiles, pickOp, openerFor, openersFor, opsFor, splitSet } from '../public/core/files.js';
 import { describeFile } from '../public/lib/fileinfo.js';
 import { OPS, GROUPS } from '../public/ops/registry.js';
 import { gzip, gunzip, parseHeader, gunzipName, isGzip } from '../public/lib/gzip.js';
@@ -3180,6 +3180,14 @@ async function run() {
     check(acceptsFiles({ accept: '.zip' }, [zipF]) && !acceptsFiles({ accept: '.zip' }, [jpg]), 'acceptsFiles: extension, case-insensitive');
     check(acceptsFiles({ accept: 'image/*' }, [jpg]) && !acceptsFiles({ accept: 'image/*' }, [zipF]), 'acceptsFiles: mime wildcard');
     check(!acceptsFiles({ accept: '.zip' }, [zipF, zipF]) && acceptsFiles({ multiple: true }, [zipF, jpg]), 'acceptsFiles: multiple');
+    const set = (names, all = names) => {
+      const on = all.map((n) => f(n)), s = splitSet(names.map((n) => on.find((x) => x.path === n)), on);
+      return s && `${s.path}: ${s.parts.map((p) => p.path.slice(-4)).join(' ')}${s.missing.length ? ` no ${s.missing}` : ''}`;
+    };
+    check(set(['d/a.7z.002', 'd/a.7z.001']) === 'd/a.7z: .001 .002' && set(['a.7z.002'], ['a.7z.003', 'a.7z.001', 'b.7z.001', 'd/a.7z.004', 'a.7z.002', 'a.7z']) === 'a.7z: .001 .002 .003',
+      `splitSet: the parts in order, with the others on the list (${set(['d/a.7z.002', 'd/a.7z.001'])})`);
+    check(set(['a.7z.004', 'a.7z.002']) === 'a.7z: .002 .004 no 1,3' && set(['a.7z.999', 'a.7z.1000']).startsWith('a.7z: .999 1000 no 1,2,'), 'splitSet: the missing parts');
+    check([['a.7z'], ['a.7z.001', 'b.7z.002'], ['a.7z.001', 'notes.txt'], ['a.7z.01'], ['a.7z.000'], ['log.001', 'log.002'], []].every((x) => set(x) === null), 'splitSet: not the parts of one file');
     const id = (files, cur) => pickOp(OPS, files, cur)?.id;
     check(id([zipF]) === 'unzip', 'pickOp: one zip -> unzip');
     check(id([zipF, zipF]) === 'zip' && id([jpg]) === 'zip', 'pickOp: other files -> zip');
@@ -5363,6 +5371,49 @@ async function shellTests() {
     const clicked = menu().length > 0;
     [...d.querySelectorAll('#files .actions button')].find((b) => b.textContent === 'clear').click();
     check(clicked && !d.getElementById('out').hasChildNodes(), 'shell: a clicked name lists its commands; clearing the files closes the list');
+
+    // A split file: its parts are joined for the command that reads it.
+    const whole = await fx2('hand.7z'), third = Math.ceil(whole.size / 3);
+    const part = (n, name = 'pack.7z') => new w.File([whole.slice((n - 1) * third, n * third)], `${name}.00${n}`);
+    const clearFiles = () => [...d.querySelectorAll('#files .actions button')].find((b) => b.textContent === 'clear')?.click();
+    const opened = () => d.querySelector('#out #op-un7z')?.textContent || '';
+    await dropFiles(part(3), part(1));
+    await until(() => menu().length);
+    check(out2().includes('pack.7z is split, and not all of it is here: add .002 too.') && !menu().includes('un7z'), `shell: a split file with a part missing (${out2().slice(0, 120)})`);
+    await dropFiles(part(2));
+    await until(() => menu()[0] === 'un7z');
+    check(menu()[0] === 'un7z' && menu().includes('hash') && !menu().includes('unzip') && out2().startsWith('pack.7z, in 3 parts: 7-Zip archive'),
+      `shell: its parts bring up the command that reads the whole (${menu()} | ${out2().slice(0, 60)})`);
+    [...d.querySelectorAll('#out .help button.cmd')].find((b) => b.textContent === 'un7z').click();
+    await until(() => opened().includes('pack.7z: 5 files'));
+    check(opened().includes('pack.7z: 5 files') && d.querySelectorAll('#op-un7z tbody tr').length === 5, `shell: un7z opens the joined parts (${opened().slice(0, 120)})`);
+    await dropFiles(part(1, 'late.7z'));
+    await until(() => opened().includes('late.7z.001'));
+    const early = opened().includes('late.7z.001: 7z file is cut off, or a part of it is missing');
+    await dropFiles(part(3, 'late.7z'));
+    await until(() => out2().includes('add .002 too'));
+    const gap = out2().includes('late.7z is split, and not all of it is here: add .002 too.') && !!d.querySelector('#out #op-un7z');
+    await dropFiles(part(2, 'late.7z'));
+    await until(() => opened().includes('late.7z: 5 files'));
+    check(early && gap && opened().includes('late.7z: 5 files'), `shell: parts that come one at a time, with un7z running (${early}, ${gap}, ${opened().slice(0, 120)})`);
+    type('open pack.7z.002');
+    await submit();
+    await until(() => opened().includes('pack.7z: 5 files'));
+    check(out2().includes('pack.7z: 7-Zip archive') && opened().includes('pack.7z: 5 files'), `shell: open with one part's name opens the whole (${out2().slice(0, 120)})`);
+    type('hash sha256');
+    await submit();
+    await dropFiles(part(1, 'late.7z'));
+    check(d.querySelector('#out #op-hash')?.textContent.includes('late.7z.001'), 'shell: a command that takes any file gets the parts as they are');
+    clearFiles();
+    type('clear');
+    await submit();
+    const zipped = await fx2('img/frames.gif');
+    await dropFiles(new w.File([zipped], 'scan.gif.001'), new w.File([zipped], 'scan.gif.002'));
+    await until(() => menu().length);
+    check(out2().startsWith('2 files') && !menu().includes('convert'), `shell: two whole files with numbers aren't joined (${out2().slice(0, 60)})`);
+    clearFiles();
+    type('clear');
+    await submit();
 
     type('hash md5 sha1');
     await submit();

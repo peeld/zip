@@ -294,6 +294,15 @@ lists types (`unzip`: zip; `untar`: tar, tar.gz, tar.xz, tar.zst, tar.bz2, tar.l
 the content when it's recognised, and by the name (`accept`) only when it
 isn't. So `backup.dat` holding a tar.gz opens in untar, a `.tar.gz` that's
 really plain gzip opens in gunzip, and a `.docx` (a zip) opens in unzip.
+**Split files** (`a.7z.001`, `a.7z.002`, …) are joined before an op is picked: `joinSplit` in `app.js`, with
+`splitSet` in `core/files.js`. The op gets one `File` made of the parts (nothing is copied), called `a.7z`, and needs
+no code of its own.
+- The other parts come from the list, so they can arrive one at a time, in any order, and any part's name opens the whole.
+- A gap in the numbers is named ("add .002 too"). A missing last part can't be seen: the reader says the file is cut off.
+- Ops that take any file (hash, zip) get the parts as they are. So does every op when nothing reads the whole, or
+  when the second part has the same type as the whole: `scan.tif.001` and `scan.tif.002` are then two images.
+- `input.split` only makes the file chooser offer the parts (.001 to .099) while that op runs.
+
 Folders and several files aren't sniffed. brotli has no magic number, so a
 `.br` goes to `unbrotli` by name only. Legacy `.lzma` has none either:
 `sniffFile` does a quick check of the header and only then loads

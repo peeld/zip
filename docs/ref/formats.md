@@ -558,8 +558,9 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   Unix mode in the attributes' high 16 bits) has its target as data: it's
   read at listing when it's within the first 4 MB of its folder, otherwise
   it shows as `?`. Links aren't extracted, like tar's.
-- Not read: split archives (.7z.001: "cut off (or is one part of a split
-  .7z.001 archive)"), external / additional streams, ctime / atime.
+- Split archives (.7z.001, …) are the file cut into pieces. The shell joins them: see
+  [command-line.md](command-line.md), "Split files".
+- Not read: external / additional streams, ctime / atime.
 - Tests: libarchive through `ctypes` (LZMA, LZMA2, Deflate, store, BZip2), a hand-built archive (`hand7z` in `run_tests.py`: BCJ +
   LZMA2 and Delta + LZMA1 from liblzma's raw encoder, three folders, an
   empty file), damaged copies (data, header CRC, cut off), AES and Brotli

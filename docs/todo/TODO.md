@@ -6,7 +6,8 @@ Every compression in `.exr` but HTJ2K is read now: see [../done/2027-01-01-exr-d
 It reads BCJ2 too, which 7-Zip picks for some .exe and .dll files: see [../done/2027-01-01-un7z-bcj2.md](../done/2027-01-01-un7z-bcj2.md).
 And PPMd: see [../done/2027-01-01-un7z-ppmd.md](../done/2027-01-01-un7z-ppmd.md).
 `un7z` and `unxz` undo the filters for every processor: see [../done/2027-01-01-bcj-filters.md](../done/2027-01-01-bcj-filters.md).
-Nothing is picked for next. What's left for `un7z` (split archives) is in [new-ops.md](new-ops.md), "Follow-ups".
+Split files (.7z.001, …) open: see [../done/2027-01-01-split-files.md](../done/2027-01-01-split-files.md).
+Nothing is picked for next. The small things left for the archive commands are in [new-ops.md](new-ops.md), "Follow-ups".
 
 HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, `audio` and the archive commands up to `unrar` are done: see [../done/](../done/).
 
@@ -63,7 +64,7 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
 - [ ] `crop` follow-ups: picking a frame, page or layer, SVG, several images with one box. See [../done/2026-12-29-crop.md](../done/2026-12-29-crop.md).
 - [ ] Image follow-ups: phase 7 is done (see "Next up"). `convert` (the browser's codecs, our own GIF (with `-c` colours and `--no-dither`) / ICO / TGA / QOI / PNM / TIFF (in and out, fax too), SVG in, resize, quality, a background colour) is done. `sheet` shows a preview ([../done/2027-01-01-sheet-preview.md](../done/2027-01-01-sheet-preview.md)); `animate` and `pdf` could too. See [images.md](images.md).
 - [ ] More archive / compression / encoding commands (Tier 2 is done), in tiers by difficulty, plus follow-ups on gzip/brotli/xz/zstd/bzip2/lz4/lzip/7z/iso/squashfs/base64/tar/ar/cpio/uu/hex/hash/encode. `unlzip`, `uncompress`, `unlzop`, `unxar`, `uncab`, `unlha`, `unrar` and `unsquashfs` (AppImages too) are done. See [new-ops.md](new-ops.md).
-- [ ] `file` / `open` follow-ups: `file` names many more formats than any op reads (executables, fonts, databases, video, …), from the first 4 KB; deeper looks (an ELF's PIE flag from its dynamic section, zip contents past the names) aren't done. `open` with several files (a split 7z) isn't. See [../done/2026-12-26-file-and-open.md](../done/2026-12-26-file-and-open.md).
+- [ ] `file` / `open` follow-ups: `file` names many more formats than any op reads (executables, fonts, databases, video, …), from the first 4 KB; deeper looks (an ELF's PIE flag from its dynamic section, zip contents past the names) aren't done. See [../done/2026-12-26-file-and-open.md](../done/2026-12-26-file-and-open.md).
 
 ## Later
 - [ ] Command line follow-ups: a `history` command, `help` usage text and a `man` alias, `tar` / `cpio` compressors past gzip, saying where dropped files went, a `theme` command. (`help` completion, per-op aliases and saved history are done.) See [commands.md](commands.md).

@@ -523,7 +523,7 @@ export async function read7z(blob, { password = '' } = {}) {
   let unproved = false; // the header was decrypted, but had no CRC to show that the password is right
   const keys = new Map();
   if (size) {
-    if (32 + offset + size > blob.size) throw new Error('7z file is cut off (or is one part of a split .7z.001 archive)');
+    if (32 + offset + size > blob.size) throw new Error('7z file is cut off, or a part of it is missing (a .7z.001 needs the .7z.002 and so on)');
     let b = await at(32 + offset, size);
     if (crc32Of(b) !== crc) throw corrupt('header CRC');
     for (let rounds = 0; ; rounds++) {

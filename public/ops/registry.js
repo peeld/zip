@@ -11,6 +11,8 @@
 // the op takes: a dropped file whose content is recognised goes by that, and
 // `accept` (the file name) is the fallback when it isn't. `running` (optional)
 // lists more content types the op takes only while it's the one running.
+// `split` (optional): the file chooser offers numbered parts (`a.7z.001`) too, and takes several
+// files. The shell joins the parts, for any op (app.js joinSplit).
 // `several` (optional): for a file with several pictures in it (lib/fileinfo.js
 // `several`: 'layers', 'frames', …), whether `open` runs this op ('first') or
 // only offers it next to the one that reads the file ('also').
@@ -74,7 +76,7 @@ export const OPS = [
   { id: 'uncpio', group: 'archive', title: 'Open a cpio archive', description: 'View the files in a .cpio, .cpio.gz, .cpio.xz, .cpio.zst, .cpio.bz2, .cpio.lz4, .cpio.lz, .cpio.lzo or .cpio.Z (initramfs), an .rpm package or the Payload of a macOS .pkg and extract them.',
     input: { accept: '.cpio,.cpio.gz,.cpgz,.cpio.xz,.cpio.zst,.cpio.bz2,.cpio.lz4,.cpio.lz,.cpio.lzo,.cpio.z,.rpm,application/x-cpio,application/x-rpm', sniff: ['cpio', 'cpio.gz', 'cpio.xz', 'cpio.zst', 'cpio.bz2', 'cpio.lz4', 'cpio.lz', 'cpio.lzo', 'cpio.Z', 'cpio.pbzx', 'rpm'] } },
   { id: 'un7z', group: 'archive', title: 'Open a 7z archive', description: 'View the files in a .7z archive and extract them.',
-    input: { accept: '.7z,application/x-7z-compressed', sniff: ['7z'] } },
+    input: { accept: '.7z,application/x-7z-compressed', sniff: ['7z'], split: true } },
   { id: 'uniso', group: 'archive', title: 'Open an ISO image', description: 'View the files in a CD / DVD image (.iso: ISO 9660, Joliet, Rock Ridge) and extract them.',
     input: { accept: '.iso,application/x-iso9660-image', sniff: ['iso'] } },
   { id: 'unsquashfs', group: 'archive', title: 'Open a squashfs image', description: 'View the files in a squashfs image (.sqfs, a .snap, the inside of an AppImage) and extract them.',

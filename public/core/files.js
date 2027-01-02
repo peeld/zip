@@ -45,6 +45,31 @@ export async function filesFromDrop(dt) {
   return out;
 }
 
+const PART = /^(.+\.[^./]+)\.(\d{3,})$/;
+/** What the chooser adds for an op that reads split files (`input.split`): .001 to .099. */
+export const PART_NAMES = Array.from({ length: 99 }, (_, i) => `.${String(i + 1).padStart(3, '0')}`).join();
+
+/**
+ * A file cut into numbered parts (`a.7z.001`, `a.7z.002`, … as 7-Zip does): if `files` are all
+ * parts of the same one, { path ('a.7z', with its folder), parts (entries, in order), missing
+ * (numbers with no part, up to the last one there is) }, else null. Its other parts are
+ * taken from `all`, the whole list. Whether the last one is there, nobody can tell.
+ */
+export function splitSet(files, all = files) {
+  const found = files.map((f) => PART.exec(f.path));
+  if (!files.length || found.some((m) => !m || m[1] !== found[0][1] || !Number(m[2]))) return null;
+  const path = found[0][1], byNumber = new Map();
+  for (const f of [...all, ...files]) {
+    const m = PART.exec(f.path);
+    if (m?.[1] === path && Number(m[2])) byNumber.set(Number(m[2]), f);
+  }
+  const numbers = [...byNumber.keys()].sort((a, b) => a - b), missing = [];
+  for (let n = 1, i = 0; i < numbers.length && missing.length < 100; n++) {
+    if (numbers[i] === n) i++; else missing.push(n);
+  }
+  return { path, parts: numbers.map((n) => byNumber.get(n)), missing };
+}
+
 /** Make an element accept drops. `handler` gets the DataTransfer. */
 export function dropZone(zone, handler) {
   zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
@@ -88,7 +113,7 @@ export function pickOp(ops, files, currentId, types = []) {
 }
 
 /** An op that takes any file (no `accept`, no `sniff`): zip, gzip, hash, … */
-const takesAnything = (input) => !input.accept && !input.sniff;
+export const takesAnything = (input) => !input.accept && !input.sniff;
 
 /**
  * Which op reads these files (the `open` command): the first in the registry

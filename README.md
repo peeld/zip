@@ -14,7 +14,8 @@ command running, the page lists the ones that can take them, and the one you cli
 Once a command is running, files it takes go to it, and others go to the command for them:
 a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz / .tar.lzo / .tar.Z in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz / .cpio.lzo / .cpio.Z or an .rpm in `uncpio` (and the `Payload` of a macOS .pkg), a .7z in `un7z`, an .iso in `uniso`, a squashfs image (.sqfs, a .snap, an AppImage) in `unsquashfs`, a .xar or a macOS .pkg / .xip in `unxar`, a Windows .cab / .msu in `uncab`, a .lzh / .lha in `unlha`, a .rar / .cbr in `unrar`, a .gz in
 `gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .lz in `unlzip`, a .lzo in `unlzop`, a .Z in `uncompress`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. Run `open` first and a dropped (or clicked) file goes to
-the command that reads it whatever is running, images to `convert` too, a layered Photoshop / OpenRaster file to `frames`; for a file with several pictures in it (frames, pages, layers) it offers the other of the two. `open <name>` does that for a file on the list. `file`
+the command that reads it whatever is running, images to `convert` too, a layered Photoshop / OpenRaster file to `frames`; for a file with several pictures in it (frames, pages, layers) it offers the other of the two. `open <name>` does that for a file on the list. The numbered parts of a split file
+(`backup.7z.001`, `backup.7z.002`, …, a .zip or .tar cut up the same way too) open as the one file they make: drop them all. `file`
 says what each file on the list is (`ELF 64-bit LSB pie executable, x86-64`, `PNG image, 640 × 480`, `Microsoft Word document (.docx)`) and which command opens it. To check a download, run `hash` and drop the file
 together with its `SHA256SUMS` (or paste the expected hash). To convert an
 image (PNG, JPEG, GIF, WebP, BMP, ICO, ICNS, AVIF, TIFF, a Canon CR2's or CR3's preview, TGA, DDS, OpenEXR, QOI, PBM / PGM / PPM / PAM, SVG, and
@@ -340,7 +341,9 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 
 - Methods: LZMA, LZMA2, PPMd, Deflate, BZip2, Copy and zstd, with the BCJ (x86, ARM,
   ARM64, PowerPC, RISC-V, SPARC, IA-64), BCJ2 (7-Zip's choice for some .exe / .dll files) and Delta filters.
-  Brotli and LZ4 (from forks of 7-Zip) are listed but not extracted, and the status line says why. Split archives (.7z.001) aren't read.
+  Brotli and LZ4 (from forks of 7-Zip) are listed but not extracted, and the status line says why.
+- Split archives (.7z.001, .7z.002, …) need all their parts on the list. If the last one is missing, the message
+  can only say that the file is cut off.
 - Solid archives (the default) can only be read from the start of each
   block: viewing or saving one file decodes everything before it.
 - PPMd is slow (about 5 MB/s for text), and one that asks for 2 GB of memory or more isn't read.

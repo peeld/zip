@@ -14,7 +14,7 @@ public/
   index.html, app.js, style.css   shell: drop zone + command prompt + lazy loader (no op code)
   core/                           shared helpers every op can use
     ui.js                         el, button, row, table, task (text progress/status), textBar, fmtBytes, isAbort
-    files.js                      chooseFiles, filesFromDrop, acceptsFiles, pickOp, openerFor, openersFor, opsFor, prepareSave, download,
+    files.js                      chooseFiles, filesFromDrop, acceptsFiles, pickOp, openerFor, openersFor, opsFor, splitSet, prepareSave, download,
                                   pickDirectory, writeToDirectory, makeDirs, safePath
     viewer.js                     viewer (text / hex / image panel), decodeText, hexDump
     options.js                    registry options: tokenize, parseArgs, formatArgs, optionHelp, completeArg, optionsForm (the popup)
@@ -229,7 +229,7 @@ Rules:
    `title` is a longer name ("Uppercase text"), shown by `help <cmd>`. The
    registry test requires `title`, `description` and a known `group`.
 
-   `input` (`{ accept, sniff, running, multiple, folders }`, `accept` in `<input accept>`
+   `input` (`{ accept, sniff, running, multiple, folders, split }`, `accept` in `<input accept>`
    syntax) says which files the op takes. `sniff` lists content types from
    `lib/magic.js` `sniffFile` (`['zip']`); a recognised type beats the name. `except` lists extensions
    it never takes (`video`: an .m4a that says it's an MP4). `running` lists

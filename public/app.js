@@ -9,6 +9,7 @@
 // file is matched by its content first, its name second. While `open` runs,
 // a file goes on to the op that reads it (openersFor), and `open <name>` does
 // the same for a file on the list.
+// The parts of a split file (a.7z.001, a.7z.002, …) go to an op as the one file they make (joinSplit).
 // The URL hash names the running op (#zip, #unzip), so ops can be linked.
 // Source files on the left, results on the right: every file that arrives is
 // listed under the drop zone for the rest of the visit. Ops that take many
@@ -24,7 +25,7 @@
 // connect) and opens it like a dropped file; `<cmd> <url>` hands it to that
 // command, `open <url>` to the command that reads it.
 import { OPS, GROUPS } from './ops/registry.js';
-import { chooseFiles, filesFromDrop, acceptsFiles, pickOp, openersFor, opsFor } from './core/files.js';
+import { chooseFiles, filesFromDrop, acceptsFiles, pickOp, openerFor, openersFor, opsFor, splitSet, takesAnything, PART_NAMES } from './core/files.js';
 import { button, fmtBytes } from './core/ui.js';
 import { tokenize, quote, parseArgs, formatArgs, defaults, sameValue, optionHelp, completeArg, optionsForm } from './core/options.js';
 import { loadSettings, saveSettings, loadHistory, saveHistory, clearAll } from './core/store.js';
@@ -386,6 +387,31 @@ async function sniff(files) {
   }
 }
 
+/**
+ * If `files` are parts of one split file (a.7z.001, …), the file they make with the other parts on
+ * the list: { file: { path, file }, types, count }. Or { why } if one is missing. Null when they're to be taken
+ * as they are: not parts, no op reads what they make, or `op`, the one that gets them, takes any file (hash, zip).
+ * A Blob of Blobs only points at them, so nothing is copied.
+ */
+async function joinSplit(files, op = null) {
+  if (op && op.id !== 'open' && takesAnything(op.input)) return null;
+  const set = splitSet(files, uploaded);
+  if (!set) return null;
+  const name = set.path.slice(set.path.lastIndexOf('/') + 1);
+  const { parts, missing } = set;
+  if (missing.length) {
+    if (!openerFor(OPS, [{ path: set.path, file: new File([], name) }])) return null;
+    const few = missing.slice(0, 5).map((n) => String(n).padStart(3, '0')).join(', .') + (missing.length > 5 ? ', …' : '');
+    return { why: `${set.path} is split, and not all of it is here: add .${few} too.` };
+  }
+  if (parts.length < 2) return null;
+  const file = { path: set.path, file: new File(parts.map((p) => p.file), name, { lastModified: parts[0].file.lastModified }) };
+  const types = await sniff([file]);
+  // scan.tif.001 and scan.tif.002 may be two whole images: a part has no start of its own.
+  if (types[0] && (await sniff([parts[1]]))[0] === types[0]) return null;
+  return openerFor(OPS, [file], types) ? { file, types, count: parts.length } : null;
+}
+
 // ---------------------------------------------------------------- uploaded files
 
 const VIEW_BYTES = 64 * 1024; // how much of a file the viewer reads
@@ -509,7 +535,13 @@ function openFiles(files, cmd) {
 async function route(files, cmd) {
   if (!files.length) return;
   if (!current) return chooseOp(files, cmd);
-  const types = await sniff(files);
+  const split = await joinSplit(files, OPS.find((o) => o.id === current));
+  if (split?.why) {
+    const cur = loaded.get(current);
+    return screen(cmd || current, line(split.why, 'error'), ...(cur && !cur.failed ? [cur.panel] : []));
+  }
+  if (split) files = [split.file];
+  const types = split ? split.types : await sniff(files);
   const op = pickOp(OPS, files, current, types);
   if (op?.id === 'open') return openWith(files, types, cmd);
   if (!op) {
@@ -547,13 +579,20 @@ async function chooseOp(files, cmd) {
   const mine = waiting = { files, types: [] };
   mine.types = await sniff(files);
   const one = files.length === 1;
-  const [d, without] = await Promise.all([one ? describe(files[0].file, mine.types) : null, unsupported()]);
+  const split = await joinSplit(files);
+  const whole = split?.file;
+  const [d, without] = await Promise.all([whole ? describe(whole.file, split.types) : one ? describe(files[0].file, mine.types) : null, unsupported()]);
   if (waiting !== mine) return; // an op took them, or more files came, meanwhile
-  const ops = opsFor(OPS, files, mine.types, { several: d?.several, all: uploaded, without });
-  const best = one ? openersFor(OPS, files, mine.types, d?.several).filter((o) => ops.includes(o)) : [];
+  // For a split file: what reads the whole, and what takes the parts as files.
+  const forWhole = whole ? opsFor(OPS, [whole], split.types, { several: d?.several, without }).filter((o) => !takesAnything(o.input)) : [];
+  const forFiles = opsFor(OPS, files, mine.types, { several: whole ? null : d?.several, all: uploaded, without })
+    .filter((o) => !whole || takesAnything(o.input));
+  const ops = OPS.filter((o) => forWhole.includes(o) || forFiles.includes(o));
+  const best = (whole ? openersFor(OPS, [whole], split.types, d?.several) : one ? openersFor(OPS, files, mine.types, d?.several) : []).filter((o) => ops.includes(o));
   const section = (title, list) => (list.length ? [line(`${title}:`), ...list.map(cmdLine), line(' ')] : []);
   menu = el('div', { className: 'help' },
-    line(one ? `${files[0].path}${d ? `: ${d.text}` : ''}` : `${files.length} files`),
+    line(whole ? `${whole.path}, in ${split.count} parts${d ? `: ${d.text}` : ''}` : one ? `${files[0].path}${d ? `: ${d.text}` : ''}` : `${files.length} files`),
+    ...(split?.why ? [line(split.why, 'error')] : []),
     line('choose what to do, or type a command.', 'muted'),
     ...(uploaded.length > files.length ? [line('commands that take several files use the whole list on the left.', 'muted')] : []),
     line(' '),
@@ -564,8 +603,10 @@ async function chooseOp(files, cmd) {
 
 /** Run an op and give it the waiting files, if it takes them. */
 async function runWaiting(op, cmd, values) {
-  const { files, types } = waiting;
+  let { files, types } = waiting;
   waiting = null;
+  const split = await joinSplit(files, op);
+  if (split?.file) ({ files, types } = { files: [split.file], types: split.types });
   const takesThem = acceptsFiles(op.input, files, types, true);
   if (op.id === 'open' && takesThem) return openWith(files, types, cmd);
   const api = await runOp(op, cmd, values);
@@ -633,7 +674,12 @@ async function openNamed(name, cmd) {
     setCurrent(null);
     return screen(cmd, line(`open: ${f}`, 'error'));
   }
-  return openWith([f], await sniff([f]), cmd);
+  const split = await joinSplit([f]);
+  if (split?.why) {
+    setCurrent(null);
+    return screen(cmd, line(split.why, 'error'));
+  }
+  return split ? openWith([split.file], split.types, cmd) : openWith([f], await sniff([f]), cmd);
 }
 
 // ---------------------------------------------------------------- URLs
@@ -670,9 +716,11 @@ function fetchLine(urls, cmd) {
 async function fetchInto(op, urls, cmd, values) {
   const status = line('', 'muted');
   const api = await runOp(op, cmd, values, [status]);
-  fetchAll(urls, status, (f) => {
+  fetchAll(urls, status, async (f) => {
     remember([f]);
-    if (!api?.setFiles) api?.addFiles?.([f]);
+    if (api?.setFiles) return;
+    const split = await joinSplit([f], op);
+    if (!split?.why) api?.addFiles?.([split?.file || f]); // else the parts before it are on their way
   });
 }
 
@@ -835,7 +883,7 @@ input.addEventListener('keydown', (e) => {
 const pickFiles = async () => {
   const op = OPS.find((o) => o.id === current);
   const { multiple = true, accept = '' } = op?.input || {};
-  openFiles(await chooseFiles({ multiple, accept }));
+  openFiles(await chooseFiles(op?.input?.split ? { multiple: true, accept: `${accept},${PART_NAMES}` } : { multiple, accept }));
 };
 const pickFolder = async () => openFiles(await chooseFiles({ folder: true }));
 document.getElementById('choose-files').onclick = document.getElementById('welcome-files').onclick = pickFiles;
