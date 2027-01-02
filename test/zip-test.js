@@ -460,12 +460,13 @@ async function run() {
     await read(unxz(tx, { onBytes: (n) => { progress += n; } }));
     check(progress === tx.size, `unxz: onBytes reaches the file size (${progress}/${tx.size})`);
     const m = {};
-    for (const n of ['corrupt.xz', 'cut.xz', 'badcheck.xz', 'junk.xz', 'arm.xz']) m[n] = await err(async () => read(unxz(await fx2(n))));
+    for (const n of ['corrupt.xz', 'cut.xz', 'badcheck.xz', 'junk.xz', 'unknown-filter.xz', 'odd-start.xz']) m[n] = await err(async () => read(unxz(await fx2(n))));
     check(/^corrupt|check failed/.test(m['corrupt.xz']), `unxz: a flipped byte is caught (${m['corrupt.xz']})`);
     check(m['cut.xz'] === 'xz file is cut off', `unxz: cut off (${m['cut.xz']})`);
     check(m['badcheck.xz'] === 'xz CRC64 check failed: the data is corrupt', `unxz: wrong CRC64 (${m['badcheck.xz']})`);
     check(m['junk.xz'].startsWith('not xz data after the end'), `unxz: junk after the end (${m['junk.xz']})`);
-    check(m['arm.xz'] === "the xz ARM filter isn't supported yet", `unxz: unsupported filter named (${m['arm.xz']})`);
+    check(m['unknown-filter.xz'] === 'unknown xz filter 0xc' && m['odd-start.xz'] === 'corrupt xz file: ARM properties',
+      `unxz: an unknown filter, and one with a bad start (${m['unknown-filter.xz']} / ${m['odd-start.xz']})`);
     const cutInfo = await err(async () => xzInfo(await fx2('cut.xz')));
     const notXz = await err(async () => read(unxz(await fx2('src/random.bin'))));
     check(cutInfo === 'xz file is cut off' && notXz === 'not an xz or lzma file', `xzInfo: cut off; unxz: not xz (${cutInfo} / ${notXz})`);
@@ -1313,14 +1314,15 @@ async function run() {
       check(ok === n && walked === n, `un7z: ${x.file}: ${ok}/${n} files open, ${walked}/${n} in one pass (${Math.round(performance.now() - t)} ms)`);
     }
     const m = {};
-    for (const n of ['badcrc.7z', 'badheader.7z', 'cut.7z', 'aes.7z', 'arm64.7z', 'ppmd-short.7z', 'ppmd-start.7z', 'ppmd-order.7z', 'ppmd-memory.7z']) {
+    for (const n of ['badcrc.7z', 'badheader.7z', 'cut.7z', 'aes.7z', 'brotli.7z', 'branch-start.7z', 'ppmd-short.7z', 'ppmd-start.7z', 'ppmd-order.7z', 'ppmd-memory.7z']) {
       m[n] = await err(async () => { const b = await fx2(n); const a = await read7z(b); await read(await open7zEntry(b, a, a.entries[0])); });
     }
     check(m['badcrc.7z'] === '7z CRC check failed for hello.txt: the data is corrupt', `un7z: a flipped byte is caught (${m['badcrc.7z']})`);
     check(m['badheader.7z'] === 'corrupt 7z file: header CRC', `read7z: header CRC (${m['badheader.7z']})`);
     check(m['cut.7z'].startsWith('7z file is cut off'), `read7z: cut off (${m['cut.7z']})`);
-    check(m['aes.7z'] === 'hello.txt is encrypted: it needs the password' && m['arm64.7z'] === "the 7z ARM64 method isn't supported yet",
-      `un7z: encryption and an unsupported filter named (${m['aes.7z']} / ${m['arm64.7z']})`);
+    check(m['aes.7z'] === 'hello.txt is encrypted: it needs the password' && m['brotli.7z'] === "the 7z Brotli method isn't supported yet",
+      `un7z: encryption and an unsupported method named (${m['aes.7z']} / ${m['brotli.7z']})`);
+    check(m['branch-start.7z'] === 'corrupt 7z file: ARM64 properties', `un7z: an ARM64 filter with a bad start (${m['branch-start.7z']})`);
     check(m['ppmd-short.7z'] === 'corrupt 7z file: the PPMd data ends early' && m['ppmd-start.7z'] === 'corrupt 7z file: PPMd data'
       && m['ppmd-order.7z'] === 'corrupt 7z file: PPMd properties',
       `un7z: damaged PPMd (${m['ppmd-short.7z']} / ${m['ppmd-start.7z']} / ${m['ppmd-order.7z']})`);
@@ -3507,8 +3509,8 @@ async function run() {
         check(root.textContent.includes('lzma (legacy format)') && root.textContent.includes('97.7 KB uncompressed'), 'unxz op: legacy .lzma');
         await api.addFiles([{ path: 'cut.xz', file: new File([await fx2('cut.xz')], 'cut.xz') }]);
         check(root.textContent.includes('xz file is cut off') && root.querySelector('button.primary').disabled, 'unxz op: rejects a cut-off file');
-        await api.addFiles([{ path: 'arm.xz', file: new File([await fx2('arm.xz')], 'arm.xz') }]);
-        check(root.textContent.includes("ARM filter isn't supported") && root.querySelector('button.primary').disabled, 'unxz op: rejects an unsupported filter');
+        await api.addFiles([{ path: 'x.xz', file: new File([await fx2('unknown-filter.xz')], 'x.xz') }]);
+        check(root.textContent.includes('unknown xz filter 0xc') && root.querySelector('button.primary').disabled, 'unxz op: rejects an unsupported filter');
       }
       if (op.id === 'unlzop') {
         await api.addFiles([{ path: 'notes.txt.lzo', file: new File([await fx2('real.lzo')], 'notes.txt.lzo') }]);
@@ -3721,10 +3723,10 @@ async function run() {
         for (let i = 0; i < 50 && !root.querySelector('tbody tr'); i++) await sleep(100);
         check(root.querySelectorAll('tbody tr').length === 5 && root.textContent.includes('BCJ') && root.textContent.includes('solid'),
           `un7z op: lists a 7z (${root.querySelector('.muted, .status')?.textContent ?? ''})`);
-        const p = new File([await fx2('arm64.7z')], 'p.7z');
+        const p = new File([await fx2('brotli.7z')], 'p.7z');
         await api.addFiles([{ path: p.name, file: p }]);
-        for (let i = 0; i < 50 && !root.textContent.includes('ARM64'); i++) await sleep(100);
-        check(root.textContent.includes("ARM64 method isn't supported yet: the files can be listed"), 'un7z op: says what it can\'t extract');
+        for (let i = 0; i < 50 && !root.textContent.includes('Brotli'); i++) await sleep(100);
+        check(root.textContent.includes("Brotli method isn't supported yet: the files can be listed"), 'un7z op: says what it can\'t extract');
         const hard = manifest.sevenzips.find((x) => x.file === 'aes-list.7z');
         if (hard) {
           const field = root.querySelector('input[type=password]'), pwRow = field.closest('p');

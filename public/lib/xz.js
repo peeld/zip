@@ -3,14 +3,14 @@
 // type) without decompressing; unxz decompresses front to back as a stream.
 //
 // Supported: several streams end to end with stream padding, any number of
-// blocks, filters LZMA2 + delta + x86 BCJ, checks none / CRC32 / CRC64 /
-// SHA-256 (all verified). Other BCJ filters (ARM, ARM64, …) are refused by name.
+// blocks, filters LZMA2 + delta + BCJ (every processor's), checks none / CRC32 / CRC64 /
+// SHA-256 (all verified).
 
 import { blobReader, toStream } from './source.js';
 import { CRC_INIT, crc32Update, crc32Final } from './crc32.js';
 import { hasher } from './hash.js';
 import { lzma2Chunks, lzma2DictSize, lzmaAlone, parseAloneHeader, isLzmaAlone } from './lzma.js';
-import { deltaFilter, x86Filter } from './filters.js';
+import { deltaFilter, BRANCH_FILTERS } from './filters.js';
 
 export { isLzmaAlone };
 
@@ -96,9 +96,6 @@ function varint(b, p, what) {
 
 // ---------------------------------------------------------------- filters
 
-const FILTER_NAMES = { 0x03: 'delta', 0x04: 'x86', 0x05: 'PowerPC', 0x06: 'IA-64', 0x07: 'ARM', 0x08: 'ARM-Thumb',
-  0x09: 'SPARC', 0x0a: 'ARM64', 0x0b: 'RISC-V', 0x21: 'LZMA2' };
-
 /** Parse a block header's filter list into { dictSize, filters (decode order, LZMA2 excluded) }. */
 function parseFilters(h, p, count) {
   const list = [];
@@ -119,12 +116,12 @@ function parseFilters(h, p, count) {
     if (f.id === 0x03) {
       if (f.props.length !== 1) throw corrupt('delta properties');
       filters.push(() => deltaFilter(f.props[0] + 1));
-    } else if (f.id === 0x04) {
-      if (f.props.length !== 0 && f.props.length !== 4) throw corrupt('x86 properties');
-      filters.push(() => x86Filter(f.props.length ? le32(f.props, 0) : 0));
     } else {
-      const name = FILTER_NAMES[f.id];
-      throw new Error(name ? `the xz ${name} filter isn't supported yet` : `unknown xz filter 0x${f.id.toString(16)}`);
+      const branch = BRANCH_FILTERS[f.id];
+      if (!branch) throw new Error(`unknown xz filter 0x${f.id.toString(16)}`);
+      const start = f.props.length === 4 ? le32(f.props, 0) : 0;
+      if ((f.props.length !== 0 && f.props.length !== 4) || start % branch.align) throw corrupt(`${branch.name} properties`);
+      filters.push(() => branch.make(start));
     }
   }
   return { dictSize: lzma2DictSize(last.props[0]), filters: filters.reverse(), end: p };

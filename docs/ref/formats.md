@@ -272,10 +272,14 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - **Checks:** none, CRC32 (`lib/crc32.js`), CRC64 (`crc64()`, table-based with
   two 32-bit halves) and SHA-256 (`lib/hash.js`), all verified. An unknown
   check id is skipped (its size comes from the spec's table).
-- **Filters:** LZMA2 plus delta and x86 BCJ (port of xz's `simple/x86.c`;
-  both in `lib/filters.js`, shared with 7z).
-  ARM, ARM64, ARM-Thumb, PowerPC, IA-64, SPARC and RISC-V are refused by
-  name ("the xz ARM filter isn't supported yet").
+- **Filters:** LZMA2 plus delta and BCJ, in `lib/filters.js`, shared with 7z. BCJ filters turn the
+  addresses in branches from absolute back to relative. They're ports of xz's `simple/*.c`, one for each processor
+  (`BRANCH_FILTERS`, by xz's id): x86, PowerPC, IA-64, ARM, ARM-Thumb, SPARC, ARM64 and RISC-V.
+  - Each has an alignment (2, 4 or 16 bytes), and a start that isn't a multiple of it is refused, as in xz.
+  - `branchFilter` holds back an instruction that isn't all there yet. Whatever is left at the end goes out as it is.
+  - Not every branch is changed. ARM64's ADRP is left alone past 512 MB, and RISC-V's JAL unless it's a call.
+  - RISC-V is the odd one: an AUIPC and the instruction after it are changed together, and the packer marks the pair by
+    writing x2 as the register. Code that already looked like that is swapped the other way, so nothing is lost.
 - **Memory:** the dictionary is the filter's size (8 MB for `xz -6`, 64 MB
   for `-9`), capped at the block's uncompressed size when the block header
   stores it. LZMA2 output goes out in chunks of up to 2 MB.
@@ -298,10 +302,10 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - Output name: `.xz` / `.lzma` stripped, `.txz` / `.tlz` -> `.tar`, a name
   with no other extension gets one from the content.
 - Tests: Python's `lzma` (liblzma) and the `xz` tool make the fixtures:
-  presets 0 / 6 / 9e, stored chunks, every check type, odd lc/lp/pb, x86
-  and delta filters, two streams with padding, 5 blocks, `.lzma` with and
+  presets 0 / 6 / 9e, stored chunks, every check type, odd lc/lp/pb, the BCJ
+  and delta filters (ARM64 and RISC-V from files in `test/xz/`), two streams with padding, 5 blocks, `.lzma` with and
   without a size, `.tar.xz`, `.cpio.xz`, `dpkg-deb -Zxz`. Damaged copies:
-  a flipped byte, cut off, a wrong CRC64, junk after the end, an ARM filter.
+  a flipped byte, cut off, a wrong CRC64, junk after the end, an unknown filter, an ARM filter with a bad start.
 
 ## zstd (`lib/zstd.js`)
 - Our own decoder, decode only, written from RFC 8878 (~700 lines with the
@@ -517,10 +521,10 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   start up to it, like a .tar.gz; `sevenZipWalk` decodes each folder once
   for "extract all". Coders are simple ones (one in, one out) in a chain, or a tree when there's a BCJ2:
   LZMA (`lzmaRaw`, the size comes from the folder), LZMA2, PPMd (`ppmdChunks`), Deflate (native
-  `deflate-raw`), Deflate64 (`inflateChunks`), BZip2 (`bunzip2Chunks`), Copy, zstd (the 7-Zip-zstd fork), behind the x86 BCJ
-  and Delta filters, which moved from `lib/xz.js` to `lib/filters.js`.
+  `deflate-raw`), Deflate64 (`inflateChunks`), BZip2 (`bunzip2Chunks`), Copy, zstd (the 7-Zip-zstd fork), behind the BCJ
+  and Delta filters (`lib/filters.js`, shared with xz). ARM64 and RISC-V can have a start in their properties.
 - **Refused by name** (the archive still lists; the status line says which
-  method): the non-x86 BCJ filters.
+  method): Brotli and LZ4, from forks of 7-Zip.
 - **PPMd** is variant H, the same model as RAR's, in `lib/ppmd.js`. Only the range coder differs: `Ppmd7z`
   has no `low`, and for a choice of two it rounds another way. Mixing them up gives wrong bytes, not an error.
   - The coder's properties are the order (2 to 64) and the memory. The memory must be exactly what the packer
@@ -558,8 +562,8 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   .7z.001 archive)"), external / additional streams, ctime / atime.
 - Tests: libarchive through `ctypes` (LZMA, LZMA2, Deflate, store, BZip2), a hand-built archive (`hand7z` in `run_tests.py`: BCJ +
   LZMA2 and Delta + LZMA1 from liblzma's raw encoder, three folders, an
-  empty file), damaged copies (data, header CRC, cut off), AES and ARM64
-  coders, a short PPMd stream that 7-Zip packed (and damaged ones), and an empty archive. With the 7-Zip command line installed (CI:
+  empty file), damaged copies (data, header CRC, cut off), AES and Brotli
+  coders, every BCJ filter (`branches.7z`), a short PPMd stream that 7-Zip packed (and damaged ones), and an empty archive. With the 7-Zip command line installed (CI:
   p7zip-full) also its defaults, -mx=9, non-solid with a plain header,
   LZMA, BCJ, Delta, Deflate, Copy, BZip2, PPMd and AES (data, and names with -mhe).
   By hand (`lock7z`, with `openssl`): a salt and an IV, no hashing, zstd, an encrypted
@@ -1353,8 +1357,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   table) << 16 | offset. Basic and extended inodes of every type are read;
   extended folders' indexes are skipped (the listing is read in full).
 - Compressors, one per image: gzip (a zlib stream: native), xz (a whole
-  .xz stream per block: `unxz`, so x86 BCJ works and other BCJ filters are
-  refused by name), lzma (legacy .lzma with its 13-byte header:
+  .xz stream per block: `unxz`, so every BCJ filter works), lzma (legacy .lzma with its 13-byte header:
   `lzmaAlone`), lz4 (raw blocks: `unlz4Block`, exported from lib/lz4.js
   for this), zstd (frames: `unzstd`), lzo (LZO1X: `lib/lzo.js`, after the
   Linux kernel's `lzo1x_decompress_safe`, every bound checked, the end

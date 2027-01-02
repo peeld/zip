@@ -6,15 +6,14 @@
 // folder once, for "extract all".
 //
 // Methods: LZMA, LZMA2, PPMd (lib/ppmd.js), Deflate (native), Deflate64, BZip2, Copy, zstd
-// (the 7-Zip-zstd fork), with the x86 BCJ, BCJ2 (lib/bcj2.js) and Delta filters in front, and AES encryption
-// behind (keys in lib/7zcrypt.js). Others (ARM64 and the other BCJ filters)
-// are refused by name.
+// (the 7-Zip-zstd fork), with the BCJ (x86 and other processors), BCJ2 (lib/bcj2.js) and Delta filters in
+// front, and AES encryption behind (keys in lib/7zcrypt.js). Others (Brotli, LZ4) are refused by name.
 // Checked: the start header's, the header's and every file's CRC32.
 
 import { blobReader, streamReader, toStream } from './source.js';
 import { CRC_INIT, crc32Update, crc32Final } from './crc32.js';
 import { lzma2Chunks, lzma2DictSize, lzmaRaw, parseProps } from './lzma.js';
-import { deltaFilter, x86Filter } from './filters.js';
+import { deltaFilter, BRANCH_FILTERS } from './filters.js';
 import { offload } from './offload.js';
 
 const SIGNATURE = [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c];
@@ -36,6 +35,9 @@ const METHODS = { '00': 'Copy', '03': 'Delta', '03030103': 'BCJ', '0303011b': 'B
   '040202': 'BZip2', '06f10701': 'AES', '04f71101': 'zstd', '04f71102': 'Brotli', '04f71104': 'LZ4' };
 const methodName = (id) => METHODS[id] || `method ${id}`;
 const AES = '06f10701', BCJ2 = '0303011b', PPMD = '030401';
+// Method ids of the BCJ filters -> the same filter's id in xz.
+const BRANCHES = { '03030103': 0x04, '03030205': 0x05, '03030401': 0x06, '03030501': 0x07, '03030701': 0x08, '03030805': 0x09,
+  '0a': 0x0a, '0b': 0x0b };
 const isLocked = (f) => f.coders.some((c) => c.id === AES);
 
 /** An error that a password would fix: `password` is 'needed' or 'wrong'. */
@@ -335,7 +337,6 @@ function decodeCoder(coder, inputs, size) {
       return (async function* () { yield* (await import('./bzip2.js')).bunzip2Chunks(src(), { cutOff }); })();
     case PPMD:
       return (async function* () { yield* (await import('./ppmd.js')).ppmdChunks(chunks(), coder.props, size, { corrupt }); })();
-    case '03030103': return filtered(chunks(), x86Filter(0));
     case BCJ2:
       return (async function* () {
         const { bcj2Chunks } = await import('./bcj2.js');
@@ -351,10 +352,17 @@ function decodeCoder(coder, inputs, size) {
       })();
     default: break;
   }
+  const branch = BRANCH_FILTERS[BRANCHES[coder.id]];
+  if (branch) {
+    // ARM64 and RISC-V can say where the program starts.
+    const start = coder.props.length === 4 ? le32(coder.props, 0) : 0;
+    if ((coder.props.length !== 0 && coder.props.length !== 4) || start % branch.align) throw corrupt(`${name} properties`);
+    return filtered(chunks(), branch.make(start));
+  }
   throw new Error(`the 7z ${name} method isn't supported yet`);
 }
 
-const SUPPORTED = new Set(['00', '21', '030101', '040108', '040109', '040202', '04f71101', '03030103', BCJ2, PPMD, '03', AES]);
+const SUPPORTED = new Set(['00', '21', '030101', '040108', '040109', '040202', '04f71101', ...Object.keys(BRANCHES), BCJ2, PPMD, '03', AES]);
 
 /** Why a folder can't be decoded (an error message), or null. */
 function folderProblem(f) {

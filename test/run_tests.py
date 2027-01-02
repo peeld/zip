@@ -816,6 +816,37 @@ def verify_gzip(work: Path, results: list):
         check(r.returncode == 0, f"gzip -t {r.stderr.strip()}")
 
 
+def branch_code(kind: str, n: int) -> bytes:
+    """Made-up code for a processor: about half of it is the branches its BCJ filter changes, the rest random."""
+    r, out = random.Random(10), bytearray()
+    le, be = (lambda v: v.to_bytes(4, "little")), (lambda v: v.to_bytes(4, "big"))
+    while len(out) < n:
+        v, hit = r.getrandbits(32), r.random() < 0.5
+        if kind == "ia64":  # 16 bytes: what kinds of instruction (5 bits), then three of 41 bits
+            x = r.choice([0x10, 0x12, 0x13, 0x16, 0x17, 0x18, 0x1C])
+            for slot in range(3):
+                x |= ((r.getrandbits(41) & ~(0xF << 37) & ~(7 << 9)) | 5 << 37) << (5 + 41 * slot)
+            out += x.to_bytes(16, "little") if hit else r.randbytes(16)
+        elif not hit:
+            out += r.randbytes(2 if kind in ("armthumb", "riscv") and v & 1 else 4)
+        elif kind == "arm":
+            out += le(v & 0xFFFFFF | 0xEB000000)
+        elif kind == "armthumb":
+            out += bytes([v & 255, 0xF0 | v >> 8 & 7, v >> 16 & 255, 0xF8 | v >> 24 & 7])
+        elif kind == "powerpc":
+            out += be(v & 0x3FFFFFC | 0x48000001)
+        elif kind == "sparc":
+            out += be(r.choice([0x40000000, 0x7FC00000]) | v & 0x3FFFFF)
+        elif kind == "arm64":  # BL; ADRP, near or too far to be changed
+            out += le(r.choice([0x94000000 | v & 0x3FFFFFF, 0x90000000 | v & 0x601FFFFF | r.choice([0, 0xE00000, v & 0xE00000])]))
+        elif kind == "riscv":  # JAL; AUIPC and its pair; what looks like the packer's own form of a pair
+            reg, k = r.randrange(32), r.random()
+            out += (le(0xEF | r.choice([1, 5]) << 7 | v & 0xFFFFF000) if k < 0.3
+                    else le(0x17 | reg << 7 | v & 0xFFFFF000) + le(r.getrandbits(32) & ~0xF8003 | 3 | reg << 15) if k < 0.7
+                    else le(0x3117 | v & 0xFFFFC000) + r.randbytes(4))
+    return bytes(out[:n])
+
+
 def make_xz_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
     """.xz / .lzma from Python's lzma (liblzma) and, if installed, the xz and tar tools.
     Each entry: { file, want (fixture with the expected output), size (from the index; null for .lzma) }."""
@@ -843,6 +874,13 @@ def make_xz_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
     samples = b"".join(int(1000 + 800 * __import__("math").sin(i / 50)).to_bytes(4, "little") for i in range(50_000))
     add("samples.delta.xz", lzma.compress(samples, filters=[{"id": lzma.FILTER_DELTA, "dist": 4}, {"id": lzma.FILTER_LZMA2}]),
         "samples.bin", samples)
+    # The other processors' BCJ filters. An odd size, and not one that ends with an instruction.
+    for kind, fid in (("powerpc", lzma.FILTER_POWERPC), ("ia64", lzma.FILTER_IA64), ("arm", lzma.FILTER_ARM),
+                      ("armthumb", lzma.FILTER_ARMTHUMB), ("sparc", lzma.FILTER_SPARC)):
+        data = branch_code(kind, 200_003)
+        add(f"code.{kind}.xz", lzma.compress(data, filters=[{"id": fid, "start_offset": 4096}, {"id": lzma.FILTER_LZMA2}]), f"code-{kind}.bin", data)
+    for kind in ("arm64", "riscv"):  # Python's liblzma may be too old for these: see test/xz/README.md
+        add(f"code.{kind}.xz", (ROOT / "test" / "xz" / f"{kind}.xz").read_bytes(), f"code-{kind}.bin", branch_code(kind, 4003))
     # Two streams with stream padding between them and after (like `cat a.xz b.xz` plus padding).
     add("multi.xz", lzma.compress(b"part one\n") + b"\0" * 8 + lzma.compress(b"part two\n") + b"\0" * 4,
         "multi.txt", b"part one\npart two\n")
@@ -877,7 +915,15 @@ def make_xz_fixtures(work: Path, src: Path, text: bytes, png: bytes) -> list:
     badcheck[-(12 + index_size + 8)] ^= 1  # first byte of the block's CRC64, just before the index
     (work / "badcheck.xz").write_bytes(badcheck)
     (work / "junk.xz").write_bytes(good + b"junk")
-    (work / "arm.xz").write_bytes(lzma.compress(small, filters=[{"id": lzma.FILTER_ARM}, {"id": lzma.FILTER_LZMA2}]))
+    # An ARM filter with its id changed to one that isn't any filter, and with a start that isn't a multiple of 4.
+    armed = bytearray(lzma.compress(small, filters=[{"id": lzma.FILTER_ARM, "start_offset": 4096}, {"id": lzma.FILTER_LZMA2}]))
+    end = 12 + armed[12] * 4  # of the block header (its size is its first byte), where its CRC32 is
+    assert armed[14:20] == b"\x07\x04\x00\x10\x00\x00"
+    for name, at, value in (("unknown-filter.xz", 14, 0x0C), ("odd-start.xz", 16, 2)):
+        b = bytearray(armed)
+        b[at] = value
+        b[end:end + 4] = zlib.crc32(b[12:end]).to_bytes(4, "little")
+        (work / name).write_bytes(b)
     return xzs
 
 
@@ -2732,6 +2778,27 @@ def make_7z_fixtures(work: Path, src: Path) -> list:
     (work / "hand.7z").write_bytes(hand7z(folders, empties=["empty.txt"]))
     out.append({"file": "hand.7z", "files": {"bin/code.bin": "code.bin", "samples.bin": "samples.bin", "hello.txt": "src/hello.txt",
                 "dir/sub/nested.csv": "src/dir/sub/nested.csv", "empty.txt": "src/empty.txt"}, "links": {}, "dirs": [], "problem": None})
+    # The other processors' BCJ filters, each a folder with a coder that reads what LZMA2 gives.
+    branches, listed = [], {}
+    lz2 = {"id": lzma.FILTER_LZMA2, "dict_size": 1 << 20}
+    for cid, kind, fid in ((b"\x03\x03\x02\x05", "powerpc", lzma.FILTER_POWERPC), (b"\x03\x03\x04\x01", "ia64", lzma.FILTER_IA64),
+                           (b"\x03\x03\x05\x01", "arm", lzma.FILTER_ARM), (b"\x03\x03\x07\x01", "armthumb", lzma.FILTER_ARMTHUMB),
+                           (b"\x03\x03\x08\x05", "sparc", lzma.FILTER_SPARC), (b"\x0a", "arm64", None), (b"\x0b", "riscv", None)):
+        data, props = branch_code(kind, 200_003 if fid else 4003), b""
+        if fid:
+            pack = lzma.compress(data, format=lzma.FORMAT_RAW, filters=[{"id": fid}, lz2])
+        else:  # the LZMA2 data in the .xz, which starts its filter at 4096
+            x = (ROOT / "test" / "xz" / f"{kind}.xz").read_bytes()
+            pack, props = x[12 + (x[12] + 1) * 4:], (4096).to_bytes(4, "little")
+            d = lzma.LZMADecompressor(format=lzma.FORMAT_RAW, filters=[{"id": lzma.FILTER_LZMA2, "dict_size": 8 << 20}])
+            assert len(d.decompress(pack)) == len(data)
+            pack = pack[:-len(d.unused_data)]
+        (work / f"code-{kind}.bin").write_bytes(data)
+        branches.append({"coders": [(cid, props), (b"\x21", bytes([22]))], "sizes": [len(data)] * 2, "pack": pack, "files": [(f"bin/{kind}", data)]})
+        listed[f"bin/{kind}"] = f"code-{kind}.bin"
+    (work / "branches.7z").write_bytes(hand7z(branches))
+    out.append({"file": "branches.7z", "files": listed, "links": {}, "dirs": [], "problem": None})
+    (work / "branch-start.7z").write_bytes(hand7z([dict(branches[-2], coders=[(b"\x0a", b"\x02\0\0\0"), branches[-2]["coders"][1]])]))
     # BCJ2: four packed streams (out of order here), the main one through LZMA. Two files, over 256 KB (lib/bcj2.js's batch).
     jumps = bytes(random.Random(9).choices([0xe8, 0xe9, 0x0f, 0x0f, 0x80, 0x8f, 0x00, 0xff, 0x48, 0x8b], k=400_000))
     (work / "jumps.bin").write_bytes(jumps)
@@ -2778,7 +2845,7 @@ def make_7z_fixtures(work: Path, src: Path) -> list:
         one = {"coders": [aes], "sizes": [len(hello)], "pack": sealed, "files": [("bad.txt", hello)]}
         (work / "aes-damaged.7z").write_bytes(hand7z([dict(one, pack=bytes([sealed[0] ^ 1]) + sealed[1:]), dict(one, files=[("good.txt", hello)])]))
         (work / "aes-rounds.7z").write_bytes(hand7z([dict(one, coders=[(aes[0], bytes([30]))])]))
-    (work / "arm64.7z").write_bytes(hand7z([dict(plain[0], coders=[(b"\x0a", b"")])]))
+    (work / "brotli.7z").write_bytes(hand7z([dict(plain[0], coders=[(b"\x04\xf7\x11\x02", b"")])]))
     # PPMd, packed by 7-Zip 21.07 (order 6, 64 KB), so that it's tested without the tool too.
     shells = b"she sells sea shells by the sea shore; the shells she sells are sea shells, for sure. "
     packed = bytes.fromhex("0072f36e57a4cc571b9632bef495ebc551f79d8ec31c46b58f855c014d623fb80c8edd896dc8f05465675fe2")

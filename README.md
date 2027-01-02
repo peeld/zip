@@ -256,7 +256,7 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 
 ## Limits of lib/squashfs.js
 
-- Reads squashfs 4 (2009 on) with any compressor: gzip, xz (x86 BCJ too),
+- Reads squashfs 4 (2009 on) with any compressor: gzip, xz (BCJ filters too),
   lzma, lzo, lz4, zstd; stored metadata and data, fragments, holes in sparse
   files, symlinks (listed, not extracted), device / fifo / socket nodes
   (listed), hard links (each name is a copy). Not read: squashfs 1-3
@@ -338,9 +338,9 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 
 ## Limits of lib/7z.js
 
-- Methods: LZMA, LZMA2, PPMd, Deflate, BZip2, Copy and zstd, with the x86 BCJ, BCJ2
-  (7-Zip's choice for some .exe / .dll files) and Delta filters. The filters for other
-  processors are listed but not extracted, and the status line says why. Split archives (.7z.001) aren't read.
+- Methods: LZMA, LZMA2, PPMd, Deflate, BZip2, Copy and zstd, with the BCJ (x86, ARM,
+  ARM64, PowerPC, RISC-V, SPARC, IA-64), BCJ2 (7-Zip's choice for some .exe / .dll files) and Delta filters.
+  Brotli and LZ4 (from forks of 7-Zip) are listed but not extracted, and the status line says why. Split archives (.7z.001) aren't read.
 - Solid archives (the default) can only be read from the start of each
   block: viewing or saving one file decodes everything before it.
 - PPMd is slow (about 5 MB/s for text), and one that asks for 2 GB of memory or more isn't read.

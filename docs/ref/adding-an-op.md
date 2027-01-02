@@ -52,7 +52,7 @@ public/
     7z.js                         read7z, open7zEntry, sevenZipWalk, is7z (.7z, decode only)
     7zcrypt.js                    the key for an encrypted .7z (the decryption is in rarcrypt.js)
     bcj2.js                       bcj2Chunks (the BCJ2 x86 filter in a .7z: four streams in, one out)
-    filters.js                    deltaFilter, x86Filter (decode filters shared by xz and 7z)
+    filters.js                    deltaFilter, BRANCH_FILTERS (BCJ, for each processor): decode filters shared by xz and 7z
     brotli.js                     brotli, unbrotli, canBrotli, canUnbrotli (the browser's native codec)
     zlib.js                       zlib, unzlib, zlibInfo, isZlib, adler32, gitObject (native, with lib/inflate.js when that fails)
     decompress.js                 compression, decompress (gzip / xz / zstd / bzip2 / lz4 / lzip / lzop / compress / pbzx around a tar or cpio; loads xz.js / zstd.js / bzip2.js / lz4.js / lzip.js / lzop.js / compress.js / pbzx.js on demand)

@@ -80,9 +80,7 @@ and add their content type to the registry `sniff` list (see
 - [ ] unbrotli / brotli: check Chrome and Safari for native `'brotli'`
   streams (only Firefox 153 was checked). `.tar.br` isn't opened by untar
   (no magic number to sniff; would go by name).
-- [ ] unxz: the other BCJ filters (ARM64 and RISC-V first: kernels and
-  packages for those use them; ARM, ARM-Thumb, PowerPC, IA-64, SPARC are
-  small too). Each is ~50 lines like `x86Filter`.
+- [x] unxz, un7z: the other BCJ filters ([../done/2027-01-01-bcj-filters.md](../done/2027-01-01-bcj-filters.md)).
 - [ ] unxz: speed (~15 MB/s output). The decoder keeps its range-coder state
   in `this.*`; local variables in the hot loop should help a lot. It runs in
   a Web Worker now, so it's only slow, not blocking.
@@ -103,8 +101,6 @@ and add their content type to the registry `sniff` list (see
 - [x] un7z: passwords ([../done/2027-01-01-un7z-passwords.md](../done/2027-01-01-un7z-passwords.md)).
 - [x] un7z: BCJ2 ([../done/2027-01-01-un7z-bcj2.md](../done/2027-01-01-un7z-bcj2.md)).
 - [x] un7z: PPMd ([../done/2027-01-01-un7z-ppmd.md](../done/2027-01-01-un7z-ppmd.md)).
-- [ ] un7z: the ARM64 / ARM /
-  PPC / SPARC / IA-64 / RISC-V filters (shared with the unxz item). (Deflate64 is done.)
 - [ ] un7z: split archives (.7z.001, .002, …): drop all the parts and
   read them as one Blob (`new Blob(parts)`).
 - [ ] un7z: CTime / ATime and Windows attributes (hidden, read-only) are
