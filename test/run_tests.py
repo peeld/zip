@@ -47,7 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TIMEOUT = 180
+TIMEOUT = 480  # seconds, for all the browser tests: a CI runner has half the cores of a desktop, and needs over 180
 
 SOURCES = {
     "hello.txt": b"hello world\n" * 1000,
@@ -6746,6 +6746,9 @@ def csp_check_page(query: str) -> bytes:
             '<script type="module" src="/test/wasm-csp.js"></script>').encode()
 
 
+PROGRESS = []  # (when, what) zip-test.js has said of how far it is
+
+
 def run_firefox(url, until=None, seconds=None):
     """Open url in a throwaway headless Firefox until `until` is set or `seconds` pass."""
     # Snap Firefox can't see /tmp, so keep the throwaway profile in its own area.
@@ -6758,7 +6761,8 @@ def run_firefox(url, until=None, seconds=None):
     try:
         if until is not None:
             if not until.wait(TIMEOUT):
-                sys.exit(f"timed out waiting for browser ({url})")
+                last = f"{PROGRESS[-1][1]} ({time.monotonic() - PROGRESS[-1][0]:.0f} s before)" if PROGRESS else "no checks"
+                sys.exit(f"timed out after {TIMEOUT} s waiting for browser ({url})\nlast heard from zip-test.js: {last}")
         else:
             time.sleep(seconds)
     finally:
@@ -6885,6 +6889,8 @@ def main():
             elif self.path == "/result-audio":
                 audio_result.update(json.loads(body))
                 audio_done.set()
+            elif self.path == "/progress":
+                PROGRESS.append((time.monotonic(), body.decode()))
             elif self.path.startswith("/upload/"):
                 (work / self.path[len("/upload/"):]).write_bytes(body)
             self.send_response(204)

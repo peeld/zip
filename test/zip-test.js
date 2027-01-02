@@ -58,7 +58,14 @@ import { ALGOS, hasher, hashStream, toHex, formatSums, parseSums, sumsFileAlgo, 
 
 const log = [];
 let failed = 0;
-const check = (ok, msg) => { log.push(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) failed++; };
+const check = (ok, msg) => { log.push(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) failed++; progress(msg); };
+// How far it has got, every 2 seconds at most, so that run_tests.py can say where a run that never ends stopped.
+let told = 0;
+function progress(msg) {
+  if (performance.now() - told < 2000) return;
+  told = performance.now();
+  fetch('/progress', { method: 'POST', body: `${log.length} checks, ${failed} failed, at: ${msg}` }).catch(() => {});
+}
 const skip = (msg) => log.push(`SKIP ${msg}`);
 
 const bytes = async (b) => new Uint8Array(await b.arrayBuffer());
@@ -6620,7 +6627,7 @@ async function clipboardTests() {
 }
 
 setOffloadThreshold(0);
-// A stage fails (instead of hanging the runner, which gives up after 180 s in all) if it takes too long.
+// A stage fails (instead of hanging the runner, which gives up after TIMEOUT) if it takes too long.
 const stage = (area, fn, name, ms = 30000) => () => wants(area) && Promise.race([fn(), new Promise((_, no) => setTimeout(() => no(new Error(`${name} timed out`)), ms))]);
 run()
   .then(stage('shell', optionsTests, 'optionsTests'))
