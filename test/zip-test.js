@@ -7,7 +7,8 @@ import { describeFile } from '../public/lib/fileinfo.js';
 import { OPS, GROUPS } from '../public/ops/registry.js';
 import { gzip, gunzip, parseHeader, gunzipName, isGzip } from '../public/lib/gzip.js';
 import { base64Encode, base64Decode, parseDataUrl, unbase64Name } from '../public/lib/base64.js';
-import { videoInfo, videoText, trackTexts } from '../public/lib/video.js';
+import { stills } from '../public/core/stills.js';
+import { videoInfo, videoText, trackTexts, parseTime, clockText, stillName, stillTimes } from '../public/lib/video.js';
 import { sniffType, extForMime, sniffFile, decodedName } from '../public/lib/magic.js';
 import { uuEncode, readUu, openUuEntry } from '../public/lib/uu.js';
 import { hexEncode, hexDecode, hexFormat } from '../public/lib/hex.js';
@@ -2869,6 +2870,46 @@ async function run() {
     const opens = (name, type) => openerFor(OPS, [file(name)], [type])?.id;
     check(opens('a.mp4', 'mp4') === 'video' && opens('x', 'webm') === 'video' && opens('old.mov', null) === 'video' && opens('a.m4a', 'm4a') === 'audio'
       && opens('a.m4a', 'mp4') === 'audio' && opens('a.mp3', 'mp3') === 'audio', 'open: a video goes to video, an .m4a to audio, whatever it says it is');
+    // Stills.
+    const fails = (f) => { try { f(); return ''; } catch (e) { return e.message; } };
+    check(parseTime('1:23.5') === 83.5 && parseTime('83.5s') === 83.5 && parseTime('1:02:03') === 3723 && parseTime(' .5 ') === 0.5
+      && ['', 'x', '1:75', '-1', '1:2:3:4'].every((x) => fails(() => parseTime(x)).includes("isn't a time")), 'parseTime');
+    check(clockText(83.5) === '1:23.50' && clockText(3723.999) === '1:02:03.99' && clockText(0) === '0:00.00' && parseTime(clockText(0.29)) === 0.29
+      && stillName('a.b.mp4', 83.5, 'png') === 'a.b-00-01-23.50.png' && stillName('x', 36000, 'jpg') === 'x-10-00-00.00.jpg', `clockText, stillName (${clockText(3723.999)}, ${stillName('a.b.mp4', 83.5, 'png')})`);
+    check(stillTimes(1, 0.25).join() === '0,0.25,0.5,0.75' && stillTimes(1.01, 0.5).length === 3 && stillTimes(0.2, 5).join() === '0'
+      && fails(() => stillTimes(7200, 1)) === 'that would be 7,200 frames, and 1,000 is the most: try every 7.2 s' && fails(() => stillTimes(5, 0)).includes('0.01 s or more'), 'stillTimes');
+    const pixels = async (blob) => {
+      const b = await createImageBitmap(blob);
+      const c = new OffscreenCanvas(b.width, b.height).getContext('2d');
+      c.drawImage(b, 0, 0);
+      return { w: b.width, h: b.height, d: c.getImageData(0, 0, b.width, b.height).data };
+    };
+    const diff = (a, b) => a.d.reduce((n, x, i) => n + Math.abs(x - b.d[i]), 0) / a.d.length;
+    const want = await pixels(await clip('frame5.png')); // the 6th frame of silent.mp4, by ffmpeg
+    const film = await stills(await clip('silent.mp4'), 'video/mp4');
+    const off = [];
+    for (const time of [0.45, 0.55, 0.65, 0.5]) off.push(diff(await pixels(await film.at(time)), want));
+    film.close();
+    check(off[1] < 4 && off[3] === off[1] && off[1] < off[0] && off[1] < off[2], `stills: the frame at 0.55 s is the one ffmpeg gets (${off.map((x) => x.toFixed(2))})`);
+    const live = await stills(await clip('live.webm'), 'video/webm').catch((e) => e);
+    check(Math.abs(live.seconds - 1) < 0.15, `stills: finds the length of a recording that doesn't say (${live.seconds ?? live.message})`);
+    live.close?.();
+    const bad = await stills(new Blob(['not a video']), 'video/mp4').then(() => '', (e) => e.message);
+    check(bad.includes("can't decode"), `stills: a file that isn't one (${bad})`);
+    const tall = await stills(await clip('turned.mov'), 'video/mp4').catch(() => null);
+    if (tall) {
+      const up = await pixels(await tall.at(0)), flat = await stills(await clip('h264.mp4'), 'video/mp4');
+      const side = await pixels(await flat.at(0));
+      // Turned by 90° to the right, the left side's bottom is the top left corner.
+      let n = 0;
+      for (let y = 0; y < up.h; y += 5) for (let x = 0; x < up.w; x += 5) n += Math.abs(up.d[(y * up.w + x) * 4] - side.d[((side.h - 1 - x) * side.w + y) * 4]);
+      let m = 0;
+      for (let y = 0; y < up.h; y += 5) for (let x = 0; x < up.w; x += 5) m += Math.abs(up.d[(y * up.w + x) * 4] - side.d[(x * side.w + side.w - 1 - y) * 4]);
+      check(up.w === 120 && up.h === 160 && Math.min(n, m) / (24 * 32) < 6, `stills: a turned video comes out turned (${up.w} × ${up.h}, off by ${Math.min(n, m) / 768})`);
+      tall.close();
+      flat.close();
+    } else skip('video: no H.264 decoder for the turned still');
+
     const offered = opsFor(OPS, [file('a.mp4')], ['mp4']).map((o) => o.id);
     check(offered.includes('audio') && offered.indexOf('video') === offered.indexOf('audio') - 1, `opsFor: an .mp4 has video, then audio (${offered})`);
   }
@@ -3216,7 +3257,8 @@ async function run() {
     try {
       const mod = await import(`../public/ops/${op.id}/op.js`);
       const root = document.createElement('div');
-      const api = mod.mount(root);
+      const listed = []; // what an op puts on the list
+      const api = mod.mount(root, { list: (files) => listed.push(...files) });
       check(root.childElementCount > 0, `op ${op.id} mounts`);
       if (op.input) check(typeof api?.addFiles === 'function', `op ${op.id} returns addFiles`);
       if (op.id === 'zip') {
@@ -3259,6 +3301,29 @@ async function run() {
           `video op: says what a file is (${root.textContent})`);
         await give('silent.mp4');
         check(root.textContent.includes('No sound.') && !root.textContent.includes('German') && !shown.hidden && shown.videoWidth === 160, `video op: plays the next one (${root.textContent})`);
+        const field = (text) => [...root.querySelectorAll('label')].find((l) => l.textContent.startsWith(text)).querySelector('input');
+        const until = async (fn) => { for (let i = 0; i < 100 && !fn(); i++) await sleep(50); return fn(); };
+        const names = () => api.products.items.map((p) => p.name).join();
+        api.setOptions({ to: 'jpeg', at: '0.5', quality: 80 });
+        await until(() => !shown.seeking && shown.currentTime === 0.5);
+        check(field('At').value === '0:00.50' && btnIn(root, 'Save frame') && api.getOptions().at === '0.5', `video op: -t shows that frame (${field('At').value})`);
+        btnIn(root, 'Save frame').click();
+        await until(() => api.products.items.length);
+        check(names() === 'silent-00-00-00.50.jpg' && api.products.items[0].blob.type === 'image/jpeg', `video op: saves the frame on show (${names()})`);
+        api.setOptions({ to: 'png', every: '0.25' });
+        btnIn(root, 'Save frames').click();
+        await until(() => api.products.items.length === 5 && !btnIn(root, 'Save frames').disabled);
+        check(names().endsWith('silent-00-00-00.00.png,silent-00-00-00.25.png,silent-00-00-00.50.png,silent-00-00-00.75.png') && root.textContent.includes('silent.mp4 -> 4 frames'),
+          `video op: a frame every 0.25 s (${names()})`);
+        btnIn(root, 'put them on the list').click();
+        btnIn(root, 'put them on the list').click();
+        check(listed.length === 10 && listed[1].file instanceof File && listed[1].file === listed[6].file, `video op: hands them to the list (${listed.length})`);
+        api.setOptions({ every: 'x' });
+        btnIn(root, 'Save frames').click();
+        await until(() => root.querySelector('.error'));
+        check(root.querySelector('.error')?.textContent.includes("'x' isn't a time"), 'video op: a wrong gap is said');
+        api.setOptions({ every: '', at: '9' });
+        check(root.querySelector('.error')?.textContent.includes("it's only 0:01.00 long"), 'video op: a time past the end is said');
         await api.addFiles([{ path: 'x.mp4', file: new File(['not a video'], 'x.mp4') }]);
         check(root.querySelector('.error')?.textContent.includes('not a video this can read') && !shown.hasAttribute('src'), 'video op: a file it can\'t read');
         root.remove();

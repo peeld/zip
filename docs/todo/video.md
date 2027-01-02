@@ -1,11 +1,11 @@
 # Video
 
-What the app could do with video files, in order. Steps 1 and 2 are done; step 3 is next.
+What the app could do with video files, in order. Steps 1 to 3 are done; step 4 is next.
 
 ## Now
 - `file` names the container (MP4, QuickTime, 3GPP, WebM, Matroska, AVI, Ogg Theora), by content.
   For those but AVI and Ogg, the codec, size and length too.
-- `video` plays one and sums it up.
+- `video` plays one, sums it up and saves stills.
 - `audio` takes .mp4, .m4v and .mov: it plays and converts their sound, and says "the video is left out".
 - `zip` stores videos without deflating them again.
 - The viewer plays a video, and gives its size and length.
@@ -29,11 +29,9 @@ See [../done/2027-01-01-video.md](../done/2027-01-01-video.md). Left over:
 - [ ] `audio` could read the sound of a .webm or .mka: `lib/mkv.js` has the headers.
 - [ ] AVI: summary only, if at all. Browsers don't play it.
 
-### 3. Stills
-- [ ] Save the frame on show, or the one at a time (`-t 1:23.5`), as PNG, JPEG or WebP: `<video>`, a seek, a canvas.
-- [ ] A frame every so often (`--every 5`). `sheet` and `animate` can take it from there: a contact sheet
-  of a video, or a short clip as a GIF.
-- Seeking lands on about the right frame, not always the exact one. Exact frames need `VideoDecoder` and our own index (step 2).
+### 3. Stills: done
+See [../done/2027-01-01-video-stills.md](../done/2027-01-01-video-stills.md). Left over:
+- [ ] `sheet clip.mp4` in one step. Now the stills are saved, put on the list, then given to `sheet` or `animate`.
 
 ### 4. Changes without re-encoding
 Needs our own MP4 writer (`lib/mp4.js`): copy the chosen samples, write a new index. MP4 / MOV only.

@@ -23,6 +23,7 @@ public/
     archive.js                    archiveOp: the whole UI for opening an archive (list/view/save/extract all)
     grid.js                       grid: the contact sheet archiveOp shows for images (lazy thumbnails), isImageName, cutMiddle
     pack.js                       packOp: the whole UI for packing files into one archive
+    stills.js                     stills, drawFrame (frames of a video as images)
     products.js                   products: the "made" list on the right (name = download link, [view] [x], [clear])
   lib/                            format/processing libraries shared by several ops
     zip.js                        createZip, readZip, openEntry, peekEntry, entryBlob
@@ -80,7 +81,7 @@ public/
     audio.js                      audioInfo, audioText, tagsText (what a sound file is), audioPlan, keptChannels, channelNotes, OUTPUTS
     pcm.js                        audioLevels, convertAudio (samples read, mixed, resampled, written as WAV / AIFF / FLAC / MP3)
     boxes.js                      boxes, inside, topBoxes, readMoov (the boxes of an MP4, for audio.js and video.js)
-    video.js                      videoInfo, videoText, videoDetails, trackTexts (what a video file is)
+    video.js                      videoInfo, videoText, videoDetails, trackTexts (what a video file is), parseTime, clockText, stillName, stillTimes
     mkv.js                        readMkv (WebM / Matroska headers, for video.js; loaded only for one)
     flac.js                       decodeFlac, flacEncoder
     mp3.js                        mp3Encoder (LAME, public/vendor/lame/)
@@ -245,7 +246,7 @@ Rules:
 
 - `mount(root, ctx)` is called once, the first time the command runs, with an
   empty element. `ctx.open(path, id)` opens it in the op `id`; `ctx.open(path)` runs `open <path>` for a file on the list
-  (the `file` op's "opens with" buttons); `ctx.options` / `ctx.openOptions`
+  (the `file` op's "opens with" buttons); `ctx.list(files)` adds files it made to the list (`video`'s stills); `ctx.options` / `ctx.openOptions`
   are below. Build the UI inside it. If the op has `input`, return
   `{ addFiles(files) }`. It can be called many times (the user drops more
   files) and must be ready as soon as `mount` returns.

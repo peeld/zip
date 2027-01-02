@@ -316,8 +316,8 @@ async function runOp(op, cmd, values = {}, before = []) {
     const mod = await import(`./ops/${op.id}/op.js`);
     body.replaceChildren();
     // `open(path)` lets an op open a file on the list (file's "opens with" column);
-    // `open(path, id)` in that command.
-    const ctx = { open: (path, id) => (id ? openInto(path, id) : run(`open ${quote(path)}`)), ...(op.options ? { options: settings.get(op.id), openOptions: () => editOptions(op) } : {}) };
+    // `open(path, id)` in that command. `list(files)` adds files the op made to the list.
+    const ctx = { list: remember, open: (path, id) => (id ? openInto(path, id) : run(`open ${quote(path)}`)), ...(op.options ? { options: settings.get(op.id), openOptions: () => editOptions(op) } : {}) };
     entry.api = mod.mount(body, ctx) || {};
     entry.api.setFiles?.([...uploaded]);
   } catch (e) {

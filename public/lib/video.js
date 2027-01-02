@@ -324,3 +324,35 @@ export const trackTexts = (info) => info.tracks.filter((t) => t !== info.video).
   const label = { sound: 'Sound', text: 'Subtitles', video: 'Another picture' }[t.kind];
   return `${label}: ${[...what, languageText(t.language), t.name && `“${t.name.slice(0, 100)}”`].filter(Boolean).join(', ')}`;
 });
+
+// ---------------------------------------------------------------- stills
+
+export const MAX_STILLS = 1000; // they're held in memory until they're saved
+
+/** Seconds from '1:23.5', '1:02:03', '83.5' or '83.5s'. */
+export function parseTime(text) {
+  const m = /^(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d*)?|\.\d+)\s*s?$/i.exec(String(text).trim());
+  if (!m || (m[2] != null && Number(m[3]) >= 60) || (m[1] != null && Number(m[2]) >= 60)) throw new Error(`'${text}' isn't a time: type 83.5 or 1:23.5`);
+  return Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3]);
+}
+
+/** '1:23.50', '1:02:03.00': what parseTime reads. Cut off, not rounded up, so it's never past the end. */
+export function clockText(seconds) {
+  const c = Math.floor(seconds * 100 + 1e-6), two = (n) => String(n).padStart(2, '0');
+  const h = Math.floor(c / 360000), m = Math.floor(c / 6000) % 60;
+  return `${h ? `${h}:${two(m)}` : m}:${two(Math.floor(c / 100) % 60)}.${two(c % 100)}`;
+}
+
+/** 'clip-00-01-23.50.png': names that sort by time. */
+export function stillName(fileName, seconds, ext) {
+  const [s, m, h = '0'] = clockText(seconds).split(':').reverse();
+  return `${fileName.replace(/\.[^.]+$/, '')}-${[h, m, s].map((x, i) => x.padStart(i === 2 ? 5 : 2, '0')).join('-')}.${ext}`;
+}
+
+/** The times of a still every `step` seconds, from the first frame. */
+export function stillTimes(seconds, step) {
+  if (!(step >= 0.01)) throw new Error('the gap between frames must be 0.01 s or more');
+  const n = Math.max(1, Math.ceil(seconds / step - 1e-6));
+  if (n > MAX_STILLS) throw new Error(`that would be ${n.toLocaleString('en')} frames, and ${MAX_STILLS.toLocaleString('en')} is the most: try every ${Math.ceil(seconds / MAX_STILLS * 100) / 100} s`);
+  return Array.from({ length: n }, (_, i) => i * step);
+}

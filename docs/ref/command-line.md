@@ -108,6 +108,7 @@ loading the op. The ops with options:
 | `animate` | `[to]`, `-n <name>`, `-d <ms>` (each image), `--loop <n>` (0: forever), and `convert`'s `-q`, `-w`, `-h`, `-b`, `-c`, `--no-dither` |
 | `sheet` | `[to]`, `-n <name>`, `-c <columns>`, `-w <px>` (a tile), `-b <colour>`, `--no-labels`, `-q <1-100>` |
 | `pdf` | `[paper]` (`fit`, `a4`, `letter`, `a3`, `a5`, `legal`), `-n <name>`, `-m <mm>`, `-q <1-100>` (JPEGs where that's smaller) |
+| `video` | `[to]` (`png`, `jpeg`, `webp`: a saved frame), `-t <time>` (`1:23.5`), `-e <seconds>` (a frame every so often), `-q <1-100>` |
 | `audio` | `[to]` (`wav`, `flac`, `mp3`, `aiff`), `-c keep\|mono\|split`, `-k all\|active\|1,3-4` (channels), `-r <Hz>`, `-b 16\|24\|32\|float`, `-q <kb/s>` (MP3), `--no-tags` |
 | `encode` / `decode` | `[format]` |
 | `zip` | `[name]`, `--compress` / `-0` (store) |

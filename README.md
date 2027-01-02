@@ -33,7 +33,7 @@ frames, pages or layers of a single file (`sheet jpeg -c 6`), with a preview fir
 each, JPEGs without recompressing them (`pdf a4 -m 10`; `-q 80` for a smaller file). PDFs are only written, not read. `crop` cuts an image, or
 every frame of an animation, down to a box you drag on its preview (`crop 16:9` keeps the shape).
 `video` plays a video file (MP4, QuickTime, WebM, Matroska) and says its codec, size, frame rate and length, and what sound and
-subtitles it has. `audio` plays a sound file (WAV, AIFF, AU, FLAC, MP3, AAC / M4A, Ogg, Opus), says what each channel holds, and
+subtitles it has. It saves the frame on show, the one at a time (`video -t 1:23.5`), or one every few seconds (`video jpeg -e 5`). `audio` plays a sound file (WAV, AIFF, AU, FLAC, MP3, AAC / M4A, Ogg, Opus), says what each channel holds, and
 writes it as WAV, FLAC, MP3 or AIFF: merged to mono (`audio mp3 -c mono`), a file a channel (`-c split`), or
 without the empty channels (`-k active`). Run it first, as with `convert`, or use `open`.
 `frames` (or `layers`) lists the layers of an OpenRaster or Photoshop file,
@@ -64,7 +64,7 @@ public/              deploy this folder as the web root
   net/fetch.html     the network frame: fetches a URL typed at the prompt (the only part that can connect)
   style.css
   .htaccess          security headers for Apache
-  core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, about, wasm, player, sound, decode-audio)
+  core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, about, wasm, player, stills, sound, decode-audio)
   lib/               shared processing libraries (fileinfo.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, cr3.js, iso.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, boxes.js, video.js, mkv.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (lame: MP3 writing)
   ops/registry.js    list of ops (id = command name), in help order

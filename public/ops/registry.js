@@ -238,8 +238,14 @@ export const OPS = [
     ],
     aliases: { img2pdf: '', topdf: '' } },
   // Before audio, which takes an .mp4 too: `open` runs the first. `except`: an .m4a that only says it's an MP4.
-  { id: 'video', group: 'audio', title: 'Play and inspect video', description: 'Play a video file (MP4, QuickTime, WebM, Matroska) and see its codec, size, frame rate and length, and its sound and subtitle tracks.',
-    input: { accept: '.mp4,.m4v,.mov,.qt,.3gp,.3g2,.webm,.mkv,video/*', except: '.m4a,.m4b', sniff: ['mp4', 'mov', 'webm', 'mkv'] } },
+  { id: 'video', group: 'audio', title: 'Play and inspect video', description: 'Play a video file (MP4, QuickTime, WebM, Matroska) and see its codec, size, frame rate and length, and its sound and subtitle tracks. Save the frame on show, or one every few seconds, as an image.',
+    input: { accept: '.mp4,.m4v,.mov,.qt,.3gp,.3g2,.webm,.mkv,video/*', except: '.m4a,.m4b', sniff: ['mp4', 'mov', 'webm', 'mkv'] },
+    options: [
+      { name: 'to', positional: true, type: 'choice', default: 'png', help: 'the format of a saved frame', values: [['png', 'PNG'], ['jpeg', 'JPEG'], ['webp', 'WebP']], aliases: { jpg: 'jpeg' } },
+      { name: 'at', short: 't', type: 'text', what: 'time', placeholder: '1:23.5', remember: false, help: 'the frame to show and save, by its time' },
+      { name: 'every', short: 'e', type: 'text', what: 'seconds', placeholder: 'off', remember: false, help: 'save a frame every so many seconds, from the first' },
+      { name: 'quality', short: 'q', type: 'int', min: 1, max: 100, default: 90, help: 'JPEG / WebP quality' },
+    ] },
   // Like convert, takes sound only while it's the running command: a dropped song still goes to zip.
   { id: 'audio', group: 'audio', title: 'Play, inspect and convert sound', description: 'Play a sound file, see what each channel holds, and write it as WAV, FLAC, MP3 or AIFF: merged to mono, split into channels, or without the empty ones.',
     input: { accept: '.wav,.wave,.bwf,.rf64,.aif,.aiff,.aifc,.au,.snd,.flac,.mp3,.mp2,.aac,.m4a,.m4b,.mp4,.m4v,.mov,.ogg,.oga,.opus,audio/*',

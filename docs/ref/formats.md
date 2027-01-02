@@ -1265,7 +1265,8 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - **Bits and HDR** come from the codec's own header (`avcC`, `hvcC`, `av1C`, `vpcC`) and `colr`: transfer 16 (PQ) or 18 (HLG) is HDR.
 - **AAC channels** come from the header inside `esds`. The sample description often says 2 whatever there are.
 - **WebM / Matroska.** EBML: an id, a length, then data. Only Info and Tracks are read. A live recording gives its parts no
-  length, and often no duration. A track with no language is meant to be English, by the spec; we leave it unsaid.
+  length, and often no duration. **Stills** (`core/stills.js`): a second `<video>`, out of sight, is sought to each time and drawn on a canvas.
+  Seeking far past the end finds the length of a recording that doesn't give it. A track with no language is meant to be English, by the spec; we leave it unsaid.
 
 ## Sound (`lib/audio.js`, `lib/pcm.js`, `lib/flac.js`, `lib/mp3.js`)
 `audioInfo(file)` reads headers only. `core/sound.js` `openSound(file)` puts the rest together for the op and the viewer.

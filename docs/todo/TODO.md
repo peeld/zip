@@ -65,4 +65,4 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
 
 ## Later
 - [ ] Command line follow-ups: a `history` command, `help` usage text and a `man` alias, `tar` / `cpio` compressors past gzip, saying where dropped files went, a `theme` command. (`help` completion, per-op aliases and saved history are done.) See [commands.md](commands.md).
-- [ ] Video: the preview and the `video` summary are done ([../done/2027-01-01-video.md](../done/2027-01-01-video.md)). Next, stills, then trimming and the like without re-encoding. See [video.md](video.md).
+- [ ] Video: the preview, the `video` summary and stills are done ([../done/2027-01-01-video-stills.md](../done/2027-01-01-video-stills.md)). Next, trimming and the like without re-encoding. See [video.md](video.md).
