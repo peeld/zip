@@ -950,7 +950,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - **OpenEXR (`lib/exr.js`)**, loaded only for one (`76 2F 31 01`). Little-endian.
   A version number with flags (0x200 tiles, 0x800 deep, 0x1000 several parts),
   a header of named attributes a part, then a table of 64-bit block offsets a part, then the blocks.
-  - A block is a few rows (1, 16 for ZIP and PXR24 or 32 for PIZ) or a tile, and starts with its
+  - A block is a few rows (1, 16 for ZIP and PXR24 or 32 for PIZ and B44) or a tile, and starts with its
     place (and its part, when there are several) and its size. In it, row by row, each channel's
     numbers for that row, channels in name order. An offset of 0 is a block that was never written.
   - RLE and ZIP: the bytes are split into even ones then odd ones, then each is
@@ -967,6 +967,13 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
       in 6 bits each (59 to 63 are runs of unused symbols), then the codes, top bit first. The last symbol means
       "repeat the last number", with an 8-bit count. Codes are up to 58 bits, and the longest have the lowest values.
     - To check a change, save files as PIZ with OpenEXR's library: `test/exr/topiz.cpp`.
+  - B44 (`lib/b44.js`) packs only 16-bit floats, and is lossy; other numbers are as they are. One channel comes
+    after another, each in 4 × 4s (past the right and bottom edges, the last pixel again).
+    - A 4 × 4 is 14 bytes: the first number, a 6-bit shift, and 15 6-bit steps (- 32, times 2^shift): down the left
+      column, then across. The numbers are the float's bits, changed so that a bigger one is a bigger float.
+    - B44A is the same, but 16 equal pixels take 3 bytes: a shift of 13 or more says so. Either is read in both.
+    - A channel the header calls perceptually linear (`pLinear`) is kept as e^(v / 8). No other compression minds that flag.
+    - A block the size of an uncompressed one is taken for one, as OpenEXR does.
   - Smaller copies (mipmaps, ripmaps) come after the full-size tiles in the table, so they're never reached.
   - `dataWindow` is the stored area, `displayWindow` the frame; either can be the larger.
   - Channels: the layer is the name up to the last dot. `pictures` groups them.

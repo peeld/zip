@@ -9,8 +9,8 @@
 // An image here is a group of channels that make a picture: a layer's R, G, B
 // and A, its X, Y and Z, or one channel alone, as grey. The likeliest to be *the* picture is first.
 //
-// Read: no compression, RLE, ZIP (1 or 16 rows at a time), PXR24 and PIZ (lib/piz.js).
-// The rest (B44, DWA, …) are refused by name.
+// Read: no compression, RLE, ZIP (1 or 16 rows at a time), PXR24, PIZ (lib/piz.js)
+// and B44 and B44A (lib/b44.js). The rest (DWA, HTJ2K) are refused by name.
 
 const le32 = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
 
@@ -19,8 +19,8 @@ const MAX_IMAGES = 10000;
 const MAX_HEADER = 64 << 20;
 
 const COMPRESSIONS = ['uncompressed', 'RLE', 'ZIP (single rows)', 'ZIP', 'PIZ', 'PXR24', 'B44', 'B44A', 'DWAA', 'DWAB', 'HTJ2K', 'HTJ2K'];
-const ROWS = [1, 1, 1, 16, 32, 16]; // rows in a block, for the ones read
-const RLE = 1, PIZ = 4, PXR24 = 5;
+const ROWS = [1, 1, 1, 16, 32, 16, 32, 32]; // rows in a block, for the ones read
+const RLE = 1, PIZ = 4, PXR24 = 5, B44 = 6; // and B44A, 7
 const UINT = 0, HALF = 1, FLOAT = 2; // pixel types
 
 const damaged = (what) => new Error(`can't decode this image: damaged OpenEXR file (${what})`);
@@ -78,7 +78,7 @@ async function readHeaders(blob) {
   }
 }
 
-/** A chlist: [{ name, type, bytes, xs, ys }], in the order they're stored. */
+/** A chlist: [{ name, type, bytes, xs, ys, linear }], in the order they're stored. `linear` only matters to B44: see lib/b44.js. */
 function channelList(b, { at, size }) {
   const out = [], end = at + size;
   for (let i = at; i < end && b[i];) {
@@ -86,7 +86,7 @@ function channelList(b, { at, size }) {
     if (stop < 0 || stop + 17 > end) throw damaged('its channel list');
     const type = le32(b, stop + 1), xs = le32(b, stop + 9), ys = le32(b, stop + 13);
     if (type > 2 || !xs || !ys || xs > 16 || ys > 16) throw damaged('its channel list');
-    out.push({ name: new TextDecoder().decode(b.subarray(i, stop)), type, bytes: type === HALF ? 2 : 4, xs, ys });
+    out.push({ name: new TextDecoder().decode(b.subarray(i, stop)), type, bytes: type === HALF ? 2 : 4, xs, ys, linear: b[stop + 5] !== 0 });
     i = stop + 17;
   }
   return out;
@@ -404,6 +404,7 @@ export async function readExr(blob, check, k = 0) {
   const used = [...im.colour, im.a];
   const lines = used.map(() => null);
   const unpiz = compression === PIZ && (await import('./piz.js')).unpiz;
+  const unb44 = compression >= B44 && (await import('./b44.js')).unb44;
 
   for (let n = 0; n < at.length; n++) {
     const tx = n % across, ty = Math.floor(n / across);
@@ -419,7 +420,7 @@ export async function readExr(blob, check, k = 0) {
     if ((multi && le32(b, 0) !== im.index) || (tile ? le32(b, q) !== tx || le32(b, q + 4) !== ty : (le32(b, q) | 0) !== y0)) {
       throw damaged("a block isn't where it says");
     }
-    const planes = channels.map((c) => ({ nx: samples(x0, w, c.xs), ny: samples(y0, h, c.ys), words: c.bytes / 2, ys: c.ys, bytes: c.bytes, kept: compression === PXR24 && c.type === FLOAT ? 3 : c.bytes }));
+    const planes = channels.map((c) => ({ nx: samples(x0, w, c.xs), ny: samples(y0, h, c.ys), words: c.bytes / 2, ys: c.ys, bytes: c.bytes, half: c.type === HALF, linear: c.linear, kept: compression === PXR24 && c.type === FLOAT ? 3 : c.bytes }));
     const want = planes.reduce((n, c) => n + c.nx * c.ny * c.bytes, 0);
     const packed = planes.reduce((n, c) => n + c.nx * c.ny * c.kept, 0); // what Deflate gives: less than `want` for PXR24's floats
     // Deflate can't shrink more than 1032 times, and PIZ about 450: don't make room for what can't be there.
@@ -428,6 +429,7 @@ export async function readExr(blob, check, k = 0) {
     if (raw.length < size) continue;
     if (size < want) {
       if (unpiz) raw = unpiz(raw, want, planes, y0, h);
+      else if (unb44) raw = unb44(raw, want, planes, y0, h);
       else if (compression === PXR24) raw = unpxr24(await inflate(raw, packed, 'PXR24'), want, planes, y0, h);
       else raw = unmix(compression === RLE ? unrle(raw, want) : await inflate(raw, want));
     }

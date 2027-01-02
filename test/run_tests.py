@@ -3979,9 +3979,44 @@ def exr_pxr24(rows: list, raw: bytes) -> bytes:
     return packed if len(packed) < len(raw) else raw
 
 
+def exr_b44(planes: list, raw: bytes, flat: bool) -> bytes:
+    """A block as B44 (or B44A: `flat`) keeps it. `planes`: (format, perceptually linear, rows of numbers) for each channel.
+    Each 4 × 4 of a half channel: its first number, a shift, and 15 rounded 6-bit steps."""
+    packed = b""
+    for form, linear, rows in planes:
+        if form != "e":
+            packed += b"".join(struct.pack(f"<{len(r)}{form}", *r) for r in rows)
+            continue
+        if linear: # kept as e^(v / 8)
+            rows = [[math.exp(v / 8) for v in r] for r in rows]
+        codes = [struct.unpack(f"<{len(r)}H", struct.pack(f"<{len(r)}e", *r)) for r in rows]
+        # In order of size; not a number and infinity are 0.
+        codes = [[0x8000 if v & 0x7c00 == 0x7c00 else v ^ 0xffff if v & 0x8000 else v | 0x8000 for v in r] for r in codes]
+        for y in range(0, len(codes), 4):
+            for x in range(0, len(codes[0]), 4):
+                t = [codes[min(y + j, len(codes) - 1)][min(x + i, len(codes[0]) - 1)] for j in range(4) for i in range(4)]
+                top, shift = max(t), 0
+                while True:
+                    half = (1 << shift) >> 1
+                    d = [(top - v + half - (1 if shift and not (top - v) >> shift & 1 else 0)) >> shift for v in t] # a tie goes to the even one
+                    steps = [d[i] - d[i + 4] + 32 for i in (0, 4, 8)] + [d[4 * j + i] - d[4 * j + i + 1] + 32 for i in range(3) for j in range(4)]
+                    if 0 <= min(steps) and max(steps) < 64:
+                        break
+                    shift += 1
+                if flat and set(steps) == {32}:
+                    packed += struct.pack(">HB", t[0], 0xfc)
+                    continue
+                n = shift
+                for s in steps:
+                    n = n << 6 | s
+                packed += struct.pack(">H", t[0] if linear else (top - (d[0] << shift)) & 0xffff) + n.to_bytes(12, "big")
+    return packed if len(packed) < len(raw) else raw
+
+
 def exr_file(parts: list, *, unwritten=()) -> bytes:
     """An .exr by the documented layout. A part: { size: (w, h), channels: { name: (format 'e' / 'f' / 'I', value(x, y)) },
     how (compression), at (the data window's corner), view (the display window: x0, y0, x1, y1), step ({ name: 2 }: every second pixel),
+    linear (names of the perceptually linear channels, which only B44 minds),
     tile (w, h), mips (an extra level, of 0x99), down (rows stored bottom first), name, type, attrs: [(name, type, bytes)] }.
     `unwritten`: blocks of the first part whose offset is 0, as in a render that was stopped."""
     many = len(parts) > 1
@@ -3991,12 +4026,20 @@ def exr_file(parts: list, *, unwritten=()) -> bytes:
         (w, h), (x0, y0) = p["size"], p.get("at", (0, 0))
         how, step, tile, names = p.get("how", 0), p.get("step", {}), p.get("tile"), sorted(p["channels"])
         window = (x0, y0, x0 + w - 1, y0 + h - 1)
-        chans = b"".join(n.encode() + b"\0" + struct.pack("<4I", "Ief".index(p["channels"][n][0]), 0, step.get(n, 1), step.get(n, 1)) for n in names)
+        chans = b"".join(n.encode() + b"\0" + struct.pack("<4I", "Ief".index(p["channels"][n][0]), n in p.get("linear", ()), step.get(n, 1), step.get(n, 1)) for n in names)
 
         def block(bx, by, bw, bh):
             rows = [(p["channels"][n][0], [p["channels"][n][1](x, y) for x in range(bx, bx + bw) if x % step.get(n, 1) == 0])
                     for y in range(by, by + bh) for n in names if y % step.get(n, 1) == 0]
             raw = b"".join(struct.pack(f"<{len(values)}{form}", *values) for form, values in rows)
+            if how in (6, 7):
+                planes = []
+                for n in names:
+                    form, value = p["channels"][n]
+                    lines = [[value(x, y) for x in range(bx, bx + bw) if x % step.get(n, 1) == 0] for y in range(by, by + bh) if y % step.get(n, 1) == 0]
+                    if lines and lines[0]:
+                        planes.append((form, n in p.get("linear", ()), lines))
+                return exr_b44(planes, raw, how == 7)
             return exr_pxr24(rows, raw) if how == 5 else exr_squash(raw, how)
 
         made = []
@@ -4007,7 +4050,7 @@ def exr_file(parts: list, *, unwritten=()) -> bytes:
             if p.get("mips"):
                 made.append((struct.pack("<4I", 0, 0, 1, 1), b"\x99" * 40))
         else:
-            rows = 16 if how > 2 else 1
+            rows = 32 if how in (4, 6, 7) else 16 if how > 2 else 1
             made = [(struct.pack("<i", y), block(x0, y, w, min(rows, y0 + h - y))) for y in range(y0, y0 + h, rows)]
         blocks.append([(struct.pack("<I", number) if many else b"") + where + struct.pack("<I", len(data)) + data for where, data in made])
         heads += attr("channels", "chlist", chans + b"\0") + attr("compression", "compression", bytes([how]))
@@ -4046,7 +4089,7 @@ def layered_exr() -> bytes:
     diffuse = {n: c for n, c in exr_channels(pattern(w, h), "diffuse.").items() if n != "diffuse.A"}
     return exr_file([
         {"name": "main", "size": (w, h), "how": 3, "channels": {**diffuse, **exr_channels(alpha_pattern(w, h)), "Z": ("f", lambda x, y: x / 39)}},
-        {"name": "extra", "size": (20, 10), "how": 6, "channels": {"Y": ("e", lambda x, y: 0)}}])
+        {"name": "extra", "size": (20, 10), "how": 8, "channels": {"Y": ("e", lambda x, y: 0)}}])
 
 
 def piz_files() -> dict:
@@ -4110,6 +4153,16 @@ def make_exr_fixtures(d: Path):
     add("pxr24-uint", "one channel whole numbers, 32-bit, PXR24", lambda x, y: grey(x % 2), {"size": (40, 20), "how": 5, "channels": {"id": ("I", lambda x, y: x % 2)}})
     # All one colour: a 32-bit float block shrinks by a third more than Deflate alone can, and isn't taken for a damaged one.
     add("pxr24-flat", "grey float, 32-bit, PXR24", lambda x, y: (0, 0, 0, 255), {"size": (4000, 16), "how": 5, "channels": {"Y": ("f", lambda x, y: 0)}})
+    # B44 loses a little wherever neighbours differ much, so these are smooth, and not too near 0. 37 × 35 isn't a whole number of 4 × 4s.
+    soft = {"R": ("e", lambda x, y: 0.25 + x / 64), "G": ("e", lambda x, y: 0.25 + y / 64), "B": ("e", lambda x, y: 0.5)}
+    softer = lambda x, y: (linear_srgb(0.25 + x / 64), linear_srgb(0.25 + y / 64), linear_srgb(0.5), 255)
+    for how, label in [(6, "B44"), (7, "B44A")]:
+        add(f"half{how}", f"RGB float, 16-bit, {label}", softer, {"size": (37, 35), "how": how, "channels": soft})
+        # The other number types are stored as they are, and a linear channel as a logarithm.
+        add(f"b44-tiles{how}", f"RGB float, 32-bit, {label}", softer, {"size": (37, 35), "how": how, "tile": (16, 10), "linear": ["G", "R"],
+            "channels": {**soft, "B": ("f", lambda x, y: 0.5), "AA": ("I", lambda x, y: x * 99999)}})
+    add("b44-dark", "RGB float, 16-bit, B44", lambda x, y: (0, 255 * (y < 4), 0, 255), {"size": (8, 8), "how": 6, "linear": ["R"],
+        "channels": {"R": ("e", lambda x, y: -3 - x / 8), "G": ("e", lambda x, y: 9 if y < 4 else -9), "B": ("e", lambda x, y: float("inf"))}})
     add("normal", "XYZ float, 16-bit, ZIP (single rows)", lambda x, y: (linear_srgb(x / 9 - 0.5), 255, linear_srgb(y / 9), 255),
         {"size": (10, 10), "how": 2, "channels": {"N.X": ("e", lambda x, y: x / 9 - 0.5), "N.Y": ("e", lambda x, y: 1), "N.Z": ("e", lambda x, y: y / 9)}})
 
@@ -4120,7 +4173,9 @@ def make_exr_fixtures(d: Path):
         v = luma(x, y)
         r, b = (red(x, y) + 1) * v, (blue(x, y) + 1) * v
         return linear_srgb(r), linear_srgb((v - 0.2126 * r - 0.0722 * b) / 0.7152), linear_srgb(b), 255
-    for how, label in [(0, "uncompressed"), (3, "ZIP"), (5, "PXR24")]:
+    for how, label in [(0, "uncompressed"), (3, "ZIP"), (5, "PXR24"), (6, "B44")]:
+        if how == 6:
+            luma, red, blue = (lambda x, y: 0.25 + x / 64), (lambda x, y: 0.25 + (x // 2) / 64), (lambda x, y: -0.25 - (y // 2) / 64)
         add(f"chroma{how}", f"luma and chroma float, 16-bit, {label}", chroma, {"size": (24, 20), "at": (4, 2), "how": how, "step": {"RY": 2, "BY": 2},
             "channels": {"Y": ("e", luma), "RY": ("e", red), "BY": ("e", blue)}})
 
