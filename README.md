@@ -431,7 +431,7 @@ the first page of a TIFF (or `-f`'s), the merged image of a layered file (or
 - File names that aren't UTF-8 are read as CP437, CP850 or Windows-1252,
   whichever gives the fewest odd characters. If they come out garbled, pick
   the code page: `unzip -O shift-jis`, `-O cp866` (`help unzip` lists them).
-  A password that isn't ASCII is tried in that page too.
+  A password that isn't ASCII is tried in that page too, and if it's wrong the error points to `-O`.
   Greek, Turkish, Hebrew, Arabic and Thai pages aren't there.
 - A created zip is built as a Blob before it is saved. Chrome spills large
   Blobs to disk; other browsers may run out of memory on archives of several GB.

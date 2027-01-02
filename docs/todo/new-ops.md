@@ -121,6 +121,7 @@ and add their content type to the registry `sniff` list (see
 - [x] unzip: non-ASCII passwords from Windows, in an old code page ([../done/2027-01-01-zip-code-pages.md](../done/2027-01-01-zip-code-pages.md)).
 - [x] unzip: an option for the code page of names ([../done/2027-01-01-unzip-names-option.md](../done/2027-01-01-unzip-names-option.md)).
 - [x] unzip: the chosen code page is tried for the password too (a Cyrillic one set on Windows; same file).
+- [x] unzip: a wrong password that isn't ASCII points to `-O` ([../done/2027-01-01-unzip-password-hint.md](../done/2027-01-01-unzip-password-hint.md)).
 - [ ] unzip: encrypted xz / zstd entries are decrypted whole into a Blob
   before decoding (those decoders take a Blob). Let `unxz` / `unzstd` take a
   source, like `inflateChunks`.

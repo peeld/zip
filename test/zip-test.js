@@ -204,12 +204,19 @@ async function run() {
           const got = await entryBlob(old, x, undefined, { password: z.password, page: z.page ?? undefined }).then((b) => b.text(), (err) => err.message);
           if (got === `file ${i}\n`) ok++;
         }
-        check(ok === z.count && await msg(entryBlob(old, entries[0], undefined, { password: 'Ünrecht' })) === 'wrong:0.txt: wrong password',
+        check(ok === z.count && await msg(entryBlob(old, entries[0], undefined, { password: 'Ünrecht' }))
+          === 'wrong:0.txt: wrong password. If it was set on Windows in another language, pick its code page with -O (-O cp866 for Russian, say)',
           `${z.file}: ${ok}/${z.count} files open with a non-ASCII password`);
         if (z.page) {
           const open = await Promise.all(entries.map((x) => entryBlob(old, x, undefined, { password: z.password }).then(() => 1, () => 0)));
           check(!open.includes(1), `${z.file}: the password needs the code page`);
         }
+      }
+      {
+        const ru = await fx2('hand-zc-cp1251.zip');
+        const m = await msg(entryBlob(ru, (await readZip(ru))[0], undefined, { password: 'Пароль', page: 'koi8-r' }));
+        check(m === 'wrong:0.txt: wrong password. If it was set on Windows in a code page other than koi8-r, pick that one with -O',
+          `zip: a wrong password in a chosen page names the page (${m})`);
       }
       // Characters only the Windows version of a page has, or that have two codes in it (checked against Python's cp949, cp950, and Microsoft's cp932).
       for (const [page, ch, want] of [['cp1252', 'Œ', '8c'], ['euc-kr', '갂', '8141'], ['euc-kr', '€', 'a2e6'], ['big5', '十', 'a451'],
@@ -3887,7 +3894,7 @@ async function run() {
             for (let i = 0; i < 30 && !root.querySelector('.viewer')?.textContent.includes(want); i++) await sleep(100);
             return root.querySelector('.viewer')?.textContent.includes(want);
           };
-          check(await view('wrong password'), 'unzip op: a Cyrillic password is wrong without the code page');
+          check(await view('pick its code page with -O'), 'unzip op: a Cyrillic password is wrong without the code page, and the error names -O');
           await api.setOptions({ names: 'cp866' });
           check(shows('The code page is only used for the password') && await view('file 0'), 'unzip op: -O cp866 opens it, though the program wrote CP1251');
           await api.setOptions({ names: 'auto' });

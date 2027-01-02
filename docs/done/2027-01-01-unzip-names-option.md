@@ -17,5 +17,5 @@ Tests: area `zip` has zips made by hand, for names in each page and for password
 The encoder was also compared with Python's, in Node. In Shift-JIS a few hundred characters have two codes, and we write the one Windows does, not Python's.
 Areas run: zip, files, shell, lazy, csp, url, viewer. The full suite wasn't run.
 
-Not done: Greek, Turkish, Hebrew, Arabic and Thai pages. Without `-O`, a Cyrillic password set on Windows
-is "wrong password", with no hint about the option. AES passwords in a code page use the same code but have no test. Nothing was tried on a zip made by a real Windows. Chrome and Safari are untested.
+Not done: Greek, Turkish, Hebrew, Arabic and Thai pages. The hint about `-O` for a wrong password came later:
+[2027-01-01-unzip-password-hint.md](2027-01-01-unzip-password-hint.md). AES passwords in a code page use the same code but have no test. Nothing was tried on a zip made by a real Windows. Chrome and Safari are untested.

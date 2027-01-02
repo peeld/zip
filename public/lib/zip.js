@@ -45,6 +45,15 @@ function passwordError(message, password) {
   return Object.assign(new Error(message), { password });
 }
 
+const NOT_ASCII = /[^\x00-\x7f]/;
+
+/** What to add to a "wrong password" error: an old code page may be why, but only for a password that isn't ASCII. */
+function pageHint(password, page) {
+  if (!NOT_ASCII.test(password)) return '';
+  return page ? `. If it was set on Windows in a code page other than ${page}, pick that one with -O`
+    : '. If it was set on Windows in another language, pick its code page with -O (-O cp866 for Russian, say)';
+}
+
 // ---------------------------------------------------------------- CRC-32
 
 // Pass-through stream that computes CRC-32 + byte count of everything flowing
@@ -376,7 +385,7 @@ export async function openEntry(blob, entry, onBytes, { password, page } = {}) {
     const decoded = offload('zip', data, { method: entry.method, size: entry.size, name: entry.name, crypt });
     // AE-2 leaves the CRC out (0): the MAC checks the data instead.
     return tap(decoded, entry.aes?.version === 2 ? undefined : entry.crc,
-      () => passwordError(`${entry.name}: CRC mismatch: a wrong password, or the archive is corrupt`, 'wrong'));
+      () => passwordError(`${entry.name}: CRC mismatch: a wrong password, or the archive is corrupt${pageHint(password, page)}`, 'wrong'));
   }
   const data = blob.slice(start, start + entry.compressedSize);
   // Stored and Deflate are native; the others are our JS decoders, run in a worker.
@@ -395,9 +404,9 @@ async function decryption(blob, entry, start, password, page) {
   const { zipCryptoInit, aesKeys, aesSaltSize, AES_MAC_SIZE } = await import('./zipcrypt.js');
   // UTF-8 first (Info-ZIP, 7-Zip on Linux), then what Windows programs may have used for é.
   const ways = [enc.encode(password)];
-  if (/[^\x00-\x7f]/.test(password)) ways.push(...(await import('./codepage.js')).passwordBytes(password, page));
+  if (NOT_ASCII.test(password)) ways.push(...(await import('./codepage.js')).passwordBytes(password, page));
   const end = start + entry.compressedSize;
-  const wrong = () => passwordError(`${entry.name}: wrong password`, 'wrong');
+  const wrong = () => passwordError(`${entry.name}: wrong password${pageHint(password, page)}`, 'wrong');
   const cut = () => new Error(`${entry.name}: the encrypted data is cut off`);
   if (entry.aes) {
     const at = start + aesSaltSize(entry.aes.strength) + 2;

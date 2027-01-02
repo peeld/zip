@@ -160,6 +160,7 @@ compression method works under either one.
   pass, `bestFit` tries both on up to 8 other files of the archive.
   With no other file to ask, UTF-8 goes first.
   A page chosen with `-O` is tried right after UTF-8, then its partner (`also` in `NAME_PAGES`: CP866 and Windows-1251, CP852 and Windows-1250).
+  When none fits, the "wrong password" error says to pick a page with `-O` (`pageHint`). An ASCII password gets no such hint: it's the same in every page.
   `encoderOf` makes the reverse table from `TextDecoder`. Where a character has two codes it gives the one Windows writes.
 - **Checked before any data:** `openEntry` throws an error with
   `password: 'needed'` or `'wrong'`, which the panel answers by focusing the
