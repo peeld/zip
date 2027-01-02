@@ -159,6 +159,7 @@ def make_fixtures(work: Path) -> dict:
         sqfs = pool.submit(make_squashfs_fixtures, work)
         images = pool.submit(make_image_fixtures, work)
         unpdfs = pool.submit(make_unpdf_fixtures, work)
+        pool.submit(make_pdfpages_fixtures, work).result()
     lhas, xzs, cabs, inflates, zstds, sevenzips, compresses, lz4s, \
         lzips, lzops, xars, bzip2s, isos, udfs, sqfs, images, unpdfs, rars = (f.result() for f in (
             lhas, xzs, cabs, inflates, zstds, sevenzips, compresses, lz4s,
@@ -4497,6 +4498,65 @@ def make_unpdf_fixtures(work: Path) -> dict:
     return {"files": files, "stored": stored, "count": len(page1), "odd": f"page-1-{page1.index(odd) + 1}.png"}
 
 
+def make_pdfpages_fixtures(work: Path):
+    """pdfpages/a.pdf: five pages ("a1" to "a5") that take their size, turn and fonts from the page tree, with links, bookmarks, a form
+    and a hidden layer. b.pdf: two pages, a form with the same field name, encrypted (password "b"). c.pdf: with another password."""
+    d = work / "pdfpages"
+    (d / "out").mkdir(parents=True)
+    say = lambda s: (b"", b"BT /F1 24 Tf 20 100 Td (%s) Tj ET" % s)
+    hidden = b"\n/OC /L1 BDC BT /F1 24 Tf 20 50 Td (hidden) Tj ET EMC"
+    font = b"/Type /Font /Subtype /Type1 /BaseFont /%s"
+    a = {
+        "strings": {"title": b"A (title)\\\r", "one": b"One", "two": b"Two", "sub": b"Sub", "field": b"name", "val": b"Ann", "top": b"top", "kid": b"kid", "sig": b"sig", "layer": b"Layer", "da": b"/F1 12 Tf"},
+        1: b"/Type /Catalog /Pages 2 0 R /Outlines 20 0 R /Names << /Dests 25 0 R /EmbeddedFiles << /Names [] >> >> /AcroForm << /Fields [30 0 R 31 0 R 34 0 R] /DA @da@ /SigFlags 3 /DR << /Font << /F1 10 0 R >> >> >>"
+           b" /OCProperties << /OCGs [40 0 R 41 0 R] /D << /OFF [40 0 R] /Order [@layer@ [40 0 R] 41 0 R] >> >>",
+        2: b"/Type /Pages /Count 5 /Kids [3 0 R 7 0 R] /MediaBox [0 0 200 300] /Resources 9 0 R",
+        3: b"/Type /Pages /Parent 2 0 R /Count 3 /Kids [4 0 R 5 0 R 6 0 R] /Rotate 90",
+        # Links from page 1: to page 3 by name, to page 5 by an action, and to the web.
+        4: b"/Type /Page /Parent 3 0 R /Contents 11 0 R /Annots [26 0 R 27 0 R 28 0 R 30 0 R]",
+        5: b"/Type /Page /Parent 3 0 R /Contents 12 0 R /Annots [32 0 R 34 0 R]",
+        6: b"/Type /Page /Parent 3 0 R /Contents [13 0 R] /Annots [33 0 R] /StructParents 4",
+        7: b"/Type /Pages /Parent 2 0 R /Count 2 /Kids [8 0 R 15 0 R]",
+        8: b"/Type /Page /Parent 7 0 R /Contents 14 0 R /Rotate 270 /CropBox [0 0 200 200]",
+        15: b"/Type /Page /Parent 7 0 R /Contents 16 0 R /MediaBox [0 0 400 400]",
+        9: b"/Font << /F1 10 0 R /F2 17 0 R >> /XObject << /Im1 18 0 R /Im2 19 0 R >> /Properties << /L1 40 0 R >>",
+        10: font % b"Helvetica", 17: font % b"Courier",
+        18: (b"/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray", b"\x40"),
+        19: (b"/Type /XObject /Subtype /Image /Width 200 /Height 200 /BitsPerComponent 8 /ColorSpace /DeviceGray", b"IM2!" * 10000),
+        11: (b"", say(b"a1")[1] + hidden), 12: say(b"a2"), 13: (b"", say(b"a3")[1] + b" /Im1 Do"), 14: say(b"a4"), 16: (b"", say(b"a5")[1] + b" /Im2 Do"),
+        20: b"/Type /Outlines /First 21 0 R /Last 22 0 R /Count 2",
+        21: b"/Title @one@ /Parent 20 0 R /Next 22 0 R /Dest [4 0 R /Fit]",
+        22: b"/Title @two@ /Parent 20 0 R /Prev 21 0 R /A << /S /GoTo /D [6 0 R /XYZ 0 100 0] >> /First 23 0 R /Last 23 0 R /Count -1",
+        23: b"/Title @sub@ /Parent 22 0 R /Dest @top@",
+        25: b"/Names [@top@ << /D [15 0 R /FitH 50] >> @kid@ [6 0 R /XYZ 1 2 0]]",
+        26: b"/Type /Annot /Subtype /Link /Rect [0 0 50 50] /Dest @kid@",
+        27: b"/Type /Annot /Subtype /Link /Rect [50 0 99 50] /A << /S /GoTo /D [15 0 R /Fit] >>",
+        28: b"/Type /Annot /Subtype /Link /Rect [0 50 50 99] /A << /S /URI /URI (https://example.com/) >>",
+        30: b"/Type /Annot /Subtype /Widget /Rect [0 200 90 220] /FT /Tx /T @field@ /V @val@ /P 4 0 R",
+        31: b"/FT /Tx /T @kid@ /Kids [32 0 R 33 0 R]",  # one field, on pages 2 and 3
+        32: b"/Type /Annot /Subtype /Widget /Rect [0 200 90 220] /Parent 31 0 R /P 5 0 R",
+        33: b"/Type /Annot /Subtype /Widget /Rect [0 200 90 220] /Parent 31 0 R /P 6 0 R",
+        34: b"/Type /Annot /Subtype /Widget /Rect [0 0 90 20] /FT /Sig /T @sig@ /V 35 0 R",
+        35: b"/Type /Sig /Contents @val@",
+        40: b"/Type /OCG /Name @layer@", 41: b"/Type /OCG /Name @one@",
+        42: b"/Title @title@",
+    }
+    data = hand_pdf(a)
+    for name, form in (("a.pdf", "table"), ("a-packed.pdf", "stream")):
+        data = hand_pdf(a, form=form)
+        (d / name).write_bytes(data.replace(b"/Root 1 0 R", b"/Root 1 0 R /Info 42 0 R") if form == "table" else data)
+    for name in "bc":
+        b = {
+            "strings": {"field": b"name", "val": b"Bob", "da": b"/F1 12 Tf"},
+            1: b"/Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /DA @da@ /DR << /Font << /F1 6 0 R >> >> >>", 2: b"/Type /Pages /Count 2 /Kids [3 0 R 4 0 R]",
+            3: b"/Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources << /Font << /F1 6 0 R >> >> /Contents 7 0 R /Annots [5 0 R]",
+            4: b"/Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources << /Font << /F1 6 0 R >> >> /Contents 8 0 R",
+            5: b"/Type /Annot /Subtype /Widget /Rect [0 200 90 220] /FT /Tx /T @field@ /V @val@ /P 3 0 R",
+            6: font % b"Helvetica", 7: say(b"%s1" % name.encode()), 8: say(b"%s2" % name.encode()),
+        }
+        (d / f"{name}.pdf").write_bytes(hand_pdf(b, lock=PdfLock("rc4-128", name, "owner")))
+
+
 def pdf_lzw(data: bytes) -> bytes:
     """LZW as PDF has it (widened one code early), for the fixtures."""
     table, bits, width, out = {bytes([i]): i for i in range(256)}, "", 9, []
@@ -6073,6 +6133,41 @@ def verify_unpdf(work: Path, results: list):
     results.append(f"{'PASS' if kept else 'FAIL'} unpdf: 4-bit grey, a 2-bit palette and 16-bit RGB keep their depth ({depth})")
 
 
+def verify_pdfpages(work: Path, results: list):
+    """PDFs the browser made of the pages of others (pdfpages/out/), as poppler and Ghostscript read them."""
+    def check(ok, msg):
+        results.append(f"{'PASS' if ok else 'FAIL'} pdfpages: {msg}")
+    d = work / "pdfpages"
+    if not shutil.which("pdftotext"):
+        results.append("SKIP pdfpages: no poppler to read the PDFs with")
+        return
+    # The text on each page, and its size and turn.
+    want = {
+        "mixed.pdf": ("a5 a1 a1 a4", ["400x400 0", "200x300 90", "200x300 90", "200x200 270"]),
+        "turned.pdf": ("a1 a2 a3 a4 a5", ["200x300 180", "200x300 180", "200x300 180", "200x200 0", "400x400 90"]),
+        "joined.pdf": ("a1 a2 a3 a4 a5 b1 b2 c1 c2", None),
+        "split-1.pdf": ("a1 a2", None), "split-2.pdf": ("a3 a4", None), "split-3.pdf": ("a5", None),
+    }
+    for name, (text, boxes) in want.items():
+        path = d / "out" / name
+        if not path.exists():
+            check(False, f"{name} was not uploaded")
+            continue
+        r = subprocess.run(["pdftotext", str(path), "-"], capture_output=True, text=True)
+        info = subprocess.run(["pdfinfo", "-l", "99", str(path)], capture_output=True, text=True)
+        sizes = re.findall(r"Page +\d+ size: +([\d.]+) x ([\d.]+)", info.stdout)
+        turns = re.findall(r"Page +\d+ rot: +(\d+)", info.stdout)
+        got = [f"{w}x{h} {t}" for (w, h), t in zip(sizes, turns)]
+        words = " ".join(w for w in r.stdout.split() if w not in ("Ann", "Bob"))  # the form's values may be drawn
+        check(words == text and not r.stderr and not info.stderr and (boxes is None or got == boxes), f"poppler: {name}: {words}; {', '.join(got)} {r.stderr[:200]}")
+        if shutil.which("gs"):
+            g = subprocess.run(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dPDFSTOPONERROR", "-sDEVICE=nullpage", str(path)], capture_output=True, text=True)
+            check(g.returncode == 0 and not (g.stdout + g.stderr).strip(), f"Ghostscript has nothing to say about {name} ({(g.stdout + g.stderr)[:200]})")
+    if (d / "out" / "turned.pdf").exists():
+        info = subprocess.run(["pdfinfo", str(d / "out" / "turned.pdf")], capture_output=True, text=True).stdout
+        check("A (title)\\" in info and "AcroForm" in info, "a copy of one file keeps its title, and its form")
+
+
 def verify_crops(work: Path, results: list):
     """What the crop op made (img-out/crop-*): the same part of the original as Pillow cuts out, frame by frame."""
     def check(ok, msg):
@@ -6789,6 +6884,7 @@ def main():
         ("images", verify_images, verify_frames, verify_animated, verify_sheets, verify_crops, verify_pdfs, verify_pages,
          verify_layers, verify_convert_layers),
         ("unpdf", verify_unpdf),
+        ("pdfpages", verify_pdfpages),
         ("audio", verify_audio),
         ("video", verify_video),
     ):

@@ -59,6 +59,8 @@ export const TASKS = {
   sheet: async (blob, { what, how }, onTile) => (await (await import('./sheet.js')).drawSheet(what, how, onTile)).stream(),
   /** Images as a PDF; args { pages, plan, quality } for lib/pdf.js writePdf. Progress is in pages; `blob` isn't used. */
   pdf: async (blob, { pages, ...how }, onPage) => (await (await import('./pdf.js')).writePdf(pages, how, onPage)).stream(),
+  /** PDFs made of the pages of others; args { files, parts, turn } for lib/pdfpages.js writePages. Progress is in pages; `blob` isn't used. */
+  pdfpages: async (blob, args, onPage) => (await (await import('./pdfpages.js')).writePages(args, onPage)).stream(),
   /** An image in a PDF, as a file; `blob` is the PDF, args the entry's `job` from lib/pdfimages.js listPdfImages. */
   pdfimage: async (blob, job) => (await (await import('./pdfimages.js')).pdfImage(blob, job)).stream(),
   /** Sound written as WAV, AIFF, FLAC or MP3; args the job for lib/pcm.js convertAudio. */

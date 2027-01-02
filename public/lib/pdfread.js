@@ -455,7 +455,7 @@ const passwordError = (message, kind) => Object.assign(new Error(message), { pas
 // ------------------------------------------------------------------ the document
 
 /**
- * Open a PDF: { version, encrypted, get(value), data(stream), filters(dict), count(), pages() }.
+ * Open a PDF: { version, encrypted, get(value), data(stream), raw(stream), filters(dict), top(key), count(), pages() }.
  * Encrypted ones open without a password when only the owner has one (no printing, say); others
  * throw an error with `password` set ('needed' or 'wrong').
  */
@@ -738,20 +738,21 @@ export async function openPdf(blob, { password = '' } = {}) {
   async function* pages() {
     const t = await tree();
     const seen = new Set();
-    async function* walk(ref, above, depth) {
+    async function* walk(ref, above, depth) { // above: what the page takes from the tree when it doesn't say itself
       if (ref instanceof Ref) {
         if (seen.has(ref.num)) return;
         seen.add(ref.num);
       }
       const node = await get(ref);
       if (!(node instanceof Map) || depth > MAX_DEPTH) return;
-      const resources = node.has('Resources') ? node.get('Resources') : above;
+      const own = new Map(above);
+      for (const k of ['Resources', 'MediaBox', 'CropBox', 'Rotate']) if (node.has(k)) own.set(k, node.get(k));
       const kids = await get(node.get('Kids'));
       if (Array.isArray(kids) && nameOf(node.get('Type')) !== 'Page') {
-        for (const k of kids) yield* walk(k, resources, depth + 1);
-      } else yield { dict: node, resources };
+        for (const k of kids) yield* walk(k, own, depth + 1);
+      } else yield { dict: node, resources: own.get('Resources') ?? null, num: ref instanceof Ref ? ref.num : null, inherited: own };
     }
-    if (t) yield* walk(t.root.get('Pages'), null, 0);
+    if (t) yield* walk(t.root.get('Pages'), new Map(), 0);
   }
 
   try {
@@ -774,6 +775,10 @@ export async function openPdf(blob, { password = '' } = {}) {
     data,
     filters,
     pages,
+    /** A dictionary the trailer points at ('Root', 'Info'), or an empty one. */
+    async top(key) { const v = await get(trailer.get(key)); return v instanceof Map ? v : new Map(); },
+    /** A stream's bytes with only the encryption undone, its filters still on: a slice of the file if it has none. */
+    raw: (s) => (s.lock ? unlock(stored(s), s.lock) : blob.slice(s.pos, s.pos + s.len)),
     /** How many pages it says it has. */
     count: async () => { const n = await get(top.get('Count')); return Number.isInteger(n) && n >= 0 ? n : null; },
   };

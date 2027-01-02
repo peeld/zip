@@ -57,6 +57,7 @@ public/
     iso.js                        readDisc, readIso, openIsoEntry, isIso (ISO 9660, and which part of a disc image to read)
     pdfread.js                    openPdf, Lexer, unfilter, unlock (a PDF's objects, streams, pages and encryption)
     pdfimages.js                  listPdfImages, pdfImage (the images in a PDF)
+    pdfpages.js                   pagePlan, pdfInfo, writePages, unpackPdfs (PDFs made of the pages of others)
     udf.js                        readUdf, openUdfEntry, hasUdf (UDF: DVD, Blu-ray, Windows install ISOs)
     brotli.js                     brotli, unbrotli, canBrotli, canUnbrotli (the browser's native codec)
     zlib.js                       zlib, unzlib, zlibInfo, isZlib, adler32, gitObject (native, with lib/inflate.js when that fails)
@@ -99,7 +100,7 @@ public/
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (lame)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unpdf/ unsquashfs/ unxar/ uncab/ unlha/ unrar/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/ pdf/ video/ audio/   one op.js each
+    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unpdf/ unsquashfs/ unxar/ uncab/ unlha/ unrar/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/ pdf/ pdfpages/ video/ audio/   one op.js each
 ```
 
 Rules:
@@ -211,6 +212,8 @@ Rules:
    `options`, and `note(options)` can add a word to the "Created" line. See `ops/tar/op.js`.
    `password` adds a checkbox for a bool option and, while it's on, two password fields; `make` gets `{ password }`
    (`ops/zip/op.js`). A password is never an option: those go into the URL and the history.
+   `field` adds a text box for a text option. Files that are encrypted already: `inspect` returns `locked`, and gets `{ password }` from a field
+   that's shown for it (`ops/pdfpages/op.js`).
    `choice` adds a select for a format, `inspect(files)` looks at the list when
    it changes, and `describe(found, options)` says what will be made, or the
    `error` that stops it. `make` can return several files, `[{ name, data }]`.

@@ -1,6 +1,6 @@
 # ZipMedia
 
-File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unpdf, unsquashfs, unxar, uncab, unlha, unrar, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, unlzop, uncompress, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet, pdf, video, audio). Files are never uploaded: all the
+File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unpdf, unsquashfs, unxar, uncab, unlha, unrar, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, unlzop, uncompress, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet, pdf, pdfpages, video, audio). Files are never uploaded: all the
 work happens in the user's tab. The site is plain static files with no build
 step. Third-party code is allowed only when it's light and earns its place,
 and it's vendored under `public/vendor/` (see
@@ -31,7 +31,8 @@ layer (`convert -f 2`, `convert -f "Layer 1"`). `animate` is the reverse: it
 packs the images on the list into one GIF, WebP or APNG, in name order
 (`animate webp -d 80`). `sheet` puts them on one image as labelled tiles, or the
 frames, pages or layers of a single file (`sheet jpeg -c 6`), with a preview first. `pdf` puts them in a PDF, a page
-each, JPEGs without recompressing them (`pdf a4 -m 10`; `-q 80` for a smaller file). `unpdf` takes the images out of a PDF, JPEGs as they are. `crop` cuts an image, or
+each, JPEGs without recompressing them (`pdf a4 -m 10`; `-q 80` for a smaller file). `unpdf` takes the images out of a PDF, JPEGs as they are. `pdfpages` joins PDFs, and picks, reorders, turns or splits their pages
+(`pdfpages 6-9,1-5`, `-s 1` for a file a page, `-r 90`). `crop` cuts an image, or
 every frame of an animation, down to a box you drag on its preview (`crop 16:9` keeps the shape).
 `video` plays a video file (MP4, QuickTime, WebM, Matroska) and says its codec, size, frame rate and length, and what sound and
 subtitles it has. It saves the frame on show, the one at a time (`video -t 1:23.5`), or one every few seconds (`video jpeg -e 5`). It cuts an MP4 or .mov
@@ -68,7 +69,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, net, clipboard, viewer, streams, transform, archive, grid, pack, products, options, store, about, wasm, player, stills, sound, decode-audio)
-  lib/               shared processing libraries (fileinfo.js, sfx.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, 7zcrypt.js, bcj2.js, cr3.js, iso.js, udf.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, textkind.js, crc32.js, zipcrypt.js, codepage.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, b44.js, dwa.js, half.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, pdfread.js, pdfimages.js, crop.js, boxes.js, video.js, mp4.js, mkv.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
+  lib/               shared processing libraries (fileinfo.js, sfx.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, 7zcrypt.js, bcj2.js, cr3.js, iso.js, udf.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, textkind.js, crc32.js, zipcrypt.js, codepage.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, b44.js, dwa.js, half.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, pdfread.js, pdfimages.js, pdfpages.js, crop.js, boxes.js, video.js, mp4.js, mkv.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (lame: MP3 writing)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -160,6 +161,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | sheet (contact sheet as an image) | untested | yes | untested |
 | pdf (images to PDF) | untested | yes | untested |
 | unpdf (images out of a PDF) | untested | yes | untested |
+| pdfpages (join, split, reorder PDFs) | untested | yes | untested |
 | crop | untested | yes | untested |
 | audio | untested | yes | untested |
 | video, and playing one in the viewer | untested | yes | untested |
@@ -199,9 +201,18 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 - JPEG 2000 and JBIG2 images are saved as they are, not decoded. CMYK, Lab and spot colours are made RGB, CMYK without its colour profile.
 - The whole PDF is read into memory. Images in Type 3 fonts aren't listed.
 
+## Limits of lib/pdfpages.js
+
+- `pdfpages` copies pages as they're stored. Links, bookmarks, form fields and layers are kept for the pages that are kept.
+- Left out: the tagging that screen readers use, page labels (i, ii, 1, …), attached files, scripts that belong to the whole document, XFA forms, and signatures
+  (what they look like stays). A PDF/A file's copy isn't marked as PDF/A.
+- The new file isn't encrypted, whatever the old one was.
+- One turn for every page (`-r`). Files go in name order; the page numbers can put them in any other.
+- The PDFs and what's made of them are in memory.
+
 ## Limits of lib/pdf.js
 
-- Writes PDFs of images; nothing reads a PDF. No text layer (OCR), links,
+- Writes PDFs of images. No text layer (OCR), links,
   bookmarks or encryption.
 - An animation gives its first frame, a layered file its merged image. SVG
   has to be converted to PNG first.

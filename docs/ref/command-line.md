@@ -99,7 +99,7 @@ gone on reload.
   `sha256sum` / `md5sum` / … / `crc32` = `hash <algo>`, `xxd` = `hex`,
   `base32` / `base32hex` / `ascii85` = `encode <format>`, `topng` /
   `tojpg` / `towebp` / `togif` / `toico` = `convert <format>`, `unlzma` = `unxz`, `lunzip` = `unlzip`,
-  `montage` = `sheet`, `img2pdf` / `topdf` = `pdf`, `pdfimages` = `unpdf`, `towav` / `toflac` / `tomp3` = `audio <format>`, `trim` = `video`, `mute` = `video --no-sound`, `tom4a` = `video -m sound`.
+  `montage` = `sheet`, `img2pdf` / `topdf` = `pdf`, `pdfimages` = `unpdf`, `joinpdf` / `pdfunite` = `pdfpages`, `splitpdf` / `pdfseparate` = `pdfpages -s 1`, `towav` / `toflac` / `tomp3` = `audio <format>`, `trim` = `video`, `mute` = `video --no-sound`, `tom4a` = `video -m sound`.
   Words typed after an alias come after its own (`sha256sum md5` hashes
   both). The echo shows the line as typed; the popup, Tab completion and
   `help <alias>` (which shows the op, with an `also:` line) work the same
@@ -135,6 +135,7 @@ loading the op. The ops with options:
 | `animate` | `[to]`, `-n <name>`, `-d <ms>` (each image), `--loop <n>` (0: forever), and `convert`'s `-q`, `-w`, `-h`, `-b`, `-c`, `--no-dither` |
 | `sheet` | `[to]`, `-n <name>`, `-c <columns>`, `-w <px>` (a tile), `-b <colour>`, `--no-labels`, `-q <1-100>` |
 | `pdf` | `[paper]` (`fit`, `a4`, `letter`, `a3`, `a5`, `legal`), `-n <name>`, `-m <mm>`, `-q <1-100>` (JPEGs where that's smaller) |
+| `pdfpages` | `[pages]` (`1-3,7`, `9-6`, `5-`, `last`, `odd`, `even`), `-n <name>`, `-s <n>` (files of n pages), `-r 90\|180\|270` |
 | `video` | `[to]` (`png`, `jpeg`, `webp`: a saved frame), `-t <time>` (`1:23.5`), `-e <seconds>` (a frame every so often), `-q <1-100>`; for a copy: `-m video\|sound`, `-f <time>`, `-u <time>`, `--no-sound`, `--no-metadata` |
 | `audio` | `[to]` (`wav`, `flac`, `mp3`, `aiff`), `-c keep\|mono\|split`, `-k all\|active\|1,3-4` (channels), `-r <Hz>`, `-b 16\|24\|32\|float`, `-q <kb/s>` (MP3), `--no-tags` |
 | `encode` / `decode` | `[format]` |

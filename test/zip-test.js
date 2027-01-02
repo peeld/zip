@@ -38,7 +38,8 @@ import { compression } from '../public/lib/decompress.js';
 import { read7z, open7zEntry, sevenZipWalk, folderStream, is7z } from '../public/lib/7z.js';
 import { readIso, openIsoEntry, isIso, readDisc } from '../public/lib/iso.js';
 import { listPdfImages, pdfImage } from '../public/lib/pdfimages.js';
-import { openPdf, unlzw } from '../public/lib/pdfread.js';
+import { openPdf, unlzw, Stream } from '../public/lib/pdfread.js';
+import { pageList, pagePlan, pdfInfo, unpackPdfs, writePages } from '../public/lib/pdfpages.js';
 import { readUdf, openUdfEntry } from '../public/lib/udf.js';
 import { readSquashfs, squashfsFile, appImageOffset, isSquashfs, unpackBlock } from '../public/lib/squashfs.js';
 import { lzo1xDecode } from '../public/lib/lzo.js';
@@ -1809,6 +1810,73 @@ async function run() {
       const said = [(await describeFile(plain)).text, (await describeFile(await src('aes-256.pdf'))).text, (await describeFile(locked)).text];
       check(said.join('|') === 'PDF document, version 1.7, 2 pages|PDF document, version 1.7, 2 pages, encrypted, but opens without a password|PDF document, version 1.7, encrypted', `describeFile: PDFs (${said.join(' | ')})`);
     }
+  }
+
+  // 6m2. PDFs made of pages of others (lib/pdfpages.js). verify_pdfpages in run_tests.py has poppler and Ghostscript read them.
+  if (wants('pdfpages')) {
+    const src = (n) => fx2(`pdfpages/${n}`);
+    const list = (t, n = 9) => { try { return pageList(t, n).map((p) => p + 1).join(); } catch (e) { return e.message; } };
+    check(list('1-3,7') === '1,2,3,7' && list('9-6') === '9,8,7,6' && list('7-') === '7,8,9' && list('last-8') === '9,8' && list('even 1, 1') === '2,4,6,8,1,1' && list('ODD') === '1,3,5,7,9' && list('', 2) === '1,2',
+      'pageList: ranges, backwards, to the end, last, odd and even');
+    const wrong = ['10', '0', 'x.pdf', '2-12'].map((t) => list(t));
+    check(wrong[0] === 'there is no page 10: the last is 9' && wrong[1] === 'pages count from 1' && wrong[2].startsWith("'x.pdf' isn't a page") && wrong[3].includes('no page 12') && list('even', 1) === 'no pages are left',
+      `pageList: says what's wrong (${wrong.join(' | ')})`);
+    const split = pagePlan([2, 3], { split: 2 });
+    check(JSON.stringify(split.parts) === '[[[0,0],[0,1]],[[1,0],[1,1]],[[1,2]]]' && pagePlan([5000], { split: 1 }).error?.includes('5000 files'), 'pagePlan: split across files, and into too many');
+
+    const a = await src('a.pdf'), b = await src('b.pdf'), c = await src('c.pdf');
+    const info = [await pdfInfo(a), await pdfInfo(b, { password: 'b' })];
+    check(JSON.stringify(info) === '[{"pages":5,"encrypted":false,"signed":true,"attachments":true},{"pages":2,"encrypted":true,"signed":false,"attachments":false}]', `pdfInfo (${JSON.stringify(info)})`);
+    const make = async (files, options, turn, ...names) => {
+      const counts = [];
+      for (const f of files) counts.push((await pdfInfo(f.blob, f)).pages);
+      const made = await unpackPdfs(await writePages({ files, parts: pagePlan(counts, options).parts, turn }));
+      for (const [i, n] of names.entries()) await fetch(`/upload/pdfpages/out/${n}`, { method: 'POST', body: made[i] });
+      return made;
+    };
+    /** What's in a PDF, for the checks: pages by number, and its dictionaries looked up. */
+    const read = async (blob) => {
+      const doc = await openPdf(blob), pages = [], root = await doc.top('Root');
+      for await (const p of doc.pages()) pages.push(p);
+      const at = async (v, ...keys) => { let x = await doc.get(v); for (const k of keys) x = await doc.get(x instanceof Map ? x.get(k) : x?.[k]); return x; };
+      const text = (s) => (s instanceof Uint8Array ? String.fromCharCode(...s) : s);
+      const dest = (d) => `${pages.findIndex((p) => p.num === d?.[0]?.num) + 1}${d?.[1]?.name}`;
+      const marks = async (first) => { const out = []; for (let v = first; v; v = (await doc.get(v)).get('Next')) { const d = await doc.get(v); out.push(`${text(d.get('Title'))}>${d.has('Dest') ? dest(d.get('Dest')) : ''}[${await marks(d.get('First'))}]`); } return out.join(); };
+      return { doc, root, pages, at, text, dest, marks: async () => marks((await at(root, 'Outlines'))?.get('First')) };
+    };
+
+    for (const name of ['a.pdf', 'a-packed.pdf']) {
+      const [whole] = await make([{ blob: await src(name) }], {}, 90, ...(name === 'a.pdf' ? ['turned.pdf'] : []));
+      const r = await read(whole);
+      const links = [];
+      for (const l of await r.at(r.pages[0].dict, 'Annots')) { const d = await r.at(l); links.push(d.has('Dest') ? r.dest(d.get('Dest')) : r.dest(await r.at(d, 'A', 'D')) + (r.text(await r.at(d, 'A', 'URI')) ?? '')); }
+      const marks = await r.marks();
+      check(marks === 'One>1Fit[],Two>3XYZ[Sub>5FitH[]]' && links.slice(0, 3).join() === '3XYZ,5Fit,0undefinedhttps://example.com/', `writePages: ${name}: links and bookmarks, by name too (${marks} | ${links})`);
+      const fields = await r.at(r.root, 'AcroForm', 'Fields');
+      const kinds = [];
+      for (const f of fields) { const d = await r.at(f); kinds.push(`${r.text(d.get('T'))}:${(await r.at(d, 'Kids'))?.length ?? ''}:${d.has('V')}:${r.text(d.get('DA'))}`); }
+      const page1 = r.pages[0].num;
+      check(kinds.sort().join() === 'kid:2:false:/F1 12 Tf,name::true:/F1 12 Tf,sig::false:/F1 12 Tf' && (await r.at(r.pages[0].dict, 'Annots', 3, 'P')) === r.pages[0].dict && page1 > 0, `writePages: ${name}: the form's fields; the signature is gone (${kinds})`);
+      const oc = await r.at(r.root, 'OCProperties');
+      check((await r.at(oc, 'OCGs')).length === 1 && (await r.at(oc, 'D', 'OFF', 0))?.get('Name') && (await r.at(oc, 'D', 'OFF')).length === 1, `writePages: ${name}: a hidden layer stays hidden`);
+    }
+
+    const [mixed] = await make([{ blob: a }], { pages: '5,1,1,4' }, 0, 'mixed.pdf');
+    let r = await read(mixed);
+    const said = [await r.marks(), (await r.at(r.pages[1].dict, 'Annots')).length, (await r.at(r.root, 'AcroForm', 'Fields')).length];
+    check(said.join('|') === 'One>2Fit[],Two>[Sub>1FitH[]]|3|1', `writePages: links, bookmarks and fields of pages left out go, a bookmark above a kept one stays (${said.join('|')})`);
+    const parts = await make([{ blob: a }], { split: 2 }, 0, 'split-1.pdf', 'split-2.pdf', 'split-3.pdf');
+    r = await read(parts[1]);
+    const res = await r.at(r.pages[0].dict, 'Resources');
+    check(parts.length === 3 && parts[1].size < 3000 && [...(await r.at(res, 'XObject')).keys()].join() === 'Im1' && [...(await r.at(res, 'Font')).keys()].join() === 'F1' && (await r.at(r.root, 'AcroForm', 'Fields', 0, 'Kids')).length === 1,
+      `writePages: a piece has only its own images and fonts (${parts.map((p) => p.size)})`);
+
+    const [joined] = await make([{ blob: a }, { blob: b, password: 'b' }, { blob: c, password: 'owner' }], {}, 0, 'joined.pdf');
+    r = await read(joined);
+    const names = [];
+    for (const f of await r.at(r.root, 'AcroForm', 'Fields')) { const d = await r.at(f); names.push(`${r.text(d.get('T'))}=${r.text(await r.at(d, 'V')) ?? ''}`); }
+    check(names.sort().join() === 'kid=,name-2=Bob,name-3=Bob,name=Ann,sig=' && !r.doc.encrypted && !(await r.doc.top('Info')).size, `writePages: joined, decrypted; fields with the same name are told apart (${names})`);
+    check((await r.at(r.pages[5].dict, 'Contents')) instanceof Stream, 'writePages: contents are streams');
   }
 
   // 6n. ISO 9660 (lib/iso.js): genisoimage (Rock Ridge, Joliet, plain, El Torito + UDF), mkzftree (zisofs), and by hand.
@@ -4235,6 +4303,45 @@ async function run() {
         pw.value = '';
         await drop('empty.pdf');
         check(await until(() => root.textContent.includes('no images')) && root.querySelector('button.primary').disabled, 'unpdf op: a PDF with no images says so');
+      }
+      if (op.id === 'pdfpages') {
+        const src = async (n, path = n) => ({ path, file: new File([await fx2(`pdfpages/${n}`)], path) });
+        const until = async (fn) => { for (let i = 0; i < 50 && !fn(); i++) await sleep(100); return fn(); };
+        const says = () => root.querySelector('.muted').textContent;
+        const go = root.querySelector('button.primary');
+        const [pagesBox, nameBox] = root.querySelectorAll('input:not([type])');
+        const pw = root.querySelector('input[type=password]');
+        const made = () => api.products.items.map((p) => p.name).join();
+        await api.setFiles([await src('a.pdf')]);
+        check(says() === "a.pdf: 5 pages; makes one PDF of them all; a signature doesn't carry over (a.pdf); attached files are left out (a.pdf)" && !go.disabled && !pw.offsetParent, `pdfpages op: one file (${says()})`);
+        pagesBox.value = '5,1-2';
+        pagesBox.dispatchEvent(new Event('input'));
+        check(says().includes('makes one PDF of 3 pages') && api.getOptions().pages === '5,1-2', `pdfpages op: the pages field (${says()})`);
+        const jobs = offloadStats.jobs;
+        go.click();
+        check(await until(() => made() === 'pages.pdf') && offloadStats.jobs > jobs && (await pdfInfo(api.products.items[0].blob)).pages === 3, `pdfpages op: made in a worker (${root.textContent.slice(0, 200)})`);
+        api.setOptions({ pages: '', split: 2, rotate: '90', name: 'part' });
+        check(pagesBox.value === '' && nameBox.value === 'part.pdf' && says().includes('makes 3 PDFs of 2 pages, the last of 1; turned 90°'), `pdfpages op: split (${says()})`);
+        go.click();
+        check(await until(() => made().split(',').length === 4) && ['part-1.pdf', 'part-2.pdf', 'part-3.pdf'].every((n) => made().includes(n)), `pdfpages op: a file each (${made()})`);
+        api.setOptions({ pages: '7', split: undefined, rotate: '0' });
+        check(go.disabled && says() === 'a.pdf: 5 pages; there is no page 7: the last is 5', `pdfpages op: a page that isn't there (${says()})`);
+        // Two encrypted files, each with its own password.
+        api.setOptions({ pages: '' });
+        await api.setFiles([await src('c.pdf', 'x-10.pdf'), await src('b.pdf', 'x-9.pdf'), await src('a.pdf'), { path: 'notes.txt', file: new File(['hello'], 'notes.txt') }]);
+        check(says() === 'x-9.pdf is encrypted: type its password' && go.disabled && !pw.closest('[hidden]'), `pdfpages op: asks for a password (${says()})`);
+        const type = (v) => { pw.value = v; pw.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); };
+        type('no');
+        check(await until(() => says() === 'x-9.pdf is encrypted: wrong password'), `pdfpages op: a wrong one (${says()})`);
+        type('b');
+        check(await until(() => says() === 'x-10.pdf is encrypted: type its password') && pw.value === '', `pdfpages op: then for the next file (${says()})`);
+        type('c');
+        check(await until(() => says().startsWith('9 pages in 3 files: a.pdf 1-5, x-9.pdf 6-7, x-10.pdf 8-9; makes one PDF of them all')) && says().endsWith('left out, not PDFs: notes.txt') && pw.closest('[hidden]') && pw.value === '',
+          `pdfpages op: both open, in name order (${says()})`);
+        check(!JSON.stringify(api.getOptions()).includes('password'), "pdfpages op: the password isn't one of the options");
+        await api.setFiles([{ path: 'bad.pdf', file: new File(['%PDF-1.4 nothing'], 'bad.pdf') }]);
+        check(go.disabled && says().startsWith("can't read bad.pdf: the PDF is damaged"), `pdfpages op: a damaged file stops it (${says()})`);
+        await api.setFiles([]);
       }
       if (op.id === 'uniso') {
         const name = manifest.isos.some((x) => x.file === 'boot-udf.iso') ? 'boot-udf.iso' : 'hand.iso';

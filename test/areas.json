@@ -29,6 +29,7 @@
   "hash": {"ops": ["hash"]},
   "images": {"ops": ["convert", "crop", "frames", "animate", "sheet", "pdf"]},
   "unpdf": {"ops": ["unpdf"]},
+  "pdfpages": {"ops": ["pdfpages"]},
   "audio": {"ops": ["audio"]},
   "video": {"ops": ["video"]},
   "files": {"ops": ["open", "file"]},

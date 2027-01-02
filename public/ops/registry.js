@@ -256,6 +256,16 @@ export const OPS = [
       { name: 'quality', short: 'q', type: 'int', min: 1, max: 100, placeholder: 'lossless', remember: false, help: "make a smaller file: images as JPEGs of this quality, where that's smaller (transparent ones stay lossless)" },
     ],
     aliases: { img2pdf: '', topdf: '' } },
+  // After the catch-alls: PDFs dropped while another command runs still go where they did.
+  { id: 'pdfpages', group: 'image', title: 'Join, split and reorder PDFs', description: 'Join PDFs, or take out, reorder, turn or split their pages, with nothing recompressed.',
+    input: { accept: '.pdf,application/pdf', sniff: ['pdf'], multiple: true },
+    options: [
+      { name: 'pages', positional: true, type: 'text', placeholder: 'all', remember: false, help: 'the pages to keep, in this order: 1-3,7 or 9-6 or 5- or last, odd, even (several files: numbered on from one to the next, in name order)' },
+      { name: 'name', short: 'n', type: 'text', placeholder: 'pages', remember: false, help: "the file's name (.pdf is added)" },
+      { name: 'split', short: 's', type: 'int', min: 1, max: 100000, placeholder: 'one file', remember: false, help: 'make several files, of this many pages each' },
+      { name: 'rotate', short: 'r', type: 'choice', default: '0', remember: false, help: 'turn the pages, clockwise', values: [['0', 'as they are'], ['90', '90°'], ['180', '180°'], ['270', '270°']], aliases: { right: '90', left: '270', '-90': '270' } },
+    ],
+    aliases: { joinpdf: '', pdfunite: '', pdfseparate: '-s 1', splitpdf: '-s 1' } },
   // Before audio, which takes an .mp4 too: `open` runs the first. `except`: an .m4a that only says it's an MP4.
   { id: 'video', group: 'audio', title: 'Play and inspect video', description: 'Play a video file (MP4, QuickTime, WebM, Matroska) and see its codec, size, frame rate and length, and its sound and subtitle tracks. Save the frame on show, or one every few seconds, as an image. Cut an MP4 or QuickTime file shorter, leave out its sound or metadata, or save only its sound, with nothing re-encoded.',
     input: { accept: '.mp4,.m4v,.mov,.qt,.3gp,.3g2,.webm,.mkv,video/*', except: '.m4a,.m4b', sniff: ['mp4', 'mov', 'webm', 'mkv'] },

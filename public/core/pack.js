@@ -15,7 +15,10 @@
 //     note: (options) => 'ustar',        // optional: said after the size in "Created …"
 //     defaultName: 'archive',            // the name box's own name
 //     choice: { option: 'to', label: 'As', options: [[value, text], …] },  // optional: a select that sets a registry option (the first is the default)
+//     field: { option: 'pages', label: 'Pages', placeholder: 'all' },      // optional: a text box that sets a registry option
 //     inspect: async (sources) => found, // optional: looks at the files when the list changes; make() gets it as `found`
+//                                        // `found.locked`: a file needs a password. One field for it is shown, and Enter runs inspect(sources, { password })
+//                                        // again. `locked.next`: that one was right, and another file needs its own
 //     describe: (found, options) => ({ text } or { error }),  // with inspect: the line above the name; an error stops [ Create ]
 //     preview: async (found, options, { onProgress, stale }) => ({ blob, text }),  // with describe: an image of what will be made, shown
 //                                        // under the panel and drawn again on a change. stale() is true once it's out of date: give up (return null)
@@ -38,7 +41,7 @@ import { products } from './products.js';
 
 const PREVIEW_WAIT = 250; // ms without a change before a preview is drawn
 
-export function packOp({ verb, option, fixName: named, save, make, note, defaultName = 'archive', choice, password: lock, inspect, describe, preview }) {
+export function packOp({ verb, option, fixName: named, save, make, note, defaultName = 'archive', choice, field: box, password: lock, inspect, describe, preview }) {
   return function mount(root, { options = {}, openOptions } = {}) {
     let sources = []; // [{ path, file }]
     let busy = false;
@@ -66,6 +69,12 @@ export function packOp({ verb, option, fixName: named, save, make, note, default
         render();
       };
     }
+    const text = box && el('input', { value: extra[box.option] ?? '', placeholder: box.placeholder || '', spellcheck: false, autocomplete: 'off', size: 16 });
+    if (text) text.oninput = () => { extra[box.option] = text.value.trim(); render(); };
+    // For files that are encrypted already (`found.locked`).
+    const key = el('input', { type: 'password', autocomplete: 'off', spellcheck: false, size: 20 });
+    const keyRow = el('div', { hidden: true }, row(el('label', {}, 'Password ', key), button('open', () => look())));
+    key.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); look(); } });
     // The password is kept in these fields only (not an option): never in the URL, the history or storage.
     const field = () => el('input', { type: 'password', autocomplete: 'off', spellcheck: false, size: 20 });
     const lockBox = lock && el('input', { type: 'checkbox', checked: extra[lock.option] });
@@ -95,7 +104,8 @@ export function packOp({ verb, option, fixName: named, save, make, note, default
 
     root.append(
       summary,
-      row(...(pick ? [el('label', {}, `${choice.label} `, pick)] : []), el('label', {}, 'Name ', nameInput), ...(option ? [el('label', {}, opt, ` ${option.label}`)] : []),
+      ...(inspect ? [keyRow] : []),
+      row(...(text ? [el('label', {}, `${box.label} `, text)] : []), ...(pick ? [el('label', {}, `${choice.label} `, pick)] : []), el('label', {}, 'Name ', nameInput), ...(option ? [el('label', {}, opt, ` ${option.label}`)] : []),
         ...(lock ? [el('label', {}, lockBox, ` ${lock.label}`)] : []), go, optionsBtn),
       ...(lock ? [lockRow] : []),
       t.el,
@@ -113,6 +123,7 @@ export function packOp({ verb, option, fixName: named, save, make, note, default
       setOptions(values) {
         Object.assign(extra, values);
         if (pick && values[choice.option] != null) pick.value = values[choice.option];
+        if (text && values[box.option] != null && values[box.option] !== text.value.trim()) text.value = values[box.option];
         if (option && values[option.name] != null) opt.checked = !!values[option.name];
         if (lock) lockBox.checked = extra[lock.option] = !!extra[lock.option];
         const name = values.name != null ? values.name || defaultName : nameInput.value;
@@ -139,10 +150,13 @@ export function packOp({ verb, option, fixName: named, save, make, note, default
       const mine = ++looking;
       found = null;
       render();
+      if (!sources.length) keyRow.hidden = true;
       if (!inspect || !sources.length) return;
-      const f = await inspect(sources);
+      const f = await inspect(sources, { password: key.value });
       if (mine !== looking) return;
       found = f;
+      keyRow.hidden = !f.locked;
+      if (!f.locked || f.locked.next) key.value = '';
       render();
     }
 

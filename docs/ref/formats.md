@@ -1620,6 +1620,20 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - An image is described as plain data (`job`: where its bytes are, filters, colours), which goes to a worker (`pdfimage` in `lib/tasks.js`) with the PDF as a Blob.
 - Tests: `make_unpdf_fixtures`, `hand_pdf` and `PdfLock` in `run_tests.py`.
 
+## Copying PDF pages (`lib/pdfpages.js`)
+- **What's copied** is each kept page and every object it leads to, with new numbers. Streams keep their bytes and filters; only encryption is undone.
+  What a page takes from the page tree (size, crop, turn, resources) is written on the page. The copy never follows a reference back to the tree, the catalog, the tagging or a page that's left out.
+- **Written as PDF 1.5:** the small objects packed in streams of 100, and the table a stream. Plain objects would make a packed file's copy much bigger.
+- **Places:** links and bookmarks by name are made plain places (page and view), as two files can use the same name. A link to a page that's left out goes;
+  so does a bookmark, unless one below it stays.
+- **Forms:** only the fields on kept pages. The form's own defaults (`DA`, `Q`) go on each field, and a name another file has used gets `-2`:
+  fields with the same name would share a value. A signature's value is dropped, as it signed the whole old file.
+- **Layers:** the catalog says which are hidden, so without that they'd all show. A file with every layer off but some (`BaseState /OFF`) gets a list of those that are off.
+- **Shared resources:** some programs give every page the fonts and images of the whole file, so a one-page piece would be as big as all of it. When pages are left
+  out, the page's contents are read for the names they use, and the rest goes. Not if that can't be certain: damaged contents, an inline image, or an old form or Type 3 font without resources of its own.
+- All the files of a split come from one worker job, in one Blob with their sizes in front (`unpackPdfs`), so the PDF is parsed once.
+- Tests: `make_pdfpages_fixtures` and `verify_pdfpages` in `run_tests.py`.
+
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
 webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), cr3 (`ftypcrx `, before mp4), icns, dds, exr, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, lzh (an LHA method such as `-lh5-` at byte 2, and a header level up to 3), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,
