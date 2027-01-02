@@ -338,11 +338,12 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
 
 ## Limits of lib/7z.js
 
-- Methods: LZMA, LZMA2, Deflate, BZip2, Copy and zstd, with the x86 BCJ, BCJ2
-  (7-Zip's choice for some .exe / .dll files) and Delta filters. PPMd and the filters for other
+- Methods: LZMA, LZMA2, PPMd, Deflate, BZip2, Copy and zstd, with the x86 BCJ, BCJ2
+  (7-Zip's choice for some .exe / .dll files) and Delta filters. The filters for other
   processors are listed but not extracted, and the status line says why. Split archives (.7z.001) aren't read.
 - Solid archives (the default) can only be read from the start of each
   block: viewing or saving one file decodes everything before it.
+- PPMd is slow (about 5 MB/s for text), and one that asks for 2 GB of memory or more isn't read.
 - Encrypted files, and encrypted lists of files (`7z -mhe`), need the password. The format
   can't tell a wrong password from damage. In a list opened without the password, an encrypted
   symbolic link shows no target.

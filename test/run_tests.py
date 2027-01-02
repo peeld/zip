@@ -2778,7 +2778,19 @@ def make_7z_fixtures(work: Path, src: Path) -> list:
         one = {"coders": [aes], "sizes": [len(hello)], "pack": sealed, "files": [("bad.txt", hello)]}
         (work / "aes-damaged.7z").write_bytes(hand7z([dict(one, pack=bytes([sealed[0] ^ 1]) + sealed[1:]), dict(one, files=[("good.txt", hello)])]))
         (work / "aes-rounds.7z").write_bytes(hand7z([dict(one, coders=[(aes[0], bytes([30]))])]))
-    (work / "ppmd.7z").write_bytes(hand7z([dict(plain[0], coders=[(b"\x03\x04\x01", b"\x06\x00\x00\x10\x00")])]))
+    (work / "arm64.7z").write_bytes(hand7z([dict(plain[0], coders=[(b"\x0a", b"")])]))
+    # PPMd, packed by 7-Zip 21.07 (order 6, 64 KB), so that it's tested without the tool too.
+    shells = b"she sells sea shells by the sea shore; the shells she sells are sea shells, for sure. "
+    packed = bytes.fromhex("0072f36e57a4cc571b9632bef495ebc551f79d8ec31c46b58f855c014d623fb80c8edd896dc8f05465675fe2")
+    (work / "shells.txt").write_bytes(shells)
+    ppmd = lambda memory=1 << 16, order=6: [(b"\x03\x04\x01", bytes([order]) + memory.to_bytes(4, "little"))]
+    one = {"coders": ppmd(), "sizes": [len(shells)], "pack": packed, "files": [("shells.txt", shells)]}
+    (work / "ppmd.7z").write_bytes(hand7z([one]))
+    out.append({"file": "ppmd.7z", "files": {"shells.txt": "shells.txt"}, "links": {}, "dirs": [], "problem": None})
+    (work / "ppmd-short.7z").write_bytes(hand7z([dict(one, pack=packed[:-8])]))
+    (work / "ppmd-start.7z").write_bytes(hand7z([dict(one, pack=b"\x01" + packed[1:])]))  # the first byte is always 0
+    (work / "ppmd-order.7z").write_bytes(hand7z([dict(one, coders=ppmd(order=1))]))
+    (work / "ppmd-memory.7z").write_bytes(hand7z([dict(one, coders=ppmd(memory=3 << 30))]))
     (work / "empty.7z").write_bytes(b"7z\xbc\xaf\x27\x1c\x00\x04" + zlib.crc32(bytes(20)).to_bytes(4, "little") + bytes(20))
     # The 7-Zip command line (CI installs p7zip-full): its defaults and the methods and filters people use.
     tool = find_7z()
@@ -2799,7 +2811,9 @@ def make_7z_fixtures(work: Path, src: Path) -> list:
         sz("cli-copy.7z", "-m0=Copy")
         sz("cli-bzip2.7z", "-m0=BZip2")
         sz("cli-deflate64.7z", "-m0=Deflate64")
-        sz("cli-ppmd.7z", "-m0=PPMd", problem="the 7z PPMd method")
+        sz("cli-ppmd.7z", "-m0=PPMd")
+        sz("cli-ppmd-small.7z", "-m0=PPMd:o=32:mem=16")  # 64 KB: the model fills it and starts again, many times
+        sz("cli-ppmd-aes.7z", "-m0=PPMd", "-psecret", password="secret")
         sz("cli-aes.7z", "-psecret", password="secret")
         sz("cli-aes-copy.7z", "-psecret", "-m0=Copy", "-ms=off", password="secret")
         sz("cli-aes-names.7z", "-psecret", "-mhe=on", password="secret", locked=True)

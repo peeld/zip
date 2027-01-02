@@ -1,5 +1,6 @@
-// PPMd variant H, decode only, with RAR's range coder. No DOM. Ported from Igor
-// Pavlov's Ppmd7.c (public domain), after Dmitry Shkarin's PPMd var.H (public domain).
+// PPMd variant H, decode only, for RAR (Ppmd) and 7z (ppmdChunks): the same model, with
+// a range coder each. No DOM. Ported from Igor Pavlov's Ppmd7.c (public domain), after
+// Dmitry Shkarin's PPMd var.H (public domain).
 //
 //   const m = new Ppmd(memoryBytes);
 //   m.init(order);          // forget everything
@@ -465,6 +466,14 @@ export class Ppmd {
     this.code = code;
   }
 
+  /** One of two things, the first with a chance of `prob` in BIN_SCALE: was it that one? */
+  first(next, prob) {
+    const yes = this.threshold(BIN_SCALE) < prob;
+    if (yes) this.take(next, 0, prob);
+    else this.take(next, prob, BIN_SCALE - prob);
+    return yes;
+  }
+
   symbol(next) {
     const { b, h, w, masked, states } = this;
     let count = h[this.min >> 1];
@@ -517,8 +526,7 @@ export class Ppmd {
       const p = (b[s + 1] - 1) * 64 + this.prevSuccess + NS2BS[h[suffix >> 1] - 1] + this.hiBits
         + 2 * highBits(sym) + ((this.runLength >> 26) & 0x20);
       const prob = this.binSumm[p], mean = (prob + 32) >> 7;
-      if (this.threshold(BIN_SCALE) < prob) {
-        this.take(next, 0, prob);
+      if (this.first(next, prob)) {
         this.binSumm[p] = prob + 128 - mean;
         this.found = s;
         if (b[s + 1] < 128) b[s + 1]++;
@@ -527,7 +535,6 @@ export class Ppmd {
         this.nextContext();
         return sym;
       }
-      this.take(next, prob, BIN_SCALE - prob);
       this.binSumm[p] = prob - mean;
       this.initEsc = EXP_ESCAPE[(prob - mean) >> 10];
       masked.fill(0);
@@ -587,5 +594,92 @@ export class Ppmd {
       this.seeSumm[see] += total;
       while (i) masked[b[states[--i]]] = 1;
     }
+  }
+}
+
+/** The model with 7z's range coder: no `low`, and a different way to round for two choices. */
+class Ppmd7z extends Ppmd {
+  threshold(total) {
+    this.range = Math.floor(this.range / total);
+    return Math.floor(this.code / this.range);
+  }
+
+  take(next, start, size) {
+    this.code -= start * this.range;
+    this.range *= size;
+    this.fill(next);
+  }
+
+  first(next, prob) {
+    const bound = (this.range >>> 14) * prob; // BIN_SCALE is 2^14
+    const yes = this.code < bound;
+    if (yes) this.range = bound;
+    else {
+      this.code -= bound;
+      this.range -= bound; // what the division left over goes to the second
+    }
+    this.fill(next);
+    return yes;
+  }
+
+  fill(next) {
+    while (this.range < 1 << 24) {
+      this.code = ((this.code << 8) | next()) >>> 0;
+      this.range = (this.range << 8) >>> 0;
+    }
+  }
+}
+
+const BATCH = 1 << 18;   // hand out output every 256 KB
+const AHEAD = 1024;      // more than one symbol can use: up to 64 contexts, 3 bytes each
+
+/**
+ * A 7z PPMd stream (an async iterator of chunks): yields `size` bytes. `props` is the
+ * order (1 byte) and the memory (4). `corrupt(what)` makes the error for bad data.
+ */
+export async function* ppmdChunks(it, props, size, { corrupt }) {
+  try {
+    const order = props[0], memory = (props[1] | (props[2] << 8) | (props[3] << 16) | (props[4] << 24)) >>> 0;
+    if (props.length < 5 || order < 2 || order > 64 || memory < 1 << 11 || memory & 3) throw corrupt('PPMd properties');
+    if (!size) return;
+    const tooBig = () => new Error(`this 7z needs ${Math.ceil(memory / 2 ** 20)} MB of memory for PPMd, more than the browser gives`);
+    if (memory > 2 ** 31 - 64) throw tooBig(); // offsets go through >>, which is signed
+    let model;
+    try { model = new Ppmd7z(memory); } catch { throw tooBig(); }
+
+    let b = new Uint8Array(0), p = 0, ended = false;
+    const next = () => (p < b.length ? b[p++] : (p++, 0)); // past the end: zeros, and p says so
+    const more = async () => {
+      while (!ended && b.length - p < AHEAD) {
+        const { value, done } = await it.next();
+        if (done) { ended = true; break; }
+        const joined = new Uint8Array(b.length - p + value.length);
+        joined.set(b.subarray(p));
+        joined.set(value, b.length - p);
+        b = joined;
+        p = 0;
+      }
+    };
+    await more();
+    if (next() !== 0) throw corrupt('PPMd data');
+    model.start(next);
+    model.init(order);
+    for (let done = 0; done < size;) {
+      const out = new Uint8Array(Math.min(BATCH, size - done));
+      for (let n = 0; n < out.length;) {
+        if (!ended && b.length - p < AHEAD) await more();
+        const safe = ended ? Infinity : b.length - AHEAD;
+        do {
+          const c = model.symbol(next);
+          if (p > b.length) throw corrupt('the PPMd data ends early');
+          if (c < 0) throw corrupt('PPMd data');
+          out[n++] = c;
+        } while (n < out.length && p <= safe);
+      }
+      done += out.length;
+      yield out;
+    }
+  } finally {
+    it.return?.()?.catch?.(() => {});
   }
 }

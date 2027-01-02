@@ -506,7 +506,7 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   byte, cut off, block CRC, stream CRC, junk after the end, the randomised
   bit.
 
-## 7z (`lib/7z.js`, `lib/7zcrypt.js`, `lib/bcj2.js`, `lib/filters.js`)
+## 7z (`lib/7z.js`, `lib/7zcrypt.js`, `lib/bcj2.js`, `lib/ppmd.js`, `lib/filters.js`)
 - Our own reader, from 7-Zip's `7zFormat.txt`, on `lib/lzma.js`. The
   32-byte start header gives the place of the header at the end; listing
   reads only that. The header is usually itself compressed (an "encoded
@@ -516,11 +516,17 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   archive: 7-Zip's default). Reading one file decodes its folder from the
   start up to it, like a .tar.gz; `sevenZipWalk` decodes each folder once
   for "extract all". Coders are simple ones (one in, one out) in a chain, or a tree when there's a BCJ2:
-  LZMA (`lzmaRaw`, the size comes from the folder), LZMA2, Deflate (native
+  LZMA (`lzmaRaw`, the size comes from the folder), LZMA2, PPMd (`ppmdChunks`), Deflate (native
   `deflate-raw`), Deflate64 (`inflateChunks`), BZip2 (`bunzip2Chunks`), Copy, zstd (the 7-Zip-zstd fork), behind the x86 BCJ
   and Delta filters, which moved from `lib/xz.js` to `lib/filters.js`.
 - **Refused by name** (the archive still lists; the status line says which
-  method): PPMd, the non-x86 BCJ filters.
+  method): the non-x86 BCJ filters.
+- **PPMd** is variant H, the same model as RAR's, in `lib/ppmd.js`. Only the range coder differs: `Ppmd7z`
+  has no `low`, and for a choice of two it rounds another way. Mixing them up gives wrong bytes, not an error.
+  - The coder's properties are the order (2 to 64) and the memory. The memory must be exactly what the packer
+    had: when it's full, both sides start the model again at the same byte.
+  - 2 GB or more is refused: offsets into the memory go through `>>`, which is signed.
+  - `symbol` can't wait for input, so `ppmdChunks` keeps 1 KB ready, more than one byte of output can use.
 - **BCJ2** (`lib/bcj2.js`) has four inputs, each with its own coders behind it: the code
   without its branch addresses, the CALL addresses, the JMP and Jcc addresses, and a
   range-coded bit for each of those opcodes that says if its address was taken out.
@@ -552,8 +558,8 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
   .7z.001 archive)"), external / additional streams, ctime / atime.
 - Tests: libarchive through `ctypes` (LZMA, LZMA2, Deflate, store, BZip2), a hand-built archive (`hand7z` in `run_tests.py`: BCJ +
   LZMA2 and Delta + LZMA1 from liblzma's raw encoder, three folders, an
-  empty file), damaged copies (data, header CRC, cut off), AES and PPMd
-  coders, and an empty archive. With the 7-Zip command line installed (CI:
+  empty file), damaged copies (data, header CRC, cut off), AES and ARM64
+  coders, a short PPMd stream that 7-Zip packed (and damaged ones), and an empty archive. With the 7-Zip command line installed (CI:
   p7zip-full) also its defaults, -mx=9, non-solid with a plain header,
   LZMA, BCJ, Delta, Deflate, Copy, BZip2, PPMd and AES (data, and names with -mhe).
   By hand (`lock7z`, with `openssl`): a salt and an IV, no hashing, zstd, an encrypted

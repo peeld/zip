@@ -5,9 +5,9 @@
 // folder from the start up to it, like a .tar.gz. sevenZipWalk() decodes each
 // folder once, for "extract all".
 //
-// Methods: LZMA, LZMA2, Deflate (native), Deflate64, BZip2, Copy, zstd (the 7-Zip-zstd
-// fork), with the x86 BCJ, BCJ2 (lib/bcj2.js) and Delta filters in front, and AES encryption
-// behind (keys in lib/7zcrypt.js). Others (ARM64 and the other BCJ filters, PPMd)
+// Methods: LZMA, LZMA2, PPMd (lib/ppmd.js), Deflate (native), Deflate64, BZip2, Copy, zstd
+// (the 7-Zip-zstd fork), with the x86 BCJ, BCJ2 (lib/bcj2.js) and Delta filters in front, and AES encryption
+// behind (keys in lib/7zcrypt.js). Others (ARM64 and the other BCJ filters)
 // are refused by name.
 // Checked: the start header's, the header's and every file's CRC32.
 
@@ -35,7 +35,7 @@ const METHODS = { '00': 'Copy', '03': 'Delta', '03030103': 'BCJ', '0303011b': 'B
   '030101': 'LZMA', '21': 'LZMA2', '030401': 'PPMd', '040108': 'Deflate', '040109': 'Deflate64',
   '040202': 'BZip2', '06f10701': 'AES', '04f71101': 'zstd', '04f71102': 'Brotli', '04f71104': 'LZ4' };
 const methodName = (id) => METHODS[id] || `method ${id}`;
-const AES = '06f10701', BCJ2 = '0303011b';
+const AES = '06f10701', BCJ2 = '0303011b', PPMD = '030401';
 const isLocked = (f) => f.coders.some((c) => c.id === AES);
 
 /** An error that a password would fix: `password` is 'needed' or 'wrong'. */
@@ -333,6 +333,8 @@ function decodeCoder(coder, inputs, size) {
       })();
     case '040202':
       return (async function* () { yield* (await import('./bzip2.js')).bunzip2Chunks(src(), { cutOff }); })();
+    case PPMD:
+      return (async function* () { yield* (await import('./ppmd.js')).ppmdChunks(chunks(), coder.props, size, { corrupt }); })();
     case '03030103': return filtered(chunks(), x86Filter(0));
     case BCJ2:
       return (async function* () {
@@ -352,7 +354,7 @@ function decodeCoder(coder, inputs, size) {
   throw new Error(`the 7z ${name} method isn't supported yet`);
 }
 
-const SUPPORTED = new Set(['00', '21', '030101', '040108', '040109', '040202', '04f71101', '03030103', BCJ2, '03', AES]);
+const SUPPORTED = new Set(['00', '21', '030101', '040108', '040109', '040202', '04f71101', '03030103', BCJ2, PPMD, '03', AES]);
 
 /** Why a folder can't be decoded (an error message), or null. */
 function folderProblem(f) {

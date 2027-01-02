@@ -91,7 +91,7 @@ and add their content type to the registry `sniff` list (see
   ended. (An lz4 part, the kernel's legacy format, is read now.)
 - [ ] uncpio: rpm signatures / digests aren't checked (SHA-256 of the header
   and payload is cheap with `crypto.subtle`); rpm v6 packages are untested.
-- [ ] unzip: PPMd (98, shared with the un7z item) entries. (Deflate64 is
+- [ ] unzip: PPMd (98) entries: variant I, so not the model in `lib/ppmd.js`. (Deflate64 is
   done: `lib/inflate.js`.)
 - [ ] bunzip2: speed (~17 MB/s in Firefox). Most time is the inverse-BWT
   walk and the symbol loop. It runs in a Web Worker now.
@@ -102,9 +102,9 @@ and add their content type to the registry `sniff` list (see
   a Web Worker now.
 - [x] un7z: passwords ([../done/2027-01-01-un7z-passwords.md](../done/2027-01-01-un7z-passwords.md)).
 - [x] un7z: BCJ2 ([../done/2027-01-01-un7z-bcj2.md](../done/2027-01-01-un7z-bcj2.md)).
+- [x] un7z: PPMd ([../done/2027-01-01-un7z-ppmd.md](../done/2027-01-01-un7z-ppmd.md)).
 - [ ] un7z: the ARM64 / ARM /
-  PPC / SPARC / IA-64 / RISC-V filters (shared with the unxz item), PPMd
-  (PPMd7 / variant H, ~800 lines). (Deflate64 is done.)
+  PPC / SPARC / IA-64 / RISC-V filters (shared with the unxz item). (Deflate64 is done.)
 - [ ] un7z: split archives (.7z.001, .002, …): drop all the parts and
   read them as one Blob (`new Blob(parts)`).
 - [ ] un7z: CTime / ATime and Windows attributes (hidden, read-only) are
@@ -137,7 +137,6 @@ and add their content type to the registry `sniff` list (see
 - [ ] unlha: self-extracting archives (the headers start somewhere in the program); LArc's lz5 and lzs (small); MacBinary headers taken off; a choice of charset for names.
 - [x] unrar: passwords ([../done/2027-01-01-unrar-passwords.md](../done/2027-01-01-unrar-passwords.md)). RAR 2's and 1.5's own encryption isn't read.
 - [ ] unrar: several parts of a set opened together (`set.part01`, `set.part02`); self-extracting .exe files (the archive starts somewhere in the program); RAR 2's compression.
-- [ ] unzip, un7z: PPMd. `lib/ppmd.js` has the model for 7z's, but RAR's range coder; 7z's differs. Zip uses another variant (I).
 - [ ] unxar: open a .pkg's payload in one step (it's saved and opened with `uncpio` now); show who signed it.
 - [ ] zlib: no level option (`CompressionStream` has none).
 - [ ] unbase64: skip PEM `-----BEGIN …` / `-----END …` lines instead of

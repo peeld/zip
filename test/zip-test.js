@@ -1313,14 +1313,18 @@ async function run() {
       check(ok === n && walked === n, `un7z: ${x.file}: ${ok}/${n} files open, ${walked}/${n} in one pass (${Math.round(performance.now() - t)} ms)`);
     }
     const m = {};
-    for (const n of ['badcrc.7z', 'badheader.7z', 'cut.7z', 'aes.7z', 'ppmd.7z']) {
+    for (const n of ['badcrc.7z', 'badheader.7z', 'cut.7z', 'aes.7z', 'arm64.7z', 'ppmd-short.7z', 'ppmd-start.7z', 'ppmd-order.7z', 'ppmd-memory.7z']) {
       m[n] = await err(async () => { const b = await fx2(n); const a = await read7z(b); await read(await open7zEntry(b, a, a.entries[0])); });
     }
     check(m['badcrc.7z'] === '7z CRC check failed for hello.txt: the data is corrupt', `un7z: a flipped byte is caught (${m['badcrc.7z']})`);
     check(m['badheader.7z'] === 'corrupt 7z file: header CRC', `read7z: header CRC (${m['badheader.7z']})`);
     check(m['cut.7z'].startsWith('7z file is cut off'), `read7z: cut off (${m['cut.7z']})`);
-    check(m['aes.7z'] === 'hello.txt is encrypted: it needs the password' && m['ppmd.7z'] === "the 7z PPMd method isn't supported yet",
-      `un7z: encryption and PPMd named (${m['aes.7z']} / ${m['ppmd.7z']})`);
+    check(m['aes.7z'] === 'hello.txt is encrypted: it needs the password' && m['arm64.7z'] === "the 7z ARM64 method isn't supported yet",
+      `un7z: encryption and an unsupported filter named (${m['aes.7z']} / ${m['arm64.7z']})`);
+    check(m['ppmd-short.7z'] === 'corrupt 7z file: the PPMd data ends early' && m['ppmd-start.7z'] === 'corrupt 7z file: PPMd data'
+      && m['ppmd-order.7z'] === 'corrupt 7z file: PPMd properties',
+      `un7z: damaged PPMd (${m['ppmd-short.7z']} / ${m['ppmd-start.7z']} / ${m['ppmd-order.7z']})`);
+    check(m['ppmd-memory.7z'] === 'this 7z needs 3072 MB of memory for PPMd, more than the browser gives', `un7z: PPMd with too much memory (${m['ppmd-memory.7z']})`);
     const over = await err(async () => { const b = await fx2('overrun.7z'); await read(folderStream(b, (await read7z(b)).folders[0])); });
     check(over === 'corrupt LZMA data', `un7z: a match past the end is an error (${over})`);
     for (const n of ['bcj2-short.7z', 'bcj2-twice.7z']) {
@@ -3717,10 +3721,10 @@ async function run() {
         for (let i = 0; i < 50 && !root.querySelector('tbody tr'); i++) await sleep(100);
         check(root.querySelectorAll('tbody tr').length === 5 && root.textContent.includes('BCJ') && root.textContent.includes('solid'),
           `un7z op: lists a 7z (${root.querySelector('.muted, .status')?.textContent ?? ''})`);
-        const p = new File([await fx2('ppmd.7z')], 'p.7z');
+        const p = new File([await fx2('arm64.7z')], 'p.7z');
         await api.addFiles([{ path: p.name, file: p }]);
-        for (let i = 0; i < 50 && !root.textContent.includes('PPMd'); i++) await sleep(100);
-        check(root.textContent.includes("PPMd method isn't supported yet: the files can be listed"), 'un7z op: says what it can\'t extract');
+        for (let i = 0; i < 50 && !root.textContent.includes('ARM64'); i++) await sleep(100);
+        check(root.textContent.includes("ARM64 method isn't supported yet: the files can be listed"), 'un7z op: says what it can\'t extract');
         const hard = manifest.sevenzips.find((x) => x.file === 'aes-list.7z');
         if (hard) {
           const field = root.querySelector('input[type=password]'), pwRow = field.closest('p');
