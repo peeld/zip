@@ -3463,8 +3463,7 @@ def hand_udf(kind: str, rev: int, block: int, files: dict, simple=False) -> tupl
     def name(s, icb, what=0):
         raw = cs0(s) if s else b""
         body = struct.pack("<HBB", 1, what, len(raw)) + long_ad(block, icb, meta_ref) + struct.pack("<H", 0) + raw
-        out = tagged(257, body, 0)
-        return out + bytes(-len(out) % 4)
+        return tagged(257, body + bytes(-(16 + len(body)) % 4), 0)  # the padding is in the CRC: 7-Zip 23 checks that
 
     def split(data, sizes, gap):
         """Extents of data, each `gap` blocks after the last."""
