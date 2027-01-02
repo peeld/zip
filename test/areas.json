@@ -35,6 +35,7 @@
   "viewer": {"ops": []},
   "shell": {"ops": []},
   "url": {"ops": []},
+  "clipboard": {"ops": []},
   "csp": {"ops": []},
   "lazy": {"ops": []}
 }

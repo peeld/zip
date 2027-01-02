@@ -6258,6 +6258,116 @@ async function urlTests() {
   }
 }
 
+/** Pasting files, pictures and URLs (app.js, core/clipboard.js), and [copy] on made files. */
+async function clipboardTests() {
+  clearAll();
+  const f = document.createElement('iframe');
+  f.style.width = '1200px';
+  f.style.height = '800px';
+  const loadedPage = new Promise((r) => { f.onload = r; });
+  f.src = '/public/index.html';
+  document.body.append(f);
+  await loadedPage;
+  const w = f.contentWindow, d = f.contentDocument;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (test, ms = 8000) => { for (let t = 0; t < ms && !test(); t += 50) await sleep(50); return test(); };
+  await until(() => d.getElementById('opts'));
+  const cmd = d.getElementById('cmd');
+  const out = () => d.getElementById('out').textContent;
+  const hint = () => d.getElementById('hint').textContent;
+  const listed = () => [...d.querySelectorAll('#files .file:not(.muted) .name')].map((b) => b.title);
+  const run = async (text) => { cmd.value = text; cmd.dispatchEvent(new w.Event('input')); d.getElementById('prompt').requestSubmit(); await sleep(100); };
+  /** Paste on `target`; whether the page took it (its default was prevented). */
+  const paste = (target, { files = [], text, html } = {}) => {
+    const dt = new w.DataTransfer();
+    if (text != null) dt.setData('text/plain', text);
+    if (html != null) dt.setData('text/html', html);
+    for (const x of files) dt.items.add(x);
+    const e = new w.Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { value: dt }); // Firefox's ClipboardEvent constructor doesn't take one
+    return !target.dispatchEvent(e);
+  };
+  const c = new OffscreenCanvas(6, 4);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#f00';
+  ctx.fillRect(0, 0, 6, 4);
+  const png = await c.convertToBlob({ type: 'image/png' });
+  const shot = (o) => new w.File([png], 'image.png', { type: 'image/png', ...o });
+  const made = () => [...d.querySelectorAll('#out .products .file:not(.muted)')];
+  const btn = (row, text) => [...row.querySelectorAll('button')].find((b) => b.textContent === text);
+  const press = (text) => [...d.querySelectorAll('#out button')].find((b) => b.textContent === text).click();
+  const said = () => d.querySelector('#out .products > div:last-child').textContent;
+  try {
+    check(paste(cmd, { files: [shot()] }), 'paste: a picture is taken with the focus at the prompt');
+    await until(() => out().includes('choose what to do'));
+    check(listed().join() === 'pasted-1.png' && out().includes('pasted-1.png: PNG image, 6 × 4') && hint() === '' && d.getElementById('welcome').hidden,
+      `paste: a screenshot is listed as pasted-1.png, with the commands for it (${listed()} | ${out().slice(0, 80)} | ${hint()})`);
+    paste(d.body, { files: [shot()], html: '<img src="https://example.com/a.gif">' });
+    await until(hint);
+    check(listed().join() === 'pasted-1.png,pasted-2.png' && hint().startsWith('pasted-2.png: a copied image is a new PNG'),
+      `paste: an image copied from a page gets the next number, and a note of what it lost (${listed()} | ${hint()})`);
+    check(!paste(cmd, { files: [shot()], text: 'two words' }) && !paste(cmd, { text: 'two words' }) && !paste(d.body, { text: 'two words' }) && listed().length === 2,
+      'paste: text with a picture of itself (Word, Excel) stays text in a field, and so does plain text');
+    check(paste(cmd, { files: [shot()], text: 'https://example.com/a.png' }) && await until(() => listed().length === 3),
+      "paste: a picture that comes with its address is taken");
+    paste(d.body, { files: [shot({ lastModified: 1e12 }), new w.File(['a\n'], 'a.txt'), new w.File(['b\n'], 'b.txt')], text: 'image.png\na.txt\nb.txt' });
+    await until(() => listed().length === 6);
+    check(listed().slice(3).join() === 'image.png,a.txt,b.txt', `paste: copied files keep their names, even image.png (${listed()})`);
+
+    cmd.value = '';
+    check(paste(d.body, { text: 'https://example.com/a.zip\nhttps://example.com/b.zip\n' }) && cmd.value === 'https://example.com/a.zip https://example.com/b.zip'
+      && d.activeElement === cmd && !d.querySelector('#net .fetch'), `paste: URLs go to the prompt on one line, and nothing is fetched yet (${cmd.value})`);
+    cmd.value = 'hash ';
+    cmd.setSelectionRange(5, 5);
+    paste(cmd, { text: 'https://example.com/a.zip' });
+    check(cmd.value === 'hash https://example.com/a.zip', `paste: a URL goes in at the cursor (${cmd.value})`);
+
+    // Copying. A page can't read the clipboard back without a prompt, so its write() is a stand-in.
+    const copied = [];
+    let refuse = null;
+    Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: {
+      write: async ([item]) => { if (refuse) throw refuse; copied.push(await item.getType(item.types[0])); },
+    } });
+    check(w.ClipboardItem, 'copy: this browser has ClipboardItem');
+    await run('convert gif');
+    await until(() => d.querySelector('#op-convert'));
+    paste(d.body, { files: [shot()] });
+    await until(() => !([...d.querySelectorAll('#op-convert button')].find((b) => b.textContent === 'Convert')?.disabled ?? true));
+    press('Convert');
+    await until(() => made().length);
+    check(listed().at(-1) === 'pasted-4.png' && made()[0]?.textContent.startsWith('pasted-4.gif'), `paste: with convert running, the picture goes to it (${made()[0]?.textContent})`);
+    btn(made()[0], 'copy').click();
+    await until(() => copied.length);
+    await until(() => said().includes('copied'));
+    const back = copied[0] && await createImageBitmap(copied[0]);
+    check(copied[0]?.type === 'image/png' && back.width === 6 && back.height === 4 && said().startsWith('pasted-4.gif: copied as a PNG'),
+      `copy: a GIF goes on the clipboard as a PNG (${copied[0]?.type}, ${said()})`);
+    refuse = new Error('not allowed');
+    btn(made()[0], 'copy').click();
+    await until(() => said().includes('not allowed'));
+    check(said() === "pasted-4.gif: can't copy it: not allowed", `copy: a refusal is shown (${said()})`);
+    refuse = null;
+
+    await run('base64');
+    await until(() => d.querySelector('#op-base64'));
+    paste(d.body, { files: [new w.File(['hello'], 'hello.txt')] });
+    await until(() => out().includes('hello.txt') && !([...d.querySelectorAll('#op-base64 button')].find((b) => b.textContent === 'Encode')?.disabled ?? true));
+    press('Encode');
+    await until(() => made().length);
+    btn(made()[0], 'copy')?.click();
+    await until(() => copied.length === 2);
+    check(copied[1]?.type === 'text/plain' && (await copied[1].text()).trim() === 'aGVsbG8=', `copy: base64 is copied as text (${copied[1] && await copied[1].text()})`);
+
+    const { canCopy } = await import('/public/core/clipboard.js');
+    const b = (type) => new Blob(['x'], { type });
+    check(canCopy('a.png', b('')) && canCopy('a.webp', b('application/octet-stream')) && canCopy('a.txt', b('')) && !canCopy('a.zip', b('application/zip')) && !canCopy('a.tif', b('image/tiff')) && !canCopy('a.bin', b('')),
+      'copy: offered for text and the pictures a browser draws, not for a zip or a TIFF');
+  } finally {
+    f.remove();
+    clearAll();
+  }
+}
+
 setOffloadThreshold(0);
 // A stage fails (instead of hanging the runner, which gives up after 180 s in all) if it takes too long.
 const stage = (area, fn, name, ms = 30000) => () => wants(area) && Promise.race([fn(), new Promise((_, no) => setTimeout(() => no(new Error(`${name} timed out`)), ms))]);
@@ -6266,6 +6376,7 @@ run()
   .then(stage('shell', async () => storeTests(), 'storeTests'))
   .then(stage('shell', shellTests, 'shellTests', 60000)) // mostly short waits, about 30 s of them
   .then(stage('url', urlTests, 'urlTests'))
+  .then(stage('clipboard', clipboardTests, 'clipboardTests'))
   .then(stage('csp', wasmTests, 'wasmTests'))
   .then(stage('csp', workerTests, 'workerTests'))
   .catch((e) => { failed++; log.push(`FAIL exception: ${e && e.stack || e}`); })

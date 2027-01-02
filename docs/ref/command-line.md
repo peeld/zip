@@ -40,6 +40,20 @@ padding inside each cell, never a margin between cells, so rules touch; a
 full-width rule inside a padded cell pulls back by `--pad`. Lines inside
 content (table heads, input underlines, the file-list head) stay 1px dashed.
 
+## The clipboard
+`core/clipboard.js`; the `paste` handler is at the end of `app.js`.
+- **Files and pictures** are taken wherever the focus is, and go the way dropped files do. The browser calls
+  every copied picture `image.png`, so they're named `pasted-1.png`, `pasted-2.png`, …. A real file called
+  `image.png` keeps its name: its date is older than the paste.
+- **Word and Excel** put a picture of the text beside the text. In a text field the text wins.
+- **A picture copied from a web page** (there's an `<img` in the clipboard's HTML, which is searched and never
+  shown) gets a line under the prompt: it's a new PNG, without the original's metadata or animation.
+- **URLs** go to the prompt, several lines of them joined into one. They're fetched on Enter: a paste alone never connects.
+- Other text is left to the field it's pasted in.
+- **`[copy]`** on a made file: text as text (up to 16 MB), PNG as it is, and JPEG, WebP, GIF, BMP and APNG as a PNG
+  (the one image type browsers put on the clipboard). Other files don't have the link, nor does a browser
+  with no `ClipboardItem`, or a page on plain `http:`.
+
 ## Uploaded files
 Source files on the left, results on the right. Every file that is dropped
 or chosen is listed inside the drop zone for the rest of the visit, even
@@ -59,7 +73,7 @@ They don't list the files again on the right.
 
 What an op makes (an archive, a compressed or decoded file) is listed under
 "made" in its panel on the right (`core/products.js`): the file name is a
-download link (a `blob:` URL, revoked when the product goes), `[view]` (text/hex viewer), `[x]`, and `[clear]`. After `[clear]`,
+download link (a `blob:` URL, revoked when the product goes), `[copy]` (text and pictures), `[view]` (text/hex viewer), `[x]`, and `[clear]`. After `[clear]`,
 the op's button (`Create zip`, `Compress`, …) makes it again. Making the same
 name again replaces the older product. Products are Blobs in memory.
 

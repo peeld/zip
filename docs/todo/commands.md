@@ -4,6 +4,11 @@ How the shell works now: [../ref/command-line.md](../ref/command-line.md).
 
 In rough priority order:
 
+- [ ] Pasting ([../done/2027-01-01-clipboard.md](../done/2027-01-01-clipboard.md)). Left:
+  - Text on several lines, or any text pasted outside a field, as a file: `pasted-1.txt`, or `.svg`. The
+    existing sniffing offers `unhex` and `uudecode`; base64, `data:` URLs and checksum lists need spotting.
+  - A `[paste]` button (`navigator.clipboard.read()`), for phones. The browser may ask first.
+  - `[copy]` for TIFF, TGA, QOI, PPM and ICO, through `lib/image.js`.
 - [ ] More options ([../done/2026-11-21-more-options.md](../done/2026-11-21-more-options.md),
   [../done/2026-11-21-hex-range-check.md](../done/2026-11-21-hex-range-check.md),
   [../done/2026-11-21-tar-format.md](../done/2026-11-21-tar-format.md)):

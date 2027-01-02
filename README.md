@@ -8,7 +8,7 @@ and it's vendored under `public/vendor/` (see
 
 ## Using it
 
-The page is a terminal-style prompt (`>`); files can be dropped anywhere on it. Type `help` to
+The page is a terminal-style prompt (`>`); files can be dropped anywhere on it, or pasted: a screenshot, a copied image, or files copied in the file manager. Type `help` to
 list commands, then a command such as `unzip` or `zip`. Or just drop files: with no
 command running, the page lists the ones that can take them, and the one you click (or type) gets them.
 Once a command is running, files it takes go to it, and others go to the command for them:
@@ -47,7 +47,8 @@ work too: `sha256sum`, `md5sum`, `xxd`, `base32`, `unlzma`, `topng`. Settings an
 the command history are kept in the browser for the next visit (`reset`
 forgets them). A single file
 is matched by its content first (a gzipped tar called `backup.dat` still
-opens in `untar`), its name second. A URL pasted at the prompt (`https://example.com/backup.tar.gz`) is
+opens in `untar`), its name second. A made file that's text or a picture has a `[copy]` link, so a screenshot can be pasted, cropped and
+copied back without saving it. A URL pasted at the prompt (`https://example.com/backup.tar.gz`) is
 fetched and opened the same way, `gunzip <url>` hands it to that command, and
 `open <url>` to the command that reads it. The page itself can't connect, so
 the fetch runs in a network frame shown above the file list, which says where
@@ -66,7 +67,7 @@ public/              deploy this folder as the web root
   net/fetch.html     the network frame: fetches a URL typed at the prompt (the only part that can connect)
   style.css
   .htaccess          security headers for Apache
-  core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, about, wasm, player, stills, sound, decode-audio)
+  core/              shared UI, file I/O and stream helpers (ui, files, net, clipboard, viewer, streams, transform, archive, grid, pack, products, options, store, about, wasm, player, stills, sound, decode-audio)
   lib/               shared processing libraries (fileinfo.js, sfx.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, 7zcrypt.js, bcj2.js, cr3.js, iso.js, udf.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, codepage.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, b44.js, dwa.js, half.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, pdfread.js, pdfimages.js, crop.js, boxes.js, video.js, mp4.js, mkv.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (lame: MP3 writing)
   ops/registry.js    list of ops (id = command name), in help order
@@ -163,6 +164,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | audio | untested | yes | untested |
 | video, and playing one in the viewer | untested | yes | untested |
 | open / file | untested | yes | untested |
+| pasting files and images, [copy] on made files | untested | yes (127 and later for [copy]) | untested |
 | unxz / unzstd / bunzip2 / unlz4 / lz4 / unlzip / unlzop / uncompress | untested | yes | untested |
 | un7z / uniso / unsquashfs / unxar / uncab / unlha / unrar | untested | yes | untested |
 | brotli / unbrotli (the browser's own codec) | untested | yes | untested |
