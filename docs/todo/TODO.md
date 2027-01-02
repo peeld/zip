@@ -18,6 +18,7 @@ Encrypted xz and zstd entries are decoded as they're decrypted, not gathered fir
 `uncab` opens the cabs of a set together: see [../done/2027-01-01-uncab-sets.md](../done/2027-01-01-uncab-sets.md).
 Self-extracting `.exe` files open in the command for the archive in them: see [../done/2027-01-01-self-extracting.md](../done/2027-01-01-self-extracting.md).
 `uniso` reads UDF: Windows install ISOs, DVDs and Blu-rays: see [../done/2027-01-01-uniso-udf.md](../done/2027-01-01-uniso-udf.md).
+`unpdf` takes the images out of a PDF: see [../done/2027-01-01-unpdf.md](../done/2027-01-01-unpdf.md).
 Nothing is picked for next. The small things left for the archive commands are in [new-ops.md](new-ops.md), "Follow-ups".
 
 HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, `audio` and the archive commands up to `unrar` are done: see [../done/](../done/).
@@ -53,7 +54,8 @@ HEIC is on hold. Image phase 7, `crop`, `.icns`, `.cr3`, `.dds`, `.exr`, `pdf`, 
 
 ## PDF
 - [ ] `pdf` writes a PDF of images ([../done/2026-12-30-pdf.md](../done/2026-12-30-pdf.md)). Follow-ups: an animation's frames or a file's layers as pages, SVG, palette images stored as such, G4 for black and white.
-- [ ] Reading PDFs. Easy first step: list the images inside one and save them (JPEGs as they are), as `pdfimages` does; it needs a parser for objects, xref streams and object streams, on `lib/inflate.js`. Joining, splitting and reordering pages builds on the same parser. Drawing pages is another matter: pdf.js is about 1 MB with its worker. No plan yet.
+- [x] `unpdf` lists the images in a PDF and saves them ([../done/2027-01-01-unpdf.md](../done/2027-01-01-unpdf.md)). Follow-ups: decoding JBIG2 and JPEG 2000.
+- [ ] Joining, splitting and reordering pages, on the parser in `lib/pdfread.js`. Drawing pages is another matter: pdf.js is about 1 MB with its worker. No plan yet.
 
 ## Zip
 - [ ] Test ZIP64 writing with a file over 4 GB (only the >65535-entries path is tested now).

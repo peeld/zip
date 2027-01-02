@@ -133,14 +133,15 @@ function row2d(bits, width, ref) {
   return changes;
 }
 
-/** Fax-coded `src` as `rows` rows of `width` packed bits. */
-export function ccitt(src, { width, rows, mode, options = 0 }) {
+/** Fax-coded `src` as `rows` rows of `width` packed bits. `align`: each row starts on a whole byte, in any mode (PDF has that). */
+export function ccitt(src, { width, rows, mode, options = 0, align = false }) {
   const rowBytes = (width + 7) >> 3;
   const out = new Uint8Array(rowBytes * rows);
   const bits = new Bits(src);
   let ref = [width, width];
   for (let y = 0; y < rows && !bits.done; y++) {
     let changes;
+    if (align) bits.align();
     if (mode === 2) {
       bits.align();
       changes = row1d(bits, width);

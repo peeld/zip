@@ -91,6 +91,9 @@ export const OPS = [
     input: { programs: true, accept: '.7z,application/x-7z-compressed', sniff: ['7z'], split: 'numbers' } },
   { id: 'uniso', group: 'archive', title: 'Open an ISO image', description: 'View the files in a CD, DVD or Blu-ray image (.iso: ISO 9660, Joliet, Rock Ridge, UDF) and extract them.',
     input: { accept: '.iso,.udf,application/x-iso9660-image', sniff: ['iso'] } },
+  // `pdf` is the one that makes them.
+  { id: 'unpdf', group: 'image', title: 'Take the images out of a PDF', description: 'List the images in a PDF, page by page, and save them: JPEGs as they are, the others as PNG.', aliases: { pdfimages: '' },
+    input: { accept: '.pdf,application/pdf', sniff: ['pdf'] } },
   { id: 'unsquashfs', group: 'archive', title: 'Open a squashfs image', description: 'View the files in a squashfs image (.sqfs, a .snap, the inside of an AppImage) and extract them.',
     input: { accept: '.sqfs,.squashfs,.sfs,.snap,.appimage,application/vnd.squashfs,application/vnd.appimage', sniff: ['squashfs', 'appimage'] } },
   // By name too, but a FreeBSD or Arch .pkg is a tar, and goes to untar by content.

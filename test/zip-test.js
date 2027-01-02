@@ -37,12 +37,14 @@ import { unlzip, lzipInfo, unlzipName, isLzip, lzipDictSize } from '../public/li
 import { compression } from '../public/lib/decompress.js';
 import { read7z, open7zEntry, sevenZipWalk, folderStream, is7z } from '../public/lib/7z.js';
 import { readIso, openIsoEntry, isIso, readDisc } from '../public/lib/iso.js';
+import { listPdfImages, pdfImage } from '../public/lib/pdfimages.js';
+import { openPdf, unlzw } from '../public/lib/pdfread.js';
 import { readUdf, openUdfEntry } from '../public/lib/udf.js';
 import { readSquashfs, squashfsFile, appImageOffset, isSquashfs, unpackBlock } from '../public/lib/squashfs.js';
 import { lzo1xDecode } from '../public/lib/lzo.js';
 import { NAME_PAGES, passwordBytes } from '../public/lib/codepage.js';
 import { bunzip2, bunzip2Name, isBzip2 } from '../public/lib/bzip2.js';
-import { inflate } from '../public/lib/inflate.js';
+import { inflate, salvage } from '../public/lib/inflate.js';
 import { readStart, countBytes, streamToBlob } from '../public/core/streams.js';
 import { streamReader, toStream } from '../public/lib/source.js';
 import { offload, offloadStats, setOffloadThreshold } from '../public/lib/offload.js';
@@ -1564,6 +1566,19 @@ async function run() {
   if (wants('inflate')) {
     const read = async (s) => bytes(await streamToBlob(s));
     const err = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+    {
+      // salvage: cut off anywhere, a run from the start of what was there, and never more.
+      const text = new TextEncoder().encode(Array.from({ length: 3000 }, (_, i) => `line ${i * 7919 % 1000} of it\n`).join(''));
+      const z = await bytes(await streamToBlob(new Blob([text]).stream().pipeThrough(new CompressionStream('deflate-raw'))));
+      const whole = await salvage(z);
+      let bad = 0, before = 0;
+      for (let n = 0; n < z.length; n += 97) {
+        const s = await salvage(z.subarray(0, n));
+        if (s.end !== -1 || s.bytes.length < before || !same(s.bytes, text.subarray(0, s.bytes.length))) bad++;
+        before = s.bytes.length;
+      }
+      check(!bad && before > text.length * 0.9 && whole.end === z.length && same(whole.bytes, text), `salvage: all that came before the cut (${bad}, ${before} of ${text.length})`);
+    }
     for (const x of manifest.inflates) {
       const blob = await fx2(x.file);
       const want = await bytes(await fx2(x.want));
@@ -1749,6 +1764,51 @@ async function run() {
       && (await err(async () => lzo1xDecode(lzo.subarray(0, 10), 100))).startsWith('corrupt LZO data'),
       `lzo1xDecode: literals and the end marker; damage is caught (${lzoMsg})`);
     check(same(await unpackBlock('lz4', new Uint8Array([0x50, 104, 101, 108, 108, 111]), 10), new TextEncoder().encode('hello')), 'unpackBlock: a raw lz4 block');
+  }
+
+  // 6m. Images in PDFs (lib/pdfread.js, lib/pdfimages.js). What they look like is checked by verify_unpdf in run_tests.py.
+  if (wants('unpdf')) {
+    const { files, stored, count, odd } = manifest.unpdf;
+    const err = async (fn) => { try { await fn(); } catch (e) { return e; } return new Error('nothing'); };
+    if (!files) skip('unpdf: no Pillow or openssl, no fixtures');
+    else {
+      const src = (n) => fx2(`unpdf/${n}`);
+      const plain = await src('plain.pdf');
+      const list = await listPdfImages(plain);
+      const names = list.images.map((i) => i.name);
+      const wrong = Object.entries(stored).filter(([n, s]) => list.images.find((i) => i.name === n)?.stored !== s).map(([n]) => n);
+      check(!wrong.length && list.pages === 2 && list.version === '1.7' && !list.encrypted && names.length === count + 7 && names.at(-1) === `page-1-${count + 6}.png`,
+        `listPdfImages: ${names.length} images, in the order they're drawn: in forms, a pattern, a mask, an annotation and inline too (${wrong.join()} ${names.at(-1)})`);
+      check(list.images[0].note === 'on 2 pages' && list.images.find((i) => i.name === odd)?.error === "compressed in a way that isn't read (OddDecode)"
+        && list.images.find((i) => i.name === 'page-1-5-mask.png')?.note === 'the transparency of page-1-5', 'listPdfImages: an image on two pages is listed once; one that can\'t be read says why; a JPEG\'s transparency is apart');
+      const made = new Map();
+      for (const i of list.images) if (!i.error) made.set(i.name, await bytes(await pdfImage(plain, i.job)));
+      for (const [n, b] of made) await fetch(`/upload/unpdf/out/${n}`, { method: 'POST', body: b });
+      for (const [name, password] of files.slice(1)) {
+        const blob = await src(name);
+        let good = 0, why = '';
+        try {
+          const a = await listPdfImages(blob, { password });
+          for (const i of a.images) if (!i.error && same(await bytes(await pdfImage(blob, i.job)), made.get(i.name))) good++;
+          if (a.encrypted !== /rc4|aes/.test(name)) why = 'encrypted?';
+          if (a.images.length !== list.images.length) why = `${a.images.length} listed`;
+        } catch (e) { why = e.message; }
+        check(good === made.size && !why, `unpdf: ${name}: the same ${good} images${password ? ` with the password ${password}` : ''} ${why}`);
+      }
+      const locked = await src('user-aes-256.pdf');
+      const [none, bad] = [await err(() => openPdf(locked)), await err(() => openPdf(locked, { password: 'no' }))];
+      check(none.password === 'needed' && bad.password === 'wrong' && bad.message === 'wrong password', `openPdf: a password is needed, or wrong (${none.message} | ${bad.message})`);
+      const damaged = await listPdfImages(await src('damaged.pdf'));
+      check(damaged.images.filter((i) => i.name.startsWith('page-1-')).length >= count + 2, `listPdfImages: with a page's contents damaged, all it could draw (${damaged.images.length})`);
+      const cut = await listPdfImages(plain.slice(0, plain.size - 400)); // no table
+      check(cut.images.length === list.images.length, `listPdfImages: a file cut off in its table is searched (${cut.images.length})`);
+      const not = await err(async () => openPdf(await fx2('src/random.bin')));
+      const nothing = await listPdfImages(await src('empty.pdf'));
+      const clear = unlzw(new Uint8Array([0x80, 0x0b, 0x60, 0x50, 0x22, 0x0c, 0x0c, 0x85, 0x01])); // the specification's own example
+      check(not.message === 'not a PDF' && !nothing.images.length && nothing.pages === 1 && clear.join() === '45,45,45,45,45,65,45,45,45,66', `openPdf: not a PDF; no images; unlzw (${not.message}, ${clear})`);
+      const said = [(await describeFile(plain)).text, (await describeFile(await src('aes-256.pdf'))).text, (await describeFile(locked)).text];
+      check(said.join('|') === 'PDF document, version 1.7, 2 pages|PDF document, version 1.7, 2 pages, encrypted, but opens without a password|PDF document, version 1.7, encrypted', `describeFile: PDFs (${said.join(' | ')})`);
+    }
   }
 
   // 6n. ISO 9660 (lib/iso.js): genisoimage (Rock Ridge, Joliet, plain, El Torito + UDF), mkzftree (zisofs), and by hand.
@@ -3692,7 +3752,7 @@ async function run() {
       'openerFor / pickOp: OpenRaster and Krita go to convert, or to unzip while it runs');
     check(opener('p.dat', 'png') === 'convert' && opener('fav.ico', null) === 'convert' && opener('a.svgz', 'svgz') === 'gunzip',
       'openerFor: an image goes to convert (which pickOp only gives it while running)');
-    check(opener('notes.txt', null) === null && opener('a.pdf', 'pdf') === null && opener('x.zip', 'png') === 'convert'
+    check(opener('notes.txt', null) === null && opener('a.pdf', 'pdf') === 'unpdf' && opener('x.zip', 'png') === 'convert'
       && openerFor(OPS, [f('a.zip'), f('b.zip')]) === null, 'openerFor: nothing for a file no op reads, or for several files; content beats the name');
     const both = (name, type, several) => openersFor(OPS, [f(name)], [type], several).map((o) => o.id).join();
     check(both('a.gif', 'gif', 'frames') === 'convert,frames' && both('a.gif', 'gif', null) === 'convert' && both('a.ico', null, 'sizes') === 'convert,frames' && both('a.icns', 'icns', 'sizes') === 'convert,frames'
@@ -3764,7 +3824,7 @@ async function run() {
     check(results[0] === 'ELF 64-bit LSB pie executable, x86-64, dynamically linked'
       && results[1] === 'PE32+ DLL (console), x86-64, for Windows' && results[2] === 'SQLite 3 database, page size 4096'
       && results[3] === 'PNG image, 320 × 200, with alpha' && results[4] === 'WebAssembly module, version 1'
-      && results[5] === 'Java class file, version 61 (Java 17)' && results[6] === 'PDF document, version 1.7'
+      && results[5] === 'Java class file, version 61 (Java 17)' && results[6] === 'PDF document, version 1.7 (the PDF is damaged: no pages were found in it)'
       && results[7] === 'Microsoft Word document (.docx), 2 files' && results[8] === 'OpenDocument text, 2 files',
       `describeFile: by magic number (${results.join(' | ')})`);
     check(await what(u8('PK\x03\x04 cut off')) === 'Zip archive, damaged or cut off (no central directory)' && await what(u8([0x1f, 0x8b, 8, 0x08])) === 'gzip compressed data',
@@ -4154,6 +4214,27 @@ async function run() {
         field.value = '';
         await api.addFiles([{ path: 'solid.rar', file: new File([await fx2('rar-solid5.rar')], 'solid.rar') }]);
         check(await until(() => root.querySelectorAll('tbody tr').length === 7) && pwRow.hidden, 'unrar op: the password field goes away');
+      }
+      if (op.id === 'unpdf' && manifest.unpdf.files) {
+        const drop = async (n) => api.addFiles([{ path: n, file: new File([await fx2(`unpdf/${n}`)], n) }]);
+        const until = async (fn) => { for (let i = 0; i < 50 && !fn(); i++) await sleep(100); return fn(); };
+        const listed = () => root.querySelectorAll('tbody tr').length;
+        await drop('plain.pdf');
+        const jobs = offloadStats.jobs + offloadStats.local;
+        check(await until(listed) && root.textContent.includes('PDF 1.7, 2 pages, 25 images, 1 can\'t be read')
+          && root.textContent.includes('LZW, palette, 2-bit'), `unpdf op: lists the images (${root.textContent.slice(0, 200)})`);
+        const row = [...root.querySelectorAll('tbody tr')].find((r) => r.textContent.startsWith('page-1-4.png'));
+        row.querySelector('button').click();
+        check(await until(() => [...root.querySelectorAll('img')].some((i) => i.naturalWidth === 32)) && offloadStats.jobs + offloadStats.local > jobs, 'unpdf op: shows one, made in a worker');
+        await drop('user-aes-128.pdf');
+        const pw = root.querySelector('input[type=password]');
+        check(await until(() => root.textContent.includes('the PDF is encrypted')) && !pw.closest('p').hidden, 'unpdf op: asks for a password');
+        pw.value = 'café';
+        pw.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        check(await until(listed) && root.textContent.includes('Encrypted'), `unpdf op: opens with it (${root.textContent.slice(0, 120)})`);
+        pw.value = '';
+        await drop('empty.pdf');
+        check(await until(() => root.textContent.includes('no images')) && root.querySelector('button.primary').disabled, 'unpdf op: a PDF with no images says so');
       }
       if (op.id === 'uniso') {
         const name = manifest.isos.some((x) => x.file === 'boot-udf.iso') ? 'boot-udf.iso' : 'hand.iso';

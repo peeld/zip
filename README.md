@@ -1,6 +1,6 @@
 # ZipMedia
 
-File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unsquashfs, unxar, uncab, unlha, unrar, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, unlzop, uncompress, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet, pdf, video, audio). Files are never uploaded: all the
+File tools that run in the browser (currently: open, file, zip, unzip, tar, untar, ar, unar, cpio, uncpio, un7z, uniso, unpdf, unsquashfs, unxar, uncab, unlha, unrar, gzip, gunzip, unxz, unzstd, bunzip2, lz4, unlz4, unlzip, unlzop, uncompress, brotli, unbrotli, zlib, unzlib, base64, unbase64, uuencode, uudecode, hex, unhex, encode, decode, hash, convert, crop, frames, animate, sheet, pdf, video, audio). Files are never uploaded: all the
 work happens in the user's tab. The site is plain static files with no build
 step. Third-party code is allowed only when it's light and earns its place,
 and it's vendored under `public/vendor/` (see
@@ -12,7 +12,7 @@ The page is a terminal-style prompt (`>`); files can be dropped anywhere on it. 
 list commands, then a command such as `unzip` or `zip`. Or just drop files: with no
 command running, the page lists the ones that can take them, and the one you click (or type) gets them.
 Once a command is running, files it takes go to it, and others go to the command for them:
-a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz / .tar.lzo / .tar.Z in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz / .cpio.lzo / .cpio.Z or an .rpm in `uncpio` (and the `Payload` of a macOS .pkg), a .7z in `un7z`, an .iso (a CD, DVD or Blu-ray image) in `uniso`, a squashfs image (.sqfs, a .snap, an AppImage) in `unsquashfs`, a .xar or a macOS .pkg / .xip in `unxar`, a Windows .cab / .msu in `uncab`, a .lzh / .lha in `unlha`, a .rar / .cbr in `unrar` (a self-extracting .exe in the one for the archive in it), a .gz in
+a single .zip opens in `unzip` (type the password into its panel if the zip is encrypted), a .tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2 / .tar.lz4 / .tar.lz / .tar.lzo / .tar.Z in `untar`, a .a / .deb in `unar`, a .cpio / .cpio.gz / .cpio.xz / .cpio.zst / .cpio.bz2 / .cpio.lz4 / .cpio.lz / .cpio.lzo / .cpio.Z or an .rpm in `uncpio` (and the `Payload` of a macOS .pkg), a .7z in `un7z`, an .iso (a CD, DVD or Blu-ray image) in `uniso`, a .pdf in `unpdf` (its images), a squashfs image (.sqfs, a .snap, an AppImage) in `unsquashfs`, a .xar or a macOS .pkg / .xip in `unxar`, a Windows .cab / .msu in `uncab`, a .lzh / .lha in `unlha`, a .rar / .cbr in `unrar` (a self-extracting .exe in the one for the archive in it), a .gz in
 `gunzip`, a .xz / .lzma in `unxz`, a .zst in `unzstd`, a .bz2 in `bunzip2`, a .lz4 in `unlz4`, a .lz in `unlzip`, a .lzo in `unlzop`, a .Z in `uncompress`, a .br in `unbrotli`, a .zz (or a git object) in `unzlib`, a .b64 in `unbase64`, a .uu in `uudecode`, a .hex (or an xxd / hexdump -C dump) in `unhex`, a .b32 / .a85 / .qp / .urlenc in `decode`, anything else goes to `zip`. Run `open` first and a dropped (or clicked) file goes to
 the command that reads it whatever is running, images to `convert` too, a layered Photoshop / OpenRaster file to `frames`; for a file with several pictures in it (frames, pages, layers) it offers the other of the two. `open <name>` does that for a file on the list. The numbered parts of a split file
 (`backup.7z.001`, `backup.7z.002`, …, a .zip or .tar cut up the same way too), of a RAR set (`a.part1.rar`, …) of a split zip (`a.z01`, …, `a.zip`), and the cabs of a set, whatever they're called, open as the one file they make: drop them all. `file`
@@ -31,7 +31,7 @@ layer (`convert -f 2`, `convert -f "Layer 1"`). `animate` is the reverse: it
 packs the images on the list into one GIF, WebP or APNG, in name order
 (`animate webp -d 80`). `sheet` puts them on one image as labelled tiles, or the
 frames, pages or layers of a single file (`sheet jpeg -c 6`), with a preview first. `pdf` puts them in a PDF, a page
-each, JPEGs without recompressing them (`pdf a4 -m 10`; `-q 80` for a smaller file). PDFs are only written, not read. `crop` cuts an image, or
+each, JPEGs without recompressing them (`pdf a4 -m 10`; `-q 80` for a smaller file). `unpdf` takes the images out of a PDF, JPEGs as they are. `crop` cuts an image, or
 every frame of an animation, down to a box you drag on its preview (`crop 16:9` keeps the shape).
 `video` plays a video file (MP4, QuickTime, WebM, Matroska) and says its codec, size, frame rate and length, and what sound and
 subtitles it has. It saves the frame on show, the one at a time (`video -t 1:23.5`), or one every few seconds (`video jpeg -e 5`). It cuts an MP4 or .mov
@@ -67,7 +67,7 @@ public/              deploy this folder as the web root
   style.css
   .htaccess          security headers for Apache
   core/              shared UI, file I/O and stream helpers (ui, files, net, viewer, streams, transform, archive, grid, pack, products, options, store, about, wasm, player, stills, sound, decode-audio)
-  lib/               shared processing libraries (fileinfo.js, sfx.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, 7zcrypt.js, bcj2.js, cr3.js, iso.js, udf.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, codepage.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, b44.js, dwa.js, half.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, crop.js, boxes.js, video.js, mp4.js, mkv.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
+  lib/               shared processing libraries (fileinfo.js, sfx.js, zip.js, tar.js, ar.js, cpio.js, source.js, decompress.js, gzip.js, xz.js, lzma.js, zstd.js, lz4.js, lzip.js, lzop.js, compress.js, pbzx.js, bzip2.js, inflate.js, 7z.js, 7zcrypt.js, bcj2.js, cr3.js, iso.js, udf.js, squashfs.js, xar.js, cab.js, lzx.js, lha.js, rar.js, unrar.js, rarcrypt.js, ppmd.js, blake2sp.js, lzo.js, filters.js, brotli.js, zlib.js, base64.js, uu.js, hex.js, hash.js, crc32.js, zipcrypt.js, codepage.js, rpm.js, textenc.js, magic.js, image.js, imagefmt.js, tiff.js, ccitt.js, icns.js, dds.js, exr.js, piz.js, b44.js, dwa.js, half.js, psd.js, frames.js, animate.js, sheet.js, pdf.js, pdfread.js, pdfimages.js, crop.js, boxes.js, video.js, mp4.js, mkv.js, audio.js, pcm.js, flac.js, mp3.js; offload.js, tasks.js and worker.js run decoders in a Web Worker)
   vendor/<name>/     third-party libraries, unmodified, with LICENSE + VERSION (lame: MP3 writing)
   ops/registry.js    list of ops (id = command name), in help order
   ops/<id>/op.js     one folder per operation
@@ -158,6 +158,7 @@ Needs `firefox`, `zip` and `unzip` (and `gzip`, `tar`, `xxd`, `hexdump`, `od`, b
 | animate (images to GIF / WebP / APNG) | untested | yes | untested |
 | sheet (contact sheet as an image) | untested | yes | untested |
 | pdf (images to PDF) | untested | yes | untested |
+| unpdf (images out of a PDF) | untested | yes | untested |
 | crop | untested | yes | untested |
 | audio | untested | yes | untested |
 | video, and playing one in the viewer | untested | yes | untested |
@@ -189,6 +190,12 @@ Only Firefox runs in CI; "untested" means no one has tried that browser yet.
   file (as a CR2's is). Other pages are dropped, and so is an
   ICC profile, without converting the colours.
 - Writes 8-bit RGB or RGBA, LZW-compressed (read back by libtiff / Pillow).
+
+## Limits of lib/pdfread.js and lib/pdfimages.js
+
+- `unpdf` lists and saves the images in a PDF, encrypted ones too (with the password). Text and line drawings aren't images, and pages aren't drawn.
+- JPEG 2000 and JBIG2 images are saved as they are, not decoded. CMYK, Lab and spot colours are made RGB, CMYK without its colour profile.
+- The whole PDF is read into memory. Images in Type 3 fonts aren't listed.
 
 ## Limits of lib/pdf.js
 

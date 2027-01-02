@@ -55,6 +55,8 @@ public/
     bcj2.js                       bcj2Chunks (the BCJ2 x86 filter in a .7z: four streams in, one out)
     filters.js                    deltaFilter, BRANCH_FILTERS (BCJ, for each processor): decode filters shared by xz and 7z
     iso.js                        readDisc, readIso, openIsoEntry, isIso (ISO 9660, and which part of a disc image to read)
+    pdfread.js                    openPdf, Lexer, unfilter, unlock (a PDF's objects, streams, pages and encryption)
+    pdfimages.js                  listPdfImages, pdfImage (the images in a PDF)
     udf.js                        readUdf, openUdfEntry, hasUdf (UDF: DVD, Blu-ray, Windows install ISOs)
     brotli.js                     brotli, unbrotli, canBrotli, canUnbrotli (the browser's native codec)
     zlib.js                       zlib, unzlib, zlibInfo, isZlib, adler32, gitObject (native, with lib/inflate.js when that fails)
@@ -97,7 +99,7 @@ public/
   vendor/<name>/                  third-party libraries, unmodified, with LICENSE + VERSION (lame)
   ops/
     registry.js                   GROUPS (help headings) and OPS (id = command name, group, title, description, input)
-    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unsquashfs/ unxar/ uncab/ unlha/ unrar/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/ pdf/ video/ audio/   one op.js each
+    open/ file/ unzip/ untar/ unar/ uncpio/ un7z/ uniso/ unpdf/ unsquashfs/ unxar/ uncab/ unlha/ unrar/ zip/ tar/ ar/ cpio/ gunzip/ gzip/ unxz/ unzstd/ bunzip2/ unlz4/ unlzip/ unlzop/ uncompress/ unbrotli/ brotli/ unzlib/ zlib/ lz4/ unbase64/ base64/ uudecode/ uuencode/ unhex/ hex/ decode/ encode/ hash/ convert/ crop/ frames/ animate/ sheet/ pdf/ video/ audio/   one op.js each
 ```
 
 Rules:

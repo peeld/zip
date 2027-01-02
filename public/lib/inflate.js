@@ -294,6 +294,63 @@ export async function* inflateChunks(src, { deflate64 = false, cutOff = defaultC
   }
 }
 
+/**
+ * What can be had from damaged or unfinished raw Deflate, all in memory: { bytes, end }. Every byte comes from data
+ * that's there, one symbol at a time, where inflateChunks gives nothing of the piece an error is in. `end` is where the
+ * data properly ends: after the last block, or the input's own end if that's between two blocks (a writer that flushed
+ * and never finished); -1 if it's cut off or damaged before that.
+ */
+export async function salvage(data) {
+  let sent = false;
+  const r = bitReader({ async read() { if (sent) return new Uint8Array(0); sent = true; return data; } });
+  await r.fill();
+  r.eof = true;
+  let out = new Uint8Array(Math.max(4096, data.length * 4)), op = 0;
+  const room = (n) => {
+    if (op + n <= out.length) return;
+    const b = new Uint8Array(Math.max(out.length * 2, op + n));
+    b.set(out.subarray(0, op));
+    out = b;
+  };
+  const done = (end) => ({ bytes: out.subarray(0, op), end });
+  try {
+    for (let last = 0; !last;) {
+      if (op && r.pos >= data.length) return done(data.length);
+      last = r.get(1);
+      const type = r.get(2);
+      if (type === 3) return done(-1);
+      if (type === 0) {
+        r.unread();
+        const n = r.get(16), nn = r.get(16);
+        r.unread();
+        if (r.over() || n !== (~nn & 0xffff)) return done(-1);
+        const part = data.subarray(r.p, r.p + n);
+        room(part.length);
+        out.set(part, op);
+        op += part.length; r.p += part.length;
+        if (part.length < n) return done(-1);
+        continue;
+      }
+      const t = type === 1 ? fixedTables() : dynamicTables(r, false);
+      for (;;) {
+        const s = decodeSym(r, t.lit);
+        if (r.over()) return done(-1);
+        if (s === 256) break;
+        room(258);
+        if (s < 256) { out[op++] = s; continue; }
+        if (s > 285) return done(-1);
+        const n = LBASE[s - 257] + r.get(LEXT[s - 257]);
+        const c = decodeSym(r, t.dist);
+        if (c > 29) return done(-1);
+        const d = DBASE[c] + r.get(DEXT[c]);
+        if (r.over() || d > op) return done(-1);
+        for (const to = op + n; op < to; op++) out[op] = out[op - d];
+      }
+    }
+    return done(r.pos);
+  } catch { return done(-1); } // a bad code or table
+}
+
 /** Inflate a Blob of raw Deflate64 (or Deflate, `deflate64: false`) data as a ReadableStream. */
 export function inflate(blob, { deflate64 = true, onBytes = () => {} } = {}) {
   let reported = 0;

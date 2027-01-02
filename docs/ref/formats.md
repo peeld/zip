@@ -1602,6 +1602,24 @@ git's loose objects (`blob <size>\0…`, which `unzlib` names), PDF streams.
 - 7-Zip 21.07 reads only plain partitions and version 1.02 style entries, and refuses an image with links. `mkudffs` (udftools) makes empty images of each kind.
 - Tests: `hand_udf` in `run_tests.py`.
 
+## Reading PDFs (`lib/pdfread.js`, `lib/pdfimages.js`)
+- **The parser** (`openPdf`) is our own, for structure only: objects, tables, filters, encryption, pages. pdf.js would be about 1 MB, and draws pages, which
+  nothing here needs. The whole file is read, as objects can be anywhere in it.
+- **The table of objects:** the old form, streams (1.5), both at once, and chains of updates, the newest first. If any of it can't be read, or an object
+  isn't where it says, the file is searched for `12 0 obj`. A damaged table stream counts too: what comes out of one can be wrong, not just short.
+- **Streams:** a wrong `/Length` is put right by looking for `endstream`. Deflate goes through the browser first. If that fails (junk after the data, no
+  proper end, damage), `salvage` in `lib/inflate.js` gets every byte that's there, and says if any is missing. Only then do the contents count as damaged. LZW is PDF's, which widens its codes one early. The predictors are PNG's and TIFF's.
+- **Encryption** (the standard handler): RC4 from 40 to 128 bits, AES-128, AES-256 (revisions 5 and 6). The empty password is tried first. Strings are encrypted too,
+  which matters for a palette. `openPdf` throws an error with `password` set, as the archive readers do.
+- **Finding images** means reading each page's contents: resources are often shared by every page, so they don't say what's on which. Only if the contents are
+  damaged does everything in the resources count. Inline images don't say how long they are: an uncompressed one goes by its size, others end at an `EI` with page contents after it.
+- **Colours:** anything with one channel of up to 8 bits becomes a palette PNG, spot colours included. Spot colours run the PDF's function (all four types; the
+  PostScript one is a small interpreter with a fixed list of words). CMYK is the plain sum, as for Photoshop files.
+- **A stencil** (`ImageMask`) is saved black where it paints. `pdfimages` writes some the other way round.
+- **JBIG2** is stored without a file header, with shared segments apart: they're put back together as a `.jb2`.
+- An image is described as plain data (`job`: where its bytes are, filters, colours), which goes to a worker (`pdfimage` in `lib/tasks.js`) with the PDF as a Blob.
+- Tests: `make_unpdf_fixtures`, `hand_pdf` and `PdfLock` in `run_tests.py`.
+
 ## File types (`lib/magic.js`)
 `sniffType(bytes)` -> `{ ext, mime }` from magic numbers (png, jpg, gif,
 webp, bmp (`BM` and a known DIB header size), avif (`ftypavif` / `ftypavis`, before mp4), tif (`II*\0`, `MM\0*` and BigTIFF's `+`; a .cr2 or .dng too), cr3 (`ftypcrx `, before mp4), icns, dds, exr, pdf, zip, gz, bz2 (`BZh` and a digit), xz, 7z, rar, zst, lz4 (the frame and legacy magics), lz (lzip version 1), lzo (lzop), Z (Unix compress, 9 to 16 bits), pbzx, xar, cab, lzh (an LHA method such as `-lh5-` at byte 2, and a header level up to 3), squashfs (`hsqs`, and big-endian `sqsh`), appimage (an ELF with `AI` 2 at byte 8), tar, rpm, deb, a (ar), cpio, wasm, mp3,

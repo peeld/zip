@@ -158,15 +158,16 @@ def make_fixtures(work: Path) -> dict:
         udfs = pool.submit(make_udf_fixtures, work, src)
         sqfs = pool.submit(make_squashfs_fixtures, work)
         images = pool.submit(make_image_fixtures, work)
+        unpdfs = pool.submit(make_unpdf_fixtures, work)
     lhas, xzs, cabs, inflates, zstds, sevenzips, compresses, lz4s, \
-        lzips, lzops, xars, bzip2s, isos, udfs, sqfs, images, rars = (f.result() for f in (
+        lzips, lzops, xars, bzip2s, isos, udfs, sqfs, images, unpdfs, rars = (f.result() for f in (
             lhas, xzs, cabs, inflates, zstds, sevenzips, compresses, lz4s,
-            lzips, lzops, xars, bzip2s, isos, udfs, sqfs, images, rars))
+            lzips, lzops, xars, bzip2s, isos, udfs, sqfs, images, unpdfs, rars))
     sfx = make_sfx_fixtures(work)
     (work / "manifest.json").write_text(json.dumps({"zips": zips, "tars": tars, "ars": ars, "cpios": cpios, "sources": names,
                                                     "long": LONG, "hashes": hashes, "brotli": has_brotli, "xzs": xzs,
                                                     "zstds": zstds, "lz4s": lz4s, "bzip2s": bzip2s, "inflates": inflates, "sevenzips": sevenzips, "lzips": lzips, "lzops": lzops, "xars": xars, "cabs": cabs, "lhas": lhas, "rars": rars, "compresses": compresses, "squashfs": sqfs,
-                                                    "images": images, "isos": isos, "udfs": udfs, "cryptZips": crypt_zips, "splitZips": split_zips, "nameZips": name_zips, "codepageZips": codepage_zips, "sfx": sfx, "zlibs": zlibs}))
+                                                    "images": images, "isos": isos, "udfs": udfs, "unpdf": unpdfs, "cryptZips": crypt_zips, "splitZips": split_zips, "nameZips": name_zips, "codepageZips": codepage_zips, "sfx": sfx, "zlibs": zlibs}))
     return {"zips": zips}
 
 
@@ -4150,6 +4151,385 @@ def make_image_fixtures(work: Path) -> bool:
     return True
 
 
+def rc4(key: bytes, data: bytes) -> bytes:
+    s, j, out = list(range(256)), 0, bytearray()
+    for i in range(256):
+        j = (j + s[i] + key[i % len(key)]) & 255
+        s[i], s[j] = s[j], s[i]
+    i = j = 0
+    for c in data:
+        i = (i + 1) & 255
+        j = (j + s[i]) & 255
+        s[i], s[j] = s[j], s[i]
+        out.append(c ^ s[(s[i] + s[j]) & 255])
+    return bytes(out)
+
+
+class PdfLock:
+    """A PDF's standard encryption, by the specification. kind: rc4-40, rc4-128, aes-128 or aes-256 (PDF 2.0)."""
+    PAD = bytes.fromhex("28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A")
+    ID = bytes(range(16))
+
+    def __init__(self, kind: str, user: str, owner: str):
+        self.kind, P = kind, -44
+        md5 = lambda b: hashlib.md5(b).digest()
+        if kind == "aes-256":
+            u, o, self.key = user.encode(), owner.encode(), bytes(range(32, 64))
+            U = self.hash6(u, b"saltsalt", b"") + b"saltsalt" + b"keysalt!"
+            O = self.hash6(o, b"SALTSALT", U) + b"SALTSALT" + b"KEYSALT!"
+            UE = aes_cbc(self.hash6(u, b"keysalt!", b""), bytes(16), self.key)
+            OE = aes_cbc(self.hash6(o, b"KEYSALT!", U), bytes(16), self.key)
+            perms = aes_cbc(self.key, bytes(16), struct.pack("<i", P) + b"\xff" * 4 + b"Tadb1234")
+            self.dict = (b"/Filter /Standard /V 5 /R 6 /Length 256 /P %d /U <%s> /O <%s> /UE <%s> /OE <%s> /Perms <%s> /StmF /StdCF /StrF /StdCF "
+                         b"/CF << /StdCF << /CFM /AESV3 /AuthEvent /DocOpen /Length 32 >> >>" % (P, *(x.hex().encode() for x in (U, O, UE, OE, perms))))
+            return
+        pad = lambda s: (s.encode("latin-1") + self.PAD)[:32]
+        R, n = {"rc4-40": (2, 5), "rc4-128": (3, 16), "aes-128": (4, 16)}[kind]
+        rounds = range(20) if R > 2 else range(1)
+        k = md5(pad(owner))
+        for _ in range(50 if R > 2 else 0):
+            k = md5(k)
+        O = pad(user)
+        for i in rounds:
+            O = rc4(bytes(c ^ i for c in k[:n]), O)
+        k = md5(pad(user) + O + struct.pack("<i", P) + self.ID)
+        for _ in range(50 if R > 2 else 0):
+            k = md5(k[:n])
+        self.key = k[:n]
+        U = self.PAD if R == 2 else md5(self.PAD + self.ID)
+        for i in rounds:
+            U = rc4(bytes(c ^ i for c in self.key), U)
+        self.dict = b"/Filter /Standard /V %d /R %d /Length %d /P %d /O <%s> /U <%s>" % ({2: 1, 3: 2, 4: 4}[R], R, n * 8, P, O.hex().encode(), U.ljust(32, b"\0").hex().encode())
+        if R == 4:
+            self.dict += b" /StmF /StdCF /StrF /StdCF /CF << /StdCF << /CFM /AESV2 /Length 16 >> >>"
+
+    @staticmethod
+    def hash6(password, salt, user):
+        k = hashlib.sha256(password + salt + user).digest()
+        i = 0
+        while True:
+            e = aes_cbc(k[:16], k[16:32], (password + k + user) * 64)
+            k = [hashlib.sha256, hashlib.sha384, hashlib.sha512][sum(e[:16]) % 3](e).digest()
+            i += 1
+            if i >= 64 and e[-1] <= i - 32:
+                return k[:32]
+
+    def seal(self, data: bytes, num: int) -> bytes:
+        aes = self.kind.startswith("aes")
+        key = self.key
+        if self.kind != "aes-256":
+            key = hashlib.md5(key + struct.pack("<I", num)[:3] + b"\0\0" + (b"sAlT" if aes else b"")).digest()[:min(16, len(key) + 5)]
+        if not aes:
+            return rc4(key, data)
+        iv, n = hashlib.md5(b"iv%d" % num).digest(), 16 - len(data) % 16
+        return iv + aes_cbc(key, iv, data + bytes([n]) * n)
+
+
+def hand_pdf(objects: dict, form="table", lock: PdfLock = None, front=b"") -> bytes:
+    """A PDF from { number: dictionary, or (dictionary, stream data) }; object 1 is the catalog. "@name@" in a dictionary is a string,
+    { "name": bytes } under "strings" says which. form: "table", "stream" (objects packed in an object stream, and the
+    table a stream), or "lost" (the table says the wrong places)."""
+    strings = objects.get("strings", {})
+    out, at = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"), {}
+
+    def text(num, body, sealed=True):
+        def string(m):
+            s = strings[m[1].decode()]
+            return b"<" + (lock.seal(s, num) if lock and sealed else s).hex().encode() + b">"
+        return re.sub(rb"@(\w+)@", string, body)
+
+    def put(num, body, data=None, plain=False):
+        at[num] = len(out)
+        out.extend(b"%d 0 obj\n" % num)
+        if data is None:
+            out.extend(b"<<" + text(num, body) + b">>")
+        else:
+            data = lock.seal(data, num) if lock and not plain else data
+            out.extend(b"<<" + text(num, body) + b" /Length %d>>\nstream\n" % len(data) + data + b"\nendstream")
+        out.extend(b"\nendobj\n")
+
+    numbers = sorted(n for n in objects if isinstance(n, int))
+    size = numbers[-1] + 1
+    trailer = b" /Root 1 0 R /ID [<%s> <%s>]" % ((PdfLock.ID.hex().encode(),) * 2)
+    if lock:  # never encrypted itself
+        at[size] = len(out)
+        out.extend(b"%d 0 obj\n<<%s>>\nendobj\n" % (size, lock.dict))
+        trailer += b" /Encrypt %d 0 R" % size
+        size += 1
+    packed = [n for n in numbers if isinstance(objects[n], bytes)] if form == "stream" else []
+    for n in numbers:
+        if n not in packed:
+            put(n, *(objects[n] if isinstance(objects[n], tuple) else (objects[n],)))
+    if form != "stream":
+        start = len(out)
+        rows = b"".join(b"%010d 00000 n \n" % (at[n] + (7 if form == "lost" else 0)) if n in at else b"0000000000 65535 f \n" for n in range(size))
+        out.extend(b"xref\n0 %d\n%strailer\n<< /Size %d%s >>\nstartxref\n%d\n%%%%EOF\n" % (size, rows, size, trailer, start))
+        return front + bytes(out)
+    bodies, head, pos = b"", b"", 0
+    for n in packed:
+        body = b"<<" + text(n, objects[n], sealed=False) + b">> "
+        head += b"%d %d " % (n, pos)
+        bodies += body
+        pos += len(body)
+    pack, table = size, size + 1
+    put(pack, b"/Type /ObjStm /N %d /First %d /Filter /FlateDecode" % (len(packed), len(head)), zlib.compress(head + bodies))
+    start = at[table] = len(out)
+    rows = [struct.pack(">BIB", 2, pack, packed.index(n)) if n in packed else struct.pack(">BIB", 1, at[n], 0) if n in at else bytes(6) for n in range(table + 1)]
+    up = [bytes([2]) + bytes((a - b) & 255 for a, b in zip(row, rows[i - 1] if i else bytes(6))) for i, row in enumerate(rows)]  # PNG's "up" filter, as most writers do
+    put(table, b"/Type /XRef /Size %d /W [1 4 1] /Index [0 %d]%s /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 6 >>" % (table + 1, table + 1, trailer),
+        zlib.compress(b"".join(up)), plain=True)
+    out.extend(b"startxref\n%d\n%%%%EOF\n" % start)
+    return front + bytes(out)
+
+
+def make_unpdf_fixtures(work: Path) -> dict:
+    """PDFs of images, by hand, and what each image must come out as (unpdf/want/<name>, checked by verify_unpdf).
+    Returns { files: [[name, password, names]], stored: { name: what the list says } }."""
+    if Image is None or not shutil.which("openssl"):
+        return {}
+    d = work / "unpdf"
+    (d / "want").mkdir(parents=True)
+    (d / "out").mkdir()
+    W, H = 32, 20
+    rgb = pattern(W, H)
+    grey = rgb.convert("L")
+    clear = Image.new("L", (W, H))
+    clear.putdata([(x * 8 + y) % 256 for y in range(H) for x in range(W)])
+    z = zlib.compress
+    strings, stored, page1 = {}, {}, []
+    objs = {"strings": strings}
+
+    def pack(values, bits, width=W):
+        """Samples of `bits` each, rows filled to a byte."""
+        rows = []
+        for y in range(0, len(values), width):
+            s = "".join(format(v, f"0{bits}b") for v in values[y:y + width])
+            s += "0" * (-len(s) % 8)
+            rows.append(int(s, 2).to_bytes(len(s) // 8, "big"))
+        return b"".join(rows)
+
+    def flat(im):
+        return [v for px in im.getdata() for v in (px if isinstance(px, tuple) else (px,))]
+
+    def add(body, data, want=None, says="", w=W, h=H, ext="png", mask=None):
+        """An image on the first page. want: a Pillow image, or the file's bytes."""
+        num = 20 + len(objs)
+        objs[num] = (b"/Type /XObject /Subtype /Image /Width %d /Height %d %s" % (w, h, body), data)
+        page1.append(num)
+        expect(len(page1), want, says, ext)
+        if mask is not None:
+            expect(len(page1), mask, None, "png", "-mask")
+        return num
+
+    def expect(k, want, says, ext="png", suffix="", page=1):
+        name = f"page-{page}-{k}{suffix}.{ext}"
+        if says:
+            stored[name] = says
+        if isinstance(want, bytes):
+            (d / "want" / name).write_bytes(want)
+        elif want is not None:
+            want.convert("RGBA").save(d / "want" / name)
+
+    def part(body, data):
+        num = 20 + len(objs)
+        objs[num] = (body, data)
+        return num
+
+    soft = part(b"/Subtype /Image /Width 32 /Height 20 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode", z(clear.tobytes()))
+    see = rgb.copy()
+    see.putalpha(clear)
+    f8 = b"/BitsPerComponent 8 /Filter /FlateDecode "
+    raw = rgb.tobytes()
+    paeth = b""  # every kind of PNG filter, a row each in turn
+    for y in range(H):
+        row, up, kind = raw[y * 96:y * 96 + 96], raw[y * 96 - 96:y * 96] if y else bytes(96), y % 5
+        line = bytearray([kind])
+        for i, v in enumerate(row):
+            a, b, c = row[i - 3] if i > 2 else 0, up[i], up[i - 3] if i > 2 else 0
+            p = a + b - c
+            best = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]
+            line.append((v - [0, a, b, (a + b) // 2, best][kind]) & 255)
+        paeth += bytes(line)
+    add(f8 + b"/ColorSpace /DeviceRGB /DecodeParms << /Predictor 15 /Colors 3 /Columns 32 >>", z(paeth), rgb, "Deflate, RGB, 8-bit")
+    add(f8 + b"/ColorSpace /DeviceRGB /SMask %d 0 R" % soft, z(raw), see, "Deflate, RGB, 8-bit, transparency")
+    # 4 bits, upside down, and TIFF's predictor.
+    four = [v >> 4 for v in flat(grey)]
+    diff = [(v - four[i - 1]) & 15 if i % W else v for i, v in enumerate(four)]
+    turned = Image.new("L", (W, H))
+    turned.putdata([(15 - v) * 17 for v in four])
+    add(b"/BitsPerComponent 4 /ColorSpace /DeviceGray /Decode [1 0] /Filter /FlateDecode /DecodeParms << /Predictor 2 /BitsPerComponent 4 /Columns 32 >>",
+        z(pack(diff, 4)), turned, "Deflate, grey, 4-bit")
+    # A palette of four, as a string, which is encrypted in an encrypted file.
+    colours = [(255, 0, 0), (0, 128, 0), (0, 0, 255), (250, 240, 10)]
+    strings["pal"] = bytes(v for c in colours for v in c)
+    index = [(x // 5 + y // 3) % 4 for y in range(H) for x in range(W)]
+    four_colours = Image.new("RGB", (W, H))
+    four_colours.putdata([colours[i] for i in index])
+    add(b"/BitsPerComponent 2 /ColorSpace [/Indexed /DeviceRGB 3 @pal@] /Filter /LZWDecode", pdf_lzw(pack(index, 2)), four_colours, "LZW, palette, 2-bit")
+    jpg = io.BytesIO()
+    rgb.save(jpg, "JPEG", quality=90)
+    jpg = jpg.getvalue()
+    add(b"/BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter [/FlateDecode /DCTDecode] /SMask %d 0 R" % soft, z(jpg), jpg, "JPEG, RGB", ext="jpg", mask=clear)
+    # CMYK without a profile: the plain sum.
+    cmyk = [(x * 8 % 256, y * 12, (x + y) * 4, (x * y) % 200) for y in range(H) for x in range(W)]
+    made = Image.new("RGB", (W, H))
+    made.putdata([tuple(round((255 - v) * (255 - px[3]) / 255) for v in px[:3]) for px in cmyk])
+    add(f8 + b"/ColorSpace /DeviceCMYK", z(bytes(v for px in cmyk for v in px)), made, "Deflate, CMYK, 8-bit")
+    deep = [v * 257 - (v > 0) * 99 for v in raw]
+    top = Image.new("RGB", (W, H))
+    top.frombytes(bytes(v >> 8 for v in deep))
+    add(b"/BitsPerComponent 16 /ColorSpace /DeviceRGB /Filter /FlateDecode", z(struct.pack(f">{len(deep)}H", *deep)), top, "Deflate, RGB, 16-bit")
+    keyed = four_colours.convert("RGBA")
+    keyed.putdata([(*px[:3], 0 if px[:3] == (0, 0, 255) else 255) for px in keyed.getdata()])
+    add(f8 + b"/ColorSpace /DeviceRGB /Mask [0 10 0 10 250 255]", z(four_colours.tobytes()), keyed, "Deflate, RGB, 8-bit")
+    # Spot colours: the ways to describe one.
+    half = [v / 255 for v in flat(grey)]
+    def spot(fn, colour):
+        im = Image.new("RGB", (W, H))
+        im.putdata([tuple(min(255, max(0, round(c * 255))) for c in colour(t)) for t in half])
+        return im
+    add(f8 + b"/ColorSpace [/Separation /Orange /DeviceRGB << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [1 0.5 0] /N 1 >>]", z(grey.tobytes()),
+        spot(2, lambda t: (1, 1 - t / 2, 1 - t)), "Deflate, spot colour, 8-bit")
+    code = part(b"/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1]", b"{ dup 0.5 gt { 1 exch sub } { pop 0.25 } ifelse dup 2 mul 0 3 1 roll }")
+    add(f8 + b"/ColorSpace [/Separation /Odd /DeviceRGB %d 0 R]" % code, z(grey.tobytes()),
+        spot(4, lambda t: (0, 1 - t, 2 - 2 * t) if t > 0.5 else (0, 0.25, 0.5)), "Deflate, spot colour, 8-bit")
+    table = part(b"/FunctionType 0 /Domain [0 1 0 1] /Range [0 1 0 1 0 1] /Size [2 2] /BitsPerSample 8", bytes([255, 255, 255, 255, 0, 0, 0, 0, 255, 0, 0, 0]))
+    inks = [(x * 8, y * 12) for y in range(H) for x in range(W)]
+    mixed = Image.new("RGB", (W, H))
+    mixed.putdata([tuple(round(255 * v) for v in ((1 - b), (1 - a) * (1 - b), (1 - a))) for a, b in ((p / 255, q / 255) for p, q in inks)])
+    add(f8 + b"/ColorSpace [/DeviceN [/Red /Blue] /DeviceRGB %d 0 R]" % table, z(bytes(v for p in inks for v in p)), mixed, "Deflate, spot colour, 8-bit")
+    # Lab's greys.
+    lab = bytes(v for x in flat(grey) for v in (x, 128, 128))
+    lin = lambda t: t ** 3 if t > 6 / 29 else 3 * (6 / 29) ** 2 * (t - 4 / 29)
+    gamma = lambda v: 12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
+    light = Image.new("RGB", (W, H))
+    light.putdata([(round(255 * gamma(lin((t * 100 + 16) / 116))),) * 3 for t in half])
+    add(f8 + b"/ColorSpace [/Lab << /WhitePoint [0.9505 1 1.089] /Range [-128 127 -128 127] >>]", z(lab), light, "Deflate, Lab, 8-bit")
+    bits = Image.new("1", (W, H), 1)
+    bits.paste(0, (4, 3, 20, 9))
+    bits.paste(0, (15, 12, 30, 19))
+    t = io.BytesIO()
+    bits.save(t, "TIFF", compression="group4")
+    with Image.open(t) as tif:
+        g4 = t.getvalue()[tif.tag_v2[273][0]:][:tif.tag_v2[279][0]]
+        g4_black = tif.tag_v2[262] == 0
+    add(b"/BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 32 /Rows 20%s >>" % (b"" if g4_black else b" /BlackIs1 true"),
+        g4, bits, "fax, grey, 1-bit")
+    packed = pack([1 if v else 0 for v in bits.getdata()], 1)
+    runs = b"".join(bytes([len(packed[i:i + 50]) - 1]) + packed[i:i + 50] for i in range(0, len(packed), 50)) + bytes([254, 0xff, 128])
+    add(b"/ImageMask true /Filter [/ASCII85Decode /RunLengthDecode]", base64.a85encode(runs) + b"~>", bits, "run lengths, stencil, 1-bit")
+    add(b"/ImageMask true /Decode [1 0] /Filter /ASCIIHexDecode", bytes(255 - v for v in packed).hex().encode() + b">", bits, "uncompressed, stencil, 1-bit")
+    shared = part(b"/Segment 1", b"SHARED")
+    add(b"/BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /JBIG2Decode /DecodeParms << /JBIG2Globals %d 0 R >>" % shared, b"PAGE",
+        bytes.fromhex("974a42320d0a1a0a0100000001") + b"SHAREDPAGE" + bytes.fromhex("0000fffe31000100000000") + bytes.fromhex("0000ffff33000000000000"), "JBIG2, grey", ext="jb2")
+    add(b"/BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter /JPXDecode", b"\0\0\0\x0cjP  \r\n\x87\n", b"\0\0\0\x0cjP  \r\n\x87\n", "JPEG 2000, RGB", ext="jp2")
+    odd = add(b"/BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter /OddDecode", b"x")
+    # Inline, with "EI" in its data: uncompressed, where the size says how long it is, and deflated.
+    inline = bytearray(rgb.tobytes())
+    inline[300:306] = b"\nEI Q\n"
+    inline_rgb = Image.frombytes("RGB", (W, H), bytes(inline))
+    contents = b"q 1 0 0 1 0 0 cm\n" + b"".join(b"/Im%d Do\n" % n for n in page1) + b"/Im%d Do (not /Im0 Do) Tj Q\n" % page1[0]
+    contents += b"BI /W 32 /H 20 /CS /RGB /BPC 8 ID " + bytes(inline) + b"\nEI Q\n"
+    contents += b"q BI /W 32 /H 20 /CS /Pal /BPC 8 /F /Fl ID\r\n" + z(bytes(index)) + b"\nEI\nQ /P1 scn /G1 gs /F1 Do 0 0 9 9 re f\n"
+    k = len(page1)
+    # In a form that's in a form and draws itself too, in a tiling pattern, in a mask that's drawn, and in an annotation.
+    def small(c):
+        im = Image.new("RGB", (4, 3), c)
+        return im, (b"/Subtype /Image /Width 4 /Height 3 /ColorSpace /DeviceRGB /BitsPerComponent 8", im.tobytes())
+    hidden = [small(c) for c in ((1, 2, 3), (9, 8, 7), (70, 80, 90), (200, 100, 50), (5, 5, 5))]
+    tile, masked, inner, note, never = (part(*h[1]) for h in hidden)
+    form2 = part(b"/Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /A %d 0 R >> >>" % inner, b"/A Do")
+    form1 = 20 + len(objs)
+    part(b"/Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /B %d 0 R /Me %d 0 R >> >> /Filter /FlateDecode" % (form2, form1), z(b"/B Do /Me Do"))
+    tiles = part(b"/Type /Pattern /PatternType 1 /Resources << /XObject << /T %d 0 R >> >>" % tile, b"/T Do")
+    group = part(b"/Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /M %d 0 R >> >>" % masked, b"/M Do")
+    look = part(b"/Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /N %d 0 R >> >>" % note, b"/N Do")
+    first, second = part(b"", b""), part(b"", b"")  # filled in below
+    last = part(b"", b"/Again Do BT (nothing) Tj ET")
+    for n, want in enumerate([inline_rgb, four_colours, *(h[0] for h in (hidden[0], hidden[1], hidden[2], hidden[3]))]):
+        expect(k + 1 + n, want, None)
+    objs[1] = b"/Type /Catalog /Pages 2 0 R"
+    objs[2] = b"/Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 99 99] /Resources << /XObject << /Again %d 0 R /Never %d 0 R >> >>" % (page1[0], never)
+    objs[3] = (b"/Type /Page /Parent 2 0 R /Contents [%d 0 R %d 0 R] /Annots [5 0 R] /Resources << /ColorSpace << /Pal [/Indexed /DeviceRGB 3 @pal@] >> "
+               b"/Pattern << /P1 %d 0 R >> /ExtGState << /G1 << /SMask << /S /Luminosity /G %d 0 R >> >> >> /XObject << /F1 %d 0 R /Never %d 0 R %s >> >>"
+               % (first, second, tiles, group, form1, never, b" ".join(b"/Im%d %d 0 R" % (n, n) for n in page1)))
+    objs[4] = b"/Type /Page /Parent 2 0 R /Contents %d 0 R" % last
+    objs[5] = b"/Type /Annot /Subtype /Stamp /Rect [0 0 9 9] /AP << /N %d 0 R >>" % look
+    # A page's contents can be cut in two, between words.
+    cut = contents.index(b"\n", 200) + 1
+    objs[first] = (b"", contents[:cut])
+    objs[second] = (b"/Filter /FlateDecode", z(contents[cut:]))
+
+    files = []
+    def write(name, password="", **how):
+        (d / name).write_bytes(hand_pdf(objs, **how))
+        files.append([name, password])
+    write("plain.pdf")
+    write("packed.pdf", form="stream")
+    write("lost.pdf", form="lost")
+    write("front.pdf", front=b"some mail headers\n")
+    for kind in ("rc4-40", "rc4-128", "aes-128", "aes-256"):
+        write(f"{kind}.pdf", lock=PdfLock(kind, "", "owner"))
+    write("aes-256-packed.pdf", form="stream", lock=PdfLock("aes-256", "", "owner"))
+    for kind in ("rc4-40", "rc4-128", "aes-128", "aes-256"):
+        write(f"user-{kind}.pdf", "caf\u00e9", lock=PdfLock(kind, "caf\u00e9", "owner"))
+        write(f"owner-{kind}.pdf", "owner", lock=PdfLock(kind, "caf\u00e9", "owner"))
+    # Deflate that was flushed and never ended, as some signing software writes it, and data with junk after it.
+    def unended(body, data):
+        if not re.search(rb"/Filter \[?/FlateDecode", body):
+            return body, data
+        c = zlib.compressobj()
+        return body, c.compress(zlib.decompress(data)) + c.flush(zlib.Z_SYNC_FLUSH)
+    whole = objs
+    for name, change in (("unended.pdf", unended), ("junk.pdf", lambda body, data: (body, data + b"\njunk" if b"/FlateDecode" in body else data))):
+        objs = {n: change(*o) if isinstance(o, tuple) else o for n, o in whole.items()}
+        write(name)
+    objs = whole
+    # The images nothing draws, when the page's contents are damaged.
+    objs[first] = (b"/Filter /FlateDecode", z(contents[:cut])[:40])
+    (d / "damaged.pdf").write_bytes(hand_pdf(objs))
+    (d / "empty.pdf").write_bytes(hand_pdf({1: b"/Type /Catalog /Pages 2 0 R", 2: b"/Type /Pages /Kids [3 0 R] /Count 1", 3: b"/Type /Page /Parent 2 0 R"}))
+    if shutil.which("pdfimages"):  # poppler's reading of our encryption and structure
+        for name, password in files:
+            typed = password.encode("utf-8" if "256" in name else "latin-1")  # it takes the bytes as they come
+            got = subprocess.run(["pdfimages", "-list", "-upw", typed, "-opw", typed, str(d / name)], capture_output=True, text=True)
+            assert got.returncode == 0 and len(got.stdout.splitlines()) > 20, f"pdfimages can't read unpdf/{name}: {got.stderr[:300]}"
+    return {"files": files, "stored": stored, "count": len(page1), "odd": f"page-1-{page1.index(odd) + 1}.png"}
+
+
+def pdf_lzw(data: bytes) -> bytes:
+    """LZW as PDF has it (widened one code early), for the fixtures."""
+    table, bits, width, out = {bytes([i]): i for i in range(256)}, "", 9, []
+    def put(c):
+        out.append(format(c, f"0{width}b"))
+    put(256)
+    n, w = 258, b""
+    for c in data:
+        c = bytes([c])
+        if w + c in table:
+            w += c
+            continue
+        put(table[w])
+        table[w + c] = n
+        n += 1
+        if n + 1 > 1 << width and width < 12:
+            width += 1
+        w = c
+        if n == 4094:
+            put(table[w])
+            put(256)
+            table, n, width, w = {bytes([i]): i for i in range(256)}, 258, 9, b""
+    if w:
+        put(table[w])
+        n += 1
+        if n + 1 > 1 << width and width < 12:
+            width += 1
+    put(257)
+    s = "".join(out)
+    s += "0" * (-len(s) % 8)
+    return int(s, 2).to_bytes(len(s) // 8, "big")
+
+
 def make_pdf_fixtures(d: Path):
     """img/pdf/*: turned-1.jpg to turned-8.jpg (every EXIF orientation of one picture, each with a location and,
     after the image, bytes that aren't part of it), and one image of each kind lib/pdf.js writes differently."""
@@ -5668,6 +6048,31 @@ def verify_pdfs(work: Path, results: list):
             check(ok == [True, True], f"pdf: {tool}: A4, margins, turned for a wide image ({places})")
 
 
+def verify_unpdf(work: Path, results: list):
+    """Images the browser took out of unpdf/plain.pdf (uploaded to unpdf/out/), against what was put in."""
+    d = work / "unpdf"
+    if Image is None or not (d / "want").is_dir():
+        return
+    wrong = []
+    names = sorted(p.name for p in (d / "want").iterdir())
+    for name in names:
+        want, got = d / "want" / name, d / "out" / name
+        if not got.exists():
+            wrong.append(f"{name}: not uploaded")
+        elif not name.endswith(".png"):
+            if want.read_bytes() != got.read_bytes():
+                wrong.append(f"{name}: differs")
+        else:
+            a, b = (Image.open(p).convert("RGBA") for p in (want, got))
+            off = max(abs(x - y) for p, q in zip(a.getdata(), b.getdata()) for x, y in zip(p, q)) if a.size == b.size else b.size
+            if off != 0 and off != 1:  # 1: a colour worked out, and rounded
+                wrong.append(f"{name}: off by {off}")
+    depth = {n: (d / "out" / n).read_bytes()[24:26] for n in ("page-1-3.png", "page-1-4.png", "page-1-7.png") if (d / "out" / n).exists()}
+    results.append(f"{'FAIL' if wrong else 'PASS'} unpdf: {len(names)} images come out as they were put in ({'; '.join(wrong[:6])})")
+    kept = list(depth.values()) == [b"\x04\0", b"\x02\x03", b"\x10\x02"]
+    results.append(f"{'PASS' if kept else 'FAIL'} unpdf: 4-bit grey, a 2-bit palette and 16-bit RGB keep their depth ({depth})")
+
+
 def verify_crops(work: Path, results: list):
     """What the crop op made (img-out/crop-*): the same part of the original as Pillow cuts out, frame by frame."""
     def check(ok, msg):
@@ -6383,6 +6788,7 @@ def main():
         ("textenc", verify_textenc), ("brotli", verify_brotli), ("zlib", verify_zlib), ("lz4", verify_lz4),
         ("images", verify_images, verify_frames, verify_animated, verify_sheets, verify_crops, verify_pdfs, verify_pages,
          verify_layers, verify_convert_layers),
+        ("unpdf", verify_unpdf),
         ("audio", verify_audio),
         ("video", verify_video),
     ):

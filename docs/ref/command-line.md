@@ -72,7 +72,7 @@ gone on reload.
   `sha256sum` / `md5sum` / … / `crc32` = `hash <algo>`, `xxd` = `hex`,
   `base32` / `base32hex` / `ascii85` = `encode <format>`, `topng` /
   `tojpg` / `towebp` / `togif` / `toico` = `convert <format>`, `unlzma` = `unxz`, `lunzip` = `unlzip`,
-  `montage` = `sheet`, `img2pdf` / `topdf` = `pdf`, `towav` / `toflac` / `tomp3` = `audio <format>`, `trim` = `video`, `mute` = `video --no-sound`, `tom4a` = `video -m sound`.
+  `montage` = `sheet`, `img2pdf` / `topdf` = `pdf`, `pdfimages` = `unpdf`, `towav` / `toflac` / `tomp3` = `audio <format>`, `trim` = `video`, `mute` = `video --no-sound`, `tom4a` = `video -m sound`.
   Words typed after an alias come after its own (`sha256sum md5` hashes
   both). The echo shows the line as typed; the popup, Tab completion and
   `help <alias>` (which shows the op, with an `also:` line) work the same
@@ -289,7 +289,7 @@ its second button, if any, `ctx.open(path, id)`.
 Routing by content: when exactly one file is dropped, the shell runs
 `lib/magic.js` `sniffFile` on it (magic.js is imported on the first drop, not
 with the page) and passes the type to `pickOp`. An op whose `input.sniff`
-lists types (`unzip`: zip; `untar`: tar, tar.gz, tar.xz, tar.zst, tar.bz2, tar.lz4, tar.lz, tar.lzo, tar.Z; `unar`: a, deb; `uncpio`: cpio, cpio.gz, cpio.xz, cpio.zst, cpio.bz2, cpio.lz4, cpio.lz, cpio.lzo, cpio.Z, cpio.pbzx, rpm; `un7z`: 7z; `uniso`: iso; `unsquashfs`: squashfs, appimage; `unxar`: xar; `uncab`: cab; `unlha`: lzh; `unrar`: rar;
+lists types (`unzip`: zip; `untar`: tar, tar.gz, tar.xz, tar.zst, tar.bz2, tar.lz4, tar.lz, tar.lzo, tar.Z; `unar`: a, deb; `uncpio`: cpio, cpio.gz, cpio.xz, cpio.zst, cpio.bz2, cpio.lz4, cpio.lz, cpio.lzo, cpio.Z, cpio.pbzx, rpm; `un7z`: 7z; `uniso`: iso; `unpdf`: pdf; `unsquashfs`: squashfs, appimage; `unxar`: xar; `uncab`: cab; `unlha`: lzh; `unrar`: rar;
 `gunzip`: gz, tar.gz, cpio.gz; `unxz`: xz, tar.xz, cpio.xz, lzma; `unzstd`: zst, tar.zst, cpio.zst; `bunzip2`: bz2, tar.bz2, cpio.bz2; `unlz4`: lz4, tar.lz4, cpio.lz4; `unlzip`: lz, tar.lz, cpio.lz; `unlzop`: lzo, tar.lzo, cpio.lzo; `uncompress`: Z, tar.Z, cpio.Z; `unzlib`: zlib; `uudecode`: uu; `unhex`: hex) goes by
 the content when it's recognised, and by the name (`accept`) only when it
 isn't. So `backup.dat` holding a tar.gz opens in untar, a `.tar.gz` that's

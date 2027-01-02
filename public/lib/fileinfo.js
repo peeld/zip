@@ -117,7 +117,7 @@ async function byType(file, b, type, found) {
     case 'a': return arDescribe(b);
     case 'iso': return iso(file);
     case 'zlib': return zlibDescribe(file, b);
-    case 'pdf': return `PDF document, version ${/^%PDF-(\d\.\d)/.exec(latin1(b.subarray(0, 8)))?.[1] || '?'}`;
+    case 'pdf': return pdf(file, b);
     case 'wasm': return `WebAssembly module, version ${le32(b, 4)}`;
     case 'ogg': return ogg(b);
     case 'wav': return riff(b);
@@ -248,6 +248,18 @@ function arDescribe(b) {
   const first = latin1(b.subarray(8, 24)).trim();
   return first === '/' || first === '__.SYMDEF' || first.startsWith('__.SYMDEF') || first.startsWith('/SYM64/')
     ? 'ar archive (static library, with a symbol table)' : 'ar archive';
+}
+
+async function pdf(file, b) {
+  const version = /^%PDF-(\d\.\d)/.exec(latin1(b.subarray(0, 8)))?.[1] || '?';
+  if (file.size > 64 << 20) return `PDF document, version ${version}`; // the whole file is read to find its pages
+  try {
+    const doc = await (await import('./pdfread.js')).openPdf(file);
+    const n = await doc.count();
+    return [`PDF document, version ${doc.version}`, n != null && `${n} page${n === 1 ? '' : 's'}`, doc.encrypted && 'encrypted, but opens without a password'].filter(Boolean).join(', ');
+  } catch (e) {
+    return `PDF document, version ${version}${e.password ? ', encrypted' : ` (${e.message})`}`;
+  }
 }
 
 async function iso(file) {
